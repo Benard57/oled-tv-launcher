@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>OLED Launcher — prévisualisation 1920×1080</title>
+<!--
+  Prévisualisation fidèle du launcher Android (dimensions en px = 2 × dp sur une TV 1080p xhdpi).
+  Flèches = D-Pad, Entrée = OK, Échap / Retour arrière = Back.
+  Lancer avec : node preview/server.mjs  puis ouvrir http://localhost:8090
+-->
+<style>
+@font-face { font-family: "Manrope"; src: url("assets/manrope.woff2") format("woff2"); font-weight: 200 800; }
+
+:root {
+    --fg: #f4f5f7;
+    --muted: rgba(244, 245, 247, 0.6);
+    --faint: rgba(244, 245, 247, 0.55);
+    --ring: #ffffff;
+    --edge: 120px;
+}
+
+html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #000; color: var(--fg);
+    font-family: "Manrope", "Roboto", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+
+#stage {
+    position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; overflow: hidden;
+    background: #000; transform-origin: center center;
+}
+
+/* ---------- Fond (une seule image statique, jamais animée) ---------- */
+#bg { position: absolute; inset: 0; background: #000 center / cover no-repeat; transition: opacity .35s; }
+
+/*
+ * Voile de lisibilité : statique, peint une fois. Assombrit doucement la zone horloge (haut gauche)
+ * et le bas de l'écran (rangées, légende) quel que soit le fond. Côté Android il est « cuit » dans
+ * le bitmap du fond au moment où celui-ci est préparé : zéro surcoût de rendu.
+ */
+#veil {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+        radial-gradient(ellipse 1050px 460px at 330px 200px, rgba(0,0,0,.55) 0%, rgba(0,0,0,.28) 45%, rgba(0,0,0,0) 75%),
+        linear-gradient(180deg, rgba(0,0,0,0) 28%, rgba(0,0,0,.30) 55%, rgba(0,0,0,.62) 100%);
+}
+#veil.off { display: none; }
+
+/* ---------- Horloge ---------- */
+.clock { position: absolute; top: 88px; left: var(--edge); text-shadow: 0 2px 28px rgba(0,0,0,.45); }
+#time { font-size: 132px; font-weight: 300; letter-spacing: -3px; line-height: 1; }
+#date { margin-top: 14px; font-size: 34px; font-weight: 500; color: var(--muted); }
+
+/* ---------- Engrenage ---------- */
+.gear {
+    position: absolute; top: 100px; right: var(--edge); width: 76px; height: 76px; border-radius: 50%;
+    color: var(--muted); transition: transform .1s ease-out, background .1s;
+}
+.gear svg { position: absolute; top: 16px; left: 16px; width: 44px; height: 44px; }
+.gear.focused { background: var(--fg); color: #000; transform: scale(1.05); }
+
+/* ---------- Rangées ---------- */
+.shelf { position: absolute; left: var(--edge); right: 0; }
+#apps-section { top: 350px; }
+#consoles-section { top: 690px; }
+.shelf h2 {
+    margin: 0 0 26px; font-size: 24px; font-weight: 600; letter-spacing: .16em;
+    text-transform: uppercase; color: var(--muted); text-shadow: 0 1px 10px rgba(0,0,0,.5);
+}
+.row-viewport { width: 1680px; }
+.row-track { position: relative; display: flex; transition: transform .18s ease-out; }
+
+.tile { position: relative; height: 170px; border-radius: 22px; transition: transform .1s ease-out; }
+.app { flex: none; width: 300px; margin-right: 36px; }
+.app .label {
+    margin-top: 18px; font-size: 26px; font-weight: 500; color: var(--faint); text-shadow: 0 1px 10px rgba(0,0,0,.6);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.app.focused .label { color: var(--fg); }
+
+/* Focus : cadre blanc net + zoom 1.05 */
+.focused > .tile { transform: scale(1.05); box-shadow: 0 0 0 4px var(--ring); }
+
+.mark { position: absolute; top: 32%; left: 20%; width: 60%; height: 36%; object-fit: contain; }
+.mark.wide { top: 18%; left: 12%; width: 76%; height: 64%; }
+.wordmark {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 58px; font-weight: 800; letter-spacing: -1px; color: #fff;
+}
+.mono {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 60px; font-weight: 700; color: rgba(255,255,255,.9);
+}
+.all-tile { background: rgba(255, 255, 255, 0.09); }
+.all-tile svg { position: absolute; top: 50%; left: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; opacity: .8; }
+
+.console { flex: none; width: 536px; margin-right: 36px; }
+.console .tile { height: 190px; display: flex; align-items: center; padding: 0 40px; box-sizing: border-box; }
+.console .mark { position: relative; top: auto; left: auto; flex: none; width: 80px; height: 80px; margin-right: 30px; }
+.console .meta { min-width: 0; flex: 1; }
+.console .name {
+    font-size: 32px; font-weight: 700; color: #fff; line-height: 1.18;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.console .port { margin-top: 10px; font-size: 24px; font-weight: 500; color: rgba(255,255,255,.75); }
+.dot {
+    display: inline-block; width: 14px; height: 14px; margin-right: 12px; border-radius: 50%;
+    background: rgba(255,255,255,.35); vertical-align: 1px;
+}
+.dot.on { background: #4ade80; }
+
+/* ---------- Légende ---------- */
+.hints { position: absolute; left: var(--edge); bottom: 48px; display: flex; gap: 40px; font-size: 22px; color: #b3b8c3; z-index: 60; }
+.hint { display: flex; align-items: center; gap: 12px; }
+.hint-key { border: 1px solid rgba(255,255,255,.3); border-radius: 8px; padding: 4px 12px; color: #e6e8ee; font-weight: 600; }
+
+/* ---------- Paramètres (panneau latéral) ---------- */
+.scrim { position: absolute; inset: 0; background: rgba(0,0,0,.6); opacity: 0; transition: opacity .18s; pointer-events: none; z-index: 10; }
+.scrim.open { opacity: 1; }
+#settings {
+    position: absolute; top: 0; right: 0; bottom: 0; width: 800px; background: #0b0b0e;
+    border-left: 1px solid rgba(255,255,255,.07); transform: translateX(100%); transition: transform .2s ease-out;
+    z-index: 20; overflow: hidden;
+}
+#settings.open { transform: none; }
+#settings h1 { margin: 88px 64px 22px; font-size: 56px; font-weight: 600; letter-spacing: -1px; }
+.s-viewport { position: absolute; top: 200px; bottom: 120px; left: 0; right: 0; overflow: hidden; }
+.s-track { padding: 6px 48px; transition: transform .18s ease-out; }
+.s-head { margin: 26px 16px 12px; font-size: 22px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.s-row {
+    display: flex; align-items: center; gap: 22px; padding: 16px 22px; margin-bottom: 6px;
+    border-radius: 14px; font-size: 30px; font-weight: 600; color: rgba(244,245,247,.85);
+}
+.s-row .lbl { flex: 1; }
+.s-row .lbl small { display: block; margin-top: 2px; font-size: 21px; font-weight: 500; color: var(--muted); }
+.s-row .val { font-size: 26px; font-weight: 500; color: var(--muted); }
+.s-row .check { font-size: 28px; color: #4ade80; }
+.s-row.focused { background: var(--fg); color: #000; }
+.s-row.focused .val, .s-row.focused .lbl small { color: rgba(0,0,0,.6); }
+.s-row.focused .check { color: #000; }
+.s-row.action { background: rgba(129, 140, 248, .14); }
+.s-row.action.focused { background: var(--fg); }
+.swatch { width: 80px; height: 45px; border-radius: 8px; flex: none; background: #000 center / cover; box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+.swatch.stars { background-image: url("assets/milky-way.jpg"); }
+.swatch.icon { display: flex; align-items: center; justify-content: center; background: rgba(129,140,248,.25); box-shadow: none; }
+.swatch.icon svg { width: 30px; height: 30px; }
+.mini { width: 80px; height: 45px; border-radius: 8px; flex: none; position: relative; }
+.mini img { position: absolute; top: 18%; left: 25%; width: 50%; height: 64%; object-fit: contain; }
+.arrows { font-size: 22px; opacity: .55; margin: 0 4px; }
+
+/* ---------- Modale d'import par QR code ---------- */
+#import { position: absolute; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.72); }
+#import.open { display: flex; }
+.modal {
+    display: flex; gap: 64px; width: 1360px; padding: 64px; box-sizing: border-box; border-radius: 32px;
+    background: #0d0d12; border: 1px solid rgba(255,255,255,.08); box-shadow: 0 40px 120px rgba(0,0,0,.6);
+}
+.qr-box { flex: none; width: 460px; height: 460px; border-radius: 24px; background: #fff; display: flex; align-items: center; justify-content: center; position: relative; }
+.qr-box canvas { image-rendering: pixelated; }
+.qr-box.dim canvas { opacity: .12; }
+.qr-box .overlay-msg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: #000; font-size: 30px; font-weight: 700; text-align: center; padding: 40px; }
+.qr-box.dim .overlay-msg { display: flex; }
+.modal-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.modal-info h1 { margin: 0 0 26px; font-size: 52px; font-weight: 600; letter-spacing: -1px; }
+.modal-info ol { margin: 0 0 26px; padding: 0; list-style: none; counter-reset: step; }
+.modal-info li { counter-increment: step; display: flex; gap: 18px; align-items: baseline; margin-bottom: 16px; font-size: 28px; color: rgba(244,245,247,.85); }
+.modal-info li::before { content: counter(step); flex: none; width: 40px; height: 40px; line-height: 40px; text-align: center; border-radius: 50%; background: rgba(255,255,255,.1); font-size: 22px; font-weight: 700; }
+.url { font: 500 20px/1.3 "Cascadia Mono", Consolas, monospace; color: rgba(165,180,252,.85); word-break: break-all; margin-bottom: auto; }
+.status { display: flex; align-items: center; gap: 16px; margin-top: 28px; font-size: 28px; font-weight: 600; min-height: 40px; }
+.status.ok { color: #4ade80; }
+.status.err { color: #fca5a5; }
+.spin { width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: #a5b4fc; animation: spin 0.9s linear infinite; flex: none; }
+.status.ok .spin, .status.err .spin { display: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.pbar { height: 8px; margin-top: 18px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+.pbar div { height: 100%; width: 0; background: linear-gradient(90deg, #6366f1, #a855f7); transition: width .2s; }
+.imeta { margin-top: 18px; font-size: 21px; color: var(--muted); }
+
+/* ---------- Tiroir : toutes les applis ---------- */
+#drawer { position: absolute; inset: 0; background: rgba(0,0,0,.94); z-index: 15; display: none; }
+#drawer.open { display: block; }
+#drawer header { position: absolute; top: 88px; left: var(--edge); right: var(--edge); display: flex; justify-content: space-between; align-items: baseline; }
+#drawer h1 { margin: 0; font-size: 72px; font-weight: 600; letter-spacing: -1px; }
+#drawer .count { font-size: 28px; color: var(--muted); }
+.grid-viewport { position: absolute; top: 210px; bottom: 110px; left: 96px; width: 1728px; overflow: hidden; padding: 20px 24px 0; box-sizing: border-box; }
+.grid { display: grid; grid-template-columns: repeat(5, 300px); column-gap: 45px; row-gap: 34px; transition: transform .2s ease-out; }
+
+/* ---------- Toast ---------- */
+#toast {
+    position: absolute; bottom: 110px; left: 50%; width: 900px; margin-left: -450px; box-sizing: border-box;
+    text-align: center; padding: 22px 34px; border-radius: 16px; background: #1c1e24; font-size: 28px; font-weight: 500;
+    opacity: 0; transition: opacity .2s; z-index: 70;
+}
+#toast.visible { opacity: 1; }
+
+#help { position: fixed; right: 12px; bottom: 10px; font: 12px system-ui, sans-serif; color: #666; z-index: 99; }
+</style>
+</head>
+<body>
+<div id="stage">
+    <div id="bg"></div>
+    <div id="veil"></div>
+
+    <header class="clock">
+        <div id="time">--:--</div>
+        <div id="date"></div>
+    </header>
+
+    <div id="gear" class="gear">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.2"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+    </div>
+
+    <section id="apps-section" class="shelf">
+        <h2>Apps</h2>
+        <div class="row-viewport"><div id="apps-row" class="row-track"></div></div>
+    </section>
+
+    <section id="consoles-section" class="shelf">
+        <h2>Consoles</h2>
+        <div class="row-viewport"><div id="consoles-row" class="row-track"></div></div>
+    </section>
+
+    <section id="drawer">
+        <header><h1>Toutes les applis</h1><div class="count" id="drawer-count"></div></header>
+        <div class="grid-viewport"><div id="grid" class="grid"></div></div>
+    </section>
+
+    <div id="scrim" class="scrim"></div>
+    <aside id="settings">
+        <h1>Paramètres</h1>
+        <div class="s-viewport"><div id="s-track" class="s-track"></div></div>
+    </aside>
+
+    <div id="import">
+        <div class="modal">
+            <div class="qr-box" id="qr-box"><canvas id="qr"></canvas><div class="overlay-msg">Code expiré<br>OK pour un nouveau code</div></div>
+            <div class="modal-info">
+                <h1>Importer une photo</h1>
+                <ol>
+                    <li>Connecte ton téléphone au même Wi-Fi que la TV</li>
+                    <li>Scanne ce QR code avec l’appareil photo</li>
+                    <li>Choisis une photo : elle s’affiche ici automatiquement</li>
+                </ol>
+                <div class="url" id="import-url"></div>
+                <div class="status" id="import-status"><span class="spin"></span><span id="import-text"></span></div>
+                <div class="pbar"><div id="import-bar"></div></div>
+                <div class="imeta" id="import-meta"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="hints" class="hints"></div>
+    <div id="toast"></div>
+</div>
+<div id="help">Prévisualisation · ← ↑ → ↓ D-Pad · Entrée = OK · Échap = Retour</div>
+
+<script src="qr.js"></script>
+<script>
+(function () {
+    'use strict';
+
+    // ---------- Données (identiques à LauncherConfig.kt) ----------
+    var APPS = [
+        { label: 'YouTube',     pkg: 'com.google.android.youtube.tv',     bg: '#e62117', mark: 'youtube' },
+        { label: 'Spotify',     pkg: 'com.spotify.tv.android',            bg: '#181818', mark: 'spotify' },
+        { label: 'Twitch',      pkg: 'tv.twitch.android.app',             bg: '#9146ff', mark: 'twitch' },
+        { label: 'TF1+',        pkg: 'fr.tf1.mytf1',                      bg: 'linear-gradient(135deg,#071a4d,#1d4ed8)', text: 'TF1+' },
+        { label: 'Netflix',     pkg: 'com.netflix.ninja',                 bg: '#181818', mark: 'netflix' },
+        { label: 'Prime Video', pkg: 'com.amazon.amazonvideo.livingroom', bg: 'linear-gradient(135deg,#0b4f7a,#1aa0e0)', mark: 'primevideo', wide: true }
+    ];
+
+    var CONSOLES = [
+        { id: 'ps5',     label: 'PlayStation 5',               bg: 'linear-gradient(135deg,#00205c,#0070d1)', mark: 'playstation', hdmi: 1, connected: true },
+        { id: 'switch2', label: 'Nintendo Switch 2',           bg: 'linear-gradient(135deg,#b3000e,#ff2a2a)', mark: 'switch',      hdmi: 2, connected: false },
+        { id: 'bluray',  label: 'Blu-ray Panasonic DP-UB9000', bg: 'linear-gradient(135deg,#12263a,#2c5364)', mark: 'bluray',      hdmi: 3, connected: true },
+        { id: 'orange',  label: 'Décodeur TV Orange',          bg: 'linear-gradient(135deg,#993d00,#ff7900)', mark: 'orange',      hdmi: 4, connected: true }
+    ];
+
+    var INSTALLED = ['Arte', 'Canal+', 'Crunchyroll', 'Disney+', 'france.tv', 'Google Play Store', 'Kodi', 'Molotov',
+        'Netflix', 'Paramètres', 'Plex', 'Prime Video', 'Spotify', 'TF1+', 'Twitch', 'VLC', 'YouTube', 'YouTube Music'];
+
+    var TARGET_W = 3840, TARGET_H = 2160, SHARPEN = 0.35;
+
+    // ---------- Préférences (équivalent SharedPreferences) ----------
+    var PREFS_KEY = 'oled.prefs.v3';
+    var prefs = { bg: 'aurora', photo: null, ports: {} };
+    try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {}); } catch (e) {}
+    CONSOLES.forEach(function (c) { if (prefs.ports[c.id] !== undefined) c.hdmi = prefs.ports[c.id]; });
+    function save() {
+        prefs.ports = {};
+        CONSOLES.forEach(function (c) { prefs.ports[c.id] = c.hdmi; });
+        try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) {}
+    }
+
+    // ---------- Utilitaires ----------
+    function $(id) { return document.getElementById(id); }
+    function el(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+    }
+    function kids(p) { return Array.prototype.slice.call(p.children); }
+    function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+    function img(name, cls) { var i = new Image(); i.className = cls || 'mark'; i.src = 'assets/' + name + '.svg'; return i; }
+    function hue(t) { var h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) % 360; return h; }
+
+    var toastTimer;
+    function toast(msg) {
+        $('toast').textContent = msg;
+        $('toast').classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { $('toast').classList.remove('visible'); }, 2600);
+    }
+
+    function hints(list) {
+        var bar = $('hints');
+        bar.innerHTML = '';
+        list.forEach(function (h) {
+            var g = el('div', 'hint');
+            g.appendChild(el('span', 'hint-key', h[0]));
+            g.appendChild(el('span', '', h[1]));
+            bar.appendChild(g);
+        });
+    }
+
+    // ---------- Mise à l'échelle 16:9 ----------
+    function fit() {
+        var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+        $('stage').style.transform = 'translate(-50%,-50%) scale(' + s + ')';
+    }
+    window.addEventListener('resize', fit);
+    fit();
+
+    // ---------- Horloge ----------
+    var dateFmt = new Intl.DateTimeFormat(navigator.language || 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    function tick() {
+        var d = new Date();
+        $('time').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        var s = dateFmt.format(d).replace(',', '');
+        $('date').textContent = s.charAt(0).toUpperCase() + s.slice(1);
+    }
+    tick();
+    setInterval(tick, 1000);
+
+    // ---------- Fond « Aurore boréale » ----------
+    /*
+     * Généré une seule fois en bitmap (même paramètres que AuroraRenderer.kt) puis affiché comme une
+     * image fixe : aucun dégradé n'est recalculé pendant la navigation.
+     *   - base nuit verticale, nappes elliptiques additives bleu nuit / violet profond,
+     *   - deux rubans d'aurore très discrets (sarcelle, lavande),
+     *   - fondu vers le noir en bas (pixels OLED éteints sous les cartes),
+     *   - grain monochrome ±5/255 généré par un xorshift à graine fixe (sert aussi de tramage anti-banding).
+     */
+    var NAPPES = [
+        { x: 420,  y: 140, rx: 980,  ry: 360, rot: 0.10,  c: [24, 52, 140],  a: 0.55 },
+        { x: 1500, y: 220, rx: 900,  ry: 420, rot: -0.30, c: [78, 28, 140],  a: 0.55 },
+        { x: 980,  y: 300, rx: 1150, ry: 110, rot: -0.16, c: [30, 150, 160], a: 0.16 },
+        { x: 1250, y: 250, rx: 700,  ry: 70,  rot: -0.28, c: [120, 70, 210], a: 0.22 },
+        { x: 1750, y: 760, rx: 620,  ry: 380, rot: 0,     c: [70, 16, 90],   a: 0.25 },
+        { x: 200,  y: 900, rx: 700,  ry: 300, rot: 0,     c: [16, 24, 90],   a: 0.25 }
+    ];
+
+    function renderAurora(w, h) {
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        var g = c.getContext('2d');
+        var k = w / 1920;
+
+        var base = g.createLinearGradient(0, 0, 0, h);
+        base.addColorStop(0, '#070b22');
+        base.addColorStop(0.5, '#070618');
+        base.addColorStop(1, '#020205');
+        g.fillStyle = base;
+        g.fillRect(0, 0, w, h);
+
+        g.globalCompositeOperation = 'lighter';
+        NAPPES.forEach(function (n) {
+            var col = n.c.join(',');
+            g.save();
+            g.translate(n.x * k, n.y * k);
+            g.rotate(n.rot);
+            g.scale(n.rx / n.ry, 1);
+            var r = n.ry * k;
+            var grad = g.createRadialGradient(0, 0, 0, 0, 0, r);
+            grad.addColorStop(0, 'rgba(' + col + ',' + n.a + ')');
+            grad.addColorStop(0.45, 'rgba(' + col + ',' + (n.a * 0.5) + ')');
+            grad.addColorStop(1, 'rgba(' + col + ',0)');
+            g.fillStyle = grad;
+            g.fillRect(-r, -r, 2 * r, 2 * r);
+            g.restore();
+        });
+        g.globalCompositeOperation = 'source-over';
+
+        var fade = g.createLinearGradient(0, h * 0.55, 0, h);
+        fade.addColorStop(0, 'rgba(0,0,0,0)');
+        fade.addColorStop(1, 'rgba(0,0,0,0.7)');
+        g.fillStyle = fade;
+        g.fillRect(0, 0, w, h);
+
+        var id = g.getImageData(0, 0, w, h), d = id.data, s = 0x9E3779B9 | 0;
+        for (var i = 0; i < d.length; i += 4) {
+            s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+            var n = ((s >>> 0) / 4294967296 - 0.5) * 10;
+            d[i] += n; d[i + 1] += n; d[i + 2] += n;
+        }
+        g.putImageData(id, 0, 0);
+        return c;
+    }
+
+    var auroraUrl = null;
+    renderAurora(1920, 1080).toBlob(function (b) {
+        auroraUrl = URL.createObjectURL(b);
+        applyBg();
+        if (screen === 'settings') renderSettings();
+    }, 'image/png');
+
+    function bgUrl(key) {
+        if (key === 'aurora') return auroraUrl;
+        if (key === 'stars') return 'assets/milky-way.jpg';
+        if (key === 'photo') return prefs.photo;
+        return null;
+    }
+
+    function applyBg() {
+        if (prefs.bg === 'photo' && !prefs.photo) prefs.bg = 'aurora';
+        var url = bgUrl(prefs.bg);
+        $('bg').style.backgroundImage = url ? 'url("' + url + '")' : 'none';
+        $('veil').classList.toggle('off', prefs.bg === 'black');
+    }
+    applyBg();
+
+    // ---------- Tuiles ----------
+    function appFace(a) {
+        var t = el('div', 'tile');
+        t.style.background = a.bg;
+        if (a.text) t.appendChild(el('div', 'wordmark', a.text));
+        else if (a.mark) t.appendChild(img(a.mark, a.wide ? 'mark wide' : 'mark'));
+        else {
+            t.style.background = 'hsl(' + hue(a.label) + ',32%,24%)';
+            var w = a.label.replace(/[^\w\s+]/g, ' ').trim().split(/\s+/);
+            t.appendChild(el('div', 'mono', ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase()));
+        }
+        return t;
+    }
+
+    function appTile(a) {
+        var w = el('div', 'app');
+        w.appendChild(appFace(a));
+        w.appendChild(el('div', 'label', a.label));
+        w._ok = function () { toast('Lancement de ' + a.label + '…'); };
+        return w;
+    }
+
+    function allAppsTile() {
+        var w = el('div', 'app');
+        var t = el('div', 'tile all-tile');
+        t.innerHTML = '<svg viewBox="0 0 24 24" fill="#fff"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/>' +
+            '<rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/>' +
+            '<rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>';
+        w.appendChild(t);
+        w.appendChild(el('div', 'label', 'Toutes les applis'));
+        w._ok = openDrawer;
+        return w;
+    }
+
+    function consoleTile(c) {
+        var w = el('div', 'console');
+        var t = el('div', 'tile');
+        t.style.background = c.bg;
+        t.appendChild(img(c.mark));
+        var meta = el('div', 'meta');
+        meta.appendChild(el('div', 'name', c.label));
+        var port = el('div', 'port');
+        port.appendChild(el('span', c.connected ? 'dot on' : 'dot'));
+        port.appendChild(document.createTextNode('HDMI ' + c.hdmi));
+        meta.appendChild(port);
+        t.appendChild(meta);
+        w.appendChild(t);
+        w._ok = function () { toast('TvInputManager → HDMI ' + c.hdmi + ' · ' + c.label); };
+        return w;
+    }
+
+    function renderHome() {
+        var row = $('apps-row');
+        row.innerHTML = '';
+        APPS.forEach(function (a) { row.appendChild(appTile(a)); });
+        row.appendChild(allAppsTile());
+
+        var row2 = $('consoles-row');
+        row2.innerHTML = '';
+        row2._pos = 0;
+        row2.style.transform = '';
+        CONSOLES.forEach(function (c) { if (c.hdmi > 0) row2.appendChild(consoleTile(c)); });
+        $('consoles-section').style.display = row2.children.length ? '' : 'none';
+    }
+
+    // ---------- Focus ----------
+    function setFocus(target) {
+        var prev = document.querySelectorAll('.focused');
+        for (var i = 0; i < prev.length; i++) prev[i].classList.remove('focused');
+        if (target) { target.classList.add('focused'); ensureVisible(target); }
+    }
+
+    function ensureVisible(item) {
+        var track = item.parentNode;
+        var horizontal = track.classList.contains('row-track');
+        var vertical = track.classList.contains('grid') || track.classList.contains('s-track');
+        if (!horizontal && !vertical) return;
+        var port = track.parentNode;
+        var size = horizontal ? port.clientWidth : port.clientHeight - (parseInt(getComputedStyle(port).paddingTop, 10) || 0);
+        var start = horizontal ? item.offsetLeft : item.offsetTop;
+        var len = horizontal ? item.offsetWidth : item.offsetHeight;
+        var pad = track.classList.contains('s-track') ? 60 : 0;
+        var pos = track._pos || 0;
+        if (start - pad < pos) pos = Math.max(0, start - pad);
+        else if (start + len + pad > pos + size) pos = start + len + pad - size;
+        track._pos = pos;
+        track.style.transform = horizontal ? 'translateX(' + (-pos) + 'px)' : 'translateY(' + (-pos) + 'px)';
+    }
+
+    function centerX(e) { var b = e.getBoundingClientRect(); return b.left + b.width / 2; }
+
+    // ---------- Écran Home ----------
+    var home = { r: 1, c: 0, last: {} };
+    function homeRows() {
+        return [[$('gear')], kids($('apps-row')), kids($('consoles-row'))].filter(function (r) { return r.length; });
+    }
+    function homeFocus() {
+        var r = homeRows();
+        home.r = clamp(home.r, 0, r.length - 1);
+        home.c = clamp(home.c, 0, r[home.r].length - 1);
+        setFocus(r[home.r][home.c]);
+        return r[home.r][home.c];
+    }
+    function homeMove(dr, dc) {
+        var r = homeRows();
+        if (dc) home.c = clamp(home.c + dc, 0, r[home.r].length - 1);
+        if (dr) {
+            var nr = clamp(home.r + dr, 0, r.length - 1);
+            if (nr !== home.r) {
+                home.last[home.r] = home.c;
+                var best = 0;
+                if (r[home.r].length === 1 && home.last[nr] !== undefined) {
+                    best = clamp(home.last[nr], 0, r[nr].length - 1);
+                } else {
+                    var x = centerX(r[home.r][home.c]);
+                    r[nr].forEach(function (e, i) {
+                        if (Math.abs(centerX(e) - x) < Math.abs(centerX(r[nr][best]) - x)) best = i;
+                    });
+                }
+                home.r = nr;
+                home.c = best;
+            }
+        }
+        homeFocus();
+    }
+    $('gear')._ok = openSettings;
+
+    // ---------- Paramètres ----------
+    var sRows = [];
+    var sIndex = 0;
+    var PHONE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="#c7d2fe" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+        '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/><path d="M12 7v6m-2.5-2.5L12 13l2.5-2.5"/></svg>';
+
+    function renderSettings(focusKey) {
+        var track = $('s-track');
+        track.innerHTML = '';
+        sRows = [];
+
+        function head(t) { track.appendChild(el('div', 's-head', t)); }
+        function row(key, build, ok, lr, cls) {
+            var r = el('div', 's-row' + (cls ? ' ' + cls : ''));
+            build(r);
+            r._key = key;
+            r._ok = ok;
+            r._lr = lr;
+            track.appendChild(r);
+            sRows.push(r);
+            return r;
+        }
+        function bgRow(key, label, sub) {
+            row('bg-' + key, function (r) {
+                var sw = el('div', 'swatch ' + key);
+                var url = key === 'stars' ? null : bgUrl(key);
+                if (url) sw.style.backgroundImage = 'url("' + url + '")';
+                r.appendChild(sw);
+                var l = el('span', 'lbl', label);
+                if (sub) l.appendChild(el('small', '', sub));
+                r.appendChild(l);
+                if (prefs.bg === key) r.appendChild(el('span', 'check', '✓'));
+            }, function () { prefs.bg = key; save(); applyBg(); renderSettings('bg-' + key); });
+        }
+
+        head('Fond d’écran');
+        bgRow('aurora', 'Aurore boréale', 'Par défaut · bleu nuit et violet, grain subtil');
+        bgRow('black', 'Noir OLED pur', 'Pixels éteints · #000000');
+        bgRow('stars', 'Espace étoilé');
+        if (prefs.photo) bgRow('photo', 'Photo importée', '3840×2160');
+        row('import', function (r) {
+            var sw = el('div', 'swatch icon');
+            sw.innerHTML = PHONE_ICON;
+            r.appendChild(sw);
+            var l = el('span', 'lbl', 'Importer une photo depuis mon téléphone');
+            l.appendChild(el('small', '', 'QR code · Wi-Fi local, aucun cloud'));
+            r.appendChild(l);
+        }, openImport, null, 'action');
+
+        head('Consoles');
+        CONSOLES.forEach(function (c) {
+            function cycle(d) {
+                c.hdmi = (c.hdmi + d + 5) % 5; // 0 = masquée, 1..4 = HDMI
+                save(); renderHome(); renderSettings('console-' + c.id);
+            }
+            row('console-' + c.id, function (r) {
+                var m = el('div', 'mini');
+                m.style.background = c.bg;
+                m.appendChild(img(c.mark, ''));
+                r.appendChild(m);
+                r.appendChild(el('span', 'lbl', c.label));
+                r.appendChild(el('span', 'arrows', '◀'));
+                r.appendChild(el('span', 'val', c.hdmi ? 'HDMI ' + c.hdmi : 'Masquée'));
+                r.appendChild(el('span', 'arrows', '▶'));
+            }, function () { cycle(1); }, cycle);
+        });
+
+        head('Système');
+        row('drawer', function (r) { r.appendChild(el('span', 'lbl', 'Toutes les applications')); }, function () { closeSettings(); openDrawer(); });
+        row('android', function (r) { r.appendChild(el('span', 'lbl', 'Paramètres Android TV')); r.appendChild(el('span', 'val', 'Settings.ACTION_SETTINGS')); },
+            function () { toast('Ouverture des paramètres Google TV…'); });
+
+        if (focusKey) {
+            sRows.forEach(function (r, i) { if (r._key === focusKey) sIndex = i; });
+        }
+        sIndex = clamp(sIndex, 0, sRows.length - 1);
+        if (screen === 'settings') setFocus(sRows[sIndex]);
+    }
+
+    function settingsHints() { hints([['OK', 'Choisir'], ['◀ ▶', 'HDMI'], ['Back', 'Fermer']]); }
+
+    function openSettings() {
+        screen = 'settings';
+        sIndex = 0;
+        renderSettings();
+        $('settings').classList.add('open');
+        $('scrim').classList.add('open');
+        setFocus(sRows[0]);
+        settingsHints();
+    }
+    function closeSettings() {
+        $('settings').classList.remove('open');
+        $('scrim').classList.remove('open');
+        goHome();
+    }
+
+    // ---------- Import par QR code ----------
+    var imp = { token: null, poll: null, timer: null, expiresAt: 0, busy: false, done: false };
+
+    function setStatus(text, kind) {
+        $('import-status').className = 'status' + (kind ? ' ' + kind : '');
+        $('import-text').textContent = text;
+    }
+    function setBar(p) { $('import-bar').style.width = Math.round(p * 100) + '%'; }
+    function stopTimers() { clearInterval(imp.poll); clearInterval(imp.timer); imp.poll = imp.timer = null; }
+
+    function openImport() {
+        screen = 'import';
+        $('import').classList.add('open');
+        hints([['OK', 'Nouveau code'], ['Back', 'Fermer']]);
+        startSession();
+    }
+
+    function closeImport() {
+        stopTimers();
+        if (imp.token && !imp.done) fetch('/api/import/cancel?token=' + imp.token, { method: 'POST' }).catch(function () {});
+        imp.token = null;
+        $('import').classList.remove('open');
+        screen = 'settings';
+        renderSettings(prefs.bg === 'photo' ? 'bg-photo' : 'import');
+        settingsHints();
+    }
+
+    function startSession() {
+        if (imp.busy) return;
+        stopTimers();
+        imp.done = false;
+        $('qr-box').classList.remove('dim');
+        $('import-meta').textContent = '';
+        $('import-url').textContent = '';
+        setBar(0);
+        setStatus('Génération du code…');
+        fetch('/api/import/start', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (s) {
+            imp.token = s.token;
+            imp.expiresAt = s.expiresAt;
+            QR.toCanvas(QR.encode(s.url, 'M'), $('qr'), 420);
+            $('import-url').textContent = s.url;
+            setStatus('En attente du téléphone…');
+            imp.poll = setInterval(poll, 700);
+            imp.timer = setInterval(expiryTick, 1000);
+            expiryTick();
+        }).catch(function () {
+            setStatus('Serveur local introuvable — lance « node preview/server.mjs »', 'err');
+        });
+    }
+
+    function expiryTick() {
+        var left = Math.max(0, Math.round((imp.expiresAt - Date.now()) / 1000));
+        $('import-meta').textContent = 'Code à usage unique · valable ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') +
+            ' · serveur local, aucune donnée ne quitte le réseau';
+    }
+
+    function poll() {
+        var token = imp.token;
+        fetch('/api/import/status?token=' + token).then(function (r) { return r.json(); }).then(function (s) {
+            if (token !== imp.token || !imp.poll) return;
+            if (s.state === 'opened') setStatus('Téléphone connecté — choisis une photo');
+            else if (s.state === 'uploading') { setStatus('Réception… ' + Math.round(s.progress * 100) + ' %'); setBar(s.progress); }
+            else if (s.state === 'received') { stopTimers(); setBar(1); processImport(s.file); }
+            else if (s.state === 'expired' || s.state === 'unknown') {
+                stopTimers();
+                $('qr-box').classList.add('dim');
+                setStatus('Code expiré — OK pour en générer un nouveau', 'err');
+            }
+        }).catch(function () {});
+    }
+
+    var worker = null;
+    function runUpscale(rgba, sw, sh) {
+        worker = worker || new Worker('upscale-worker.js');
+        return new Promise(function (resolve, reject) {
+            worker.onmessage = function (e) { resolve(e.data); };
+            worker.onerror = function (e) { reject(new Error(e.message || 'upscale')); };
+            worker.postMessage({ rgba: rgba, sw: sw, sh: sh, dw: TARGET_W, dh: TARGET_H, sharpen: SHARPEN }, [rgba]);
+        });
+    }
+
+    function processImport(file) {
+        imp.busy = true;
+        imp.done = true;
+        $('import-meta').textContent = '';
+        setStatus('Photo reçue — préparation…');
+        var summary = '';
+        var t0 = performance.now();
+
+        fetch(file).then(function (r) { return r.blob(); })
+            .then(function (b) { return createImageBitmap(b, { imageOrientation: 'from-image' }); })
+            .then(function (bmp) {
+                var w = bmp.width, h = bmp.height;
+                // Recadrage centré au format 16:9 (équivalent centerCrop)
+                var sw = w, sh = Math.round(w * 9 / 16);
+                if (sh > h) { sh = h; sw = Math.round(h * 16 / 9); }
+                var sx = Math.round((w - sw) / 2), sy = Math.round((h - sh) / 2);
+                var out = new OffscreenCanvas(TARGET_W, TARGET_H);
+                var og = out.getContext('2d');
+
+                if (sw >= TARGET_W) {
+                    summary = w + '×' + h + ' → 3840×2160 · déjà ≥ 4K, simple réduction';
+                    setStatus('Adaptation 4K (réduction)…');
+                    og.imageSmoothingQuality = 'high';
+                    og.drawImage(bmp, sx, sy, sw, sh, 0, 0, TARGET_W, TARGET_H);
+                    return out;
+                }
+
+                setStatus('Upscaling 4K : ' + sw + '×' + sh + ' → 3840×2160 · Lanczos3 + netteté…');
+                var src = new OffscreenCanvas(sw, sh);
+                var sg = src.getContext('2d');
+                sg.drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
+                var px = sg.getImageData(0, 0, sw, sh).data;
+                return runUpscale(px.buffer, sw, sh).then(function (res) {
+                    og.putImageData(new ImageData(new Uint8ClampedArray(res.rgba), TARGET_W, TARGET_H), 0, 0);
+                    summary = w + '×' + h + ' → recadré ' + sw + '×' + sh + ' → 3840×2160 · Lanczos3 + netteté (' +
+                        (res.ms / 1000).toFixed(1) + ' s)';
+                    return out;
+                });
+            })
+            .then(function (canvas) { return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 }); })
+            .then(function (blob) {
+                return fetch('/api/wallpaper', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                prefs.photo = j.url;
+                prefs.bg = 'photo';
+                save();
+                applyBg();
+                imp.busy = false;
+                setStatus('Fond d’écran appliqué ✓', 'ok');
+                $('import-meta').textContent = summary + ' · total ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s';
+                setTimeout(function () { if (screen === 'import') closeImport(); }, 4000);
+            })
+            .catch(function (e) {
+                imp.busy = false;
+                setStatus('Image illisible (' + (e && e.message || 'format') + ') — JPEG, PNG ou WebP. OK pour réessayer', 'err');
+            });
+    }
+
+    // ---------- Tiroir ----------
+    var gIndex = 0;
+    var COLS = 5;
+    function openDrawer() {
+        screen = 'drawer';
+        var grid = $('grid');
+        grid.innerHTML = '';
+        grid._pos = 0;
+        grid.style.transform = '';
+        INSTALLED.forEach(function (name) {
+            var brand = APPS.filter(function (a) { return a.label === name; })[0];
+            grid.appendChild(appTile(brand || { label: name }));
+        });
+        $('drawer-count').textContent = INSTALLED.length + ' applis';
+        $('drawer').classList.add('open');
+        gIndex = 0;
+        setFocus(grid.children[0]);
+        hints([['OK', 'Open'], ['Back', 'Accueil']]);
+    }
+    function closeDrawer() { $('drawer').classList.remove('open'); goHome(); }
+
+    function goHome() {
+        screen = 'home';
+        hints([['OK', 'Open'], ['▲', 'Settings']]);
+        homeFocus();
+    }
+
+    // ---------- Clavier = D-Pad ----------
+    var screen = 'home';
+    var KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'Backspace'];
+
+    document.addEventListener('keydown', function (e) {
+        var k = e.key;
+        if (KEYS.indexOf(k) < 0) return;
+        e.preventDefault();
+        var back = k === 'Escape' || k === 'Backspace';
+
+        if (screen === 'home') {
+            if (k === 'ArrowUp') homeMove(-1, 0);
+            else if (k === 'ArrowDown') homeMove(1, 0);
+            else if (k === 'ArrowLeft') homeMove(0, -1);
+            else if (k === 'ArrowRight') homeMove(0, 1);
+            else if (k === 'Enter') { var f = homeFocus(); if (f && f._ok) f._ok(); }
+        } else if (screen === 'settings') {
+            if (back) return closeSettings();
+            if (k === 'ArrowUp') sIndex = clamp(sIndex - 1, 0, sRows.length - 1);
+            else if (k === 'ArrowDown') sIndex = clamp(sIndex + 1, 0, sRows.length - 1);
+            else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+                var lr = sRows[sIndex]._lr;
+                if (lr) return lr(k === 'ArrowLeft' ? -1 : 1);
+                if (k === 'ArrowRight') return;
+                return closeSettings();
+            } else if (k === 'Enter') return sRows[sIndex]._ok();
+            setFocus(sRows[sIndex]);
+        } else if (screen === 'import') {
+            if (back) return closeImport();
+            if (k === 'Enter') startSession();
+        } else if (screen === 'drawer') {
+            if (back) return closeDrawer();
+            var n = $('grid').children.length;
+            if (k === 'ArrowLeft' && gIndex % COLS) gIndex--;
+            else if (k === 'ArrowRight' && gIndex % COLS < COLS - 1 && gIndex < n - 1) gIndex++;
+            else if (k === 'ArrowUp' && gIndex >= COLS) gIndex -= COLS;
+            else if (k === 'ArrowDown') gIndex = Math.min(n - 1, gIndex + COLS);
+            else if (k === 'Enter') return $('grid').children[gIndex]._ok();
+            setFocus($('grid').children[gIndex]);
+        }
+    });
+
+    renderHome();
+    goHome();
+})();
+</script>
+</body>
+</html>
