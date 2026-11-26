@@ -3,3 +3,12 @@ arn0-tv/
 
 # Photos temporaires importées en local via QR code
 preview/imports/
+
+# Android build & secrets locaux
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore

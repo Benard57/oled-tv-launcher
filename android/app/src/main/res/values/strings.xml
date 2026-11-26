@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OLED Launcher</string>
+    <string name="section_apps">APPS</string>
+    <string name="section_consoles">CONSOLES</string>
+    <string name="all_apps_label">Toutes les applis</string>
+    <string name="settings_title">Paramètres</string>
+    <string name="drawer_title">Toutes les applis</string>
+    <string name="import_title">Importer une photo</string>
+    <string name="import_step_1">Connecte ton téléphone au même Wi-Fi que la TV</string>
+    <string name="import_step_2">Scanne ce QR code avec l’appareil photo</string>
+    <string name="import_step_3">Choisis une photo : elle s’affiche ici automatiquement</string>
+    <string name="qr_expired_overlay">Code expiré\nOK pour un nouveau code</string>
+</resources>

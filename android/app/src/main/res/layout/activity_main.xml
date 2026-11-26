@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootStage"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <ImageView
+        android:id="@+id/bgImage"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <com.oledtv.launcher.ReadabilityVeilView
+        android:id="@+id/bgVeil"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Accueil -->
+    <FrameLayout
+        android:id="@+id/homeContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <!-- Horloge en haut à gauche -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="60dp"
+            android:layout_marginTop="44dp"
+            android:orientation="vertical">
+
+            <TextClock
+                android:id="@+id/clockTime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/manrope_light"
+                android:format12Hour="HH:mm"
+                android:format24Hour="HH:mm"
+                android:includeFontPadding="false"
+                android:letterSpacing="-0.025"
+                android:shadowColor="#73000000"
+                android:shadowDy="1"
+                android:shadowRadius="14"
+                android:textColor="#F4F5F7"
+                android:textSize="66sp" />
+
+            <TextView
+                android:id="@+id/clockDate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:fontFamily="@font/manrope_medium"
+                android:shadowColor="#73000000"
+                android:shadowDy="1"
+                android:shadowRadius="10"
+                android:textColor="#99F4F5F7"
+                android:textSize="17sp" />
+        </LinearLayout>
+
+        <!-- Engrenage Paramètres en haut à droite -->
+        <ImageButton
+            android:id="@+id/btnGear"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="50dp"
+            android:layout_marginEnd="60dp"
+            android:background="@drawable/bg_gear_selector"
+            android:contentDescription="@string/settings_title"
+            android:focusable="true"
+            android:nextFocusDown="@+id/appsRow"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_gear" />
+
+        <!-- Rangée APPS -->
+        <LinearLayout
+            android:id="@+id/appsSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="175dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="60dp"
+                android:layout_marginBottom="8dp"
+                android:fontFamily="@font/manrope_semibold"
+                android:letterSpacing="0.16"
+                android:shadowColor="#80000000"
+                android:shadowDy="1"
+                android:shadowRadius="6"
+                android:text="@string/section_apps"
+                android:textColor="#99F4F5F7"
+                android:textSize="12sp" />
+
+            <HorizontalScrollView
+                android:id="@+id/appsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:descendantFocusability="afterDescendants"
+                android:paddingStart="60dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="60dp"
+                android:paddingBottom="12dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/appsRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+        </LinearLayout>
+
+        <!-- Rangée CONSOLES -->
+        <LinearLayout
+            android:id="@+id/consolesSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="345dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="60dp"
+                android:layout_marginBottom="8dp"
+                android:fontFamily="@font/manrope_semibold"
+                android:letterSpacing="0.16"
+                android:shadowColor="#80000000"
+                android:shadowDy="1"
+                android:shadowRadius="6"
+                android:text="@string/section_consoles"
+                android:textColor="#99F4F5F7"
+                android:textSize="12sp" />
+
+            <HorizontalScrollView
+                android:id="@+id/consolesScroll"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:descendantFocusability="afterDescendants"
+                android:paddingStart="60dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="60dp"
+                android:paddingBottom="12dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/consolesRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+        </LinearLayout>
+    </FrameLayout>
+
+    <include
+        android:id="@+id/drawerView"
+        layout="@layout/view_drawer" />
+
+    <include
+        android:id="@+id/settingsView"
+        layout="@layout/view_settings" />
+
+    <include
+        android:id="@+id/importView"
+        layout="@layout/view_import_modal" />
+
+    <!-- Légende de raccourcis en bas à gauche -->
+    <LinearLayout
+        android:id="@+id/hintsBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="60dp"
+        android:layout_marginBottom="24dp"
+        android:orientation="horizontal" />
+
+    <!-- Toast discret -->
+    <TextView
+        android:id="@+id/toastView"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="55dp"
+        android:alpha="0"
+        android:background="@drawable/bg_toast"
+        android:fontFamily="@font/manrope_medium"
+        android:maxWidth="450dp"
+        android:paddingStart="18dp"
+        android:paddingTop="11dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="11dp"
+        android:textColor="#F4F5F7"
+        android:textSize="14sp"
+        android:visibility="gone" />
+</FrameLayout>
