@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="178dp"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="16dp"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:focusable="true"
+    android:orientation="vertical">
+
+    <FrameLayout
+        android:id="@+id/watchNextBox"
+        android:layout_width="match_parent"
+        android:layout_height="100dp"
+        android:background="@drawable/bg_app_tile_card"
+        android:duplicateParentState="true"
+        android:foreground="@drawable/bg_tile_focus_ring">
+
+        <ImageView
+            android:id="@+id/watchNextThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_watch_next_scrim" />
+
+        <TextView
+            android:id="@+id/watchNextTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="10dp"
+            android:ellipsize="end"
+            android:fontFamily="@font/manrope_semibold"
+            android:maxLines="1"
+            android:shadowColor="#CC000000"
+            android:shadowDy="1"
+            android:shadowRadius="4"
+            android:textColor="#F4F5F7"
+            android:textSize="12sp" />
+
+        <ProgressBar
+            android:id="@+id/watchNextProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="10dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="5dp"
+            android:max="100"
+            android:progressDrawable="@drawable/bg_watch_next_progress"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

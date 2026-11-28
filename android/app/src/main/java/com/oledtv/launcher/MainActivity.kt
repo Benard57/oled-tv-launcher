@@ -12,15 +12,19 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputType
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.res.ResourcesCompat
 import androidx.recyclerview.widget.GridLayoutManager
@@ -28,6 +32,7 @@ import com.oledtv.launcher.databinding.ActivityMainBinding
 import com.oledtv.launcher.databinding.ItemAppTileBinding
 import com.oledtv.launcher.databinding.ItemConsoleTileBinding
 import com.oledtv.launcher.databinding.ItemSettingsRowBinding
+import com.oledtv.launcher.databinding.ItemWatchNextTileBinding
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,6 +47,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private lateinit var prefs: LauncherPrefs
     private lateinit var hdmiController: HdmiController
     private lateinit var drawerAdapter: AppDrawerAdapter
+    private lateinit var weatherWidget: WeatherWidget
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -49,7 +55,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var currentScreen = Screen.HOME
     private var installedApps: List<LauncherConfig.InstalledApp> = emptyList()
     private var homeAppEntries: List<AppRepository.HomeAppEntry> = emptyList()
-    private var hdmiStates: Map<Int, Boolean> = emptyMap()
+    private var hdmiSources: List<HdmiController.HdmiSource> = emptyList()
+    private var watchNextItems: List<WatchNextRepository.WatchNextItem> = emptyList()
 
     private var auroraBitmap: Bitmap? = null
     private var customPhotoBitmap: Bitmap? = null
@@ -65,6 +72,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.toastView.animate().alpha(0f).setDuration(180).withEndAction {
             b.toastView.visibility = View.GONE
         }.start()
+    }
+
+    private val hdmiRefreshRunnable = Runnable {
+        executor.execute {
+            val sources = hdmiController.getHdmiSources(prefs.hideHdmi2Earc)
+            mainHandler.post {
+                if (sources != hdmiSources) {
+                    hdmiSources = sources
+                    renderConsoles()
+                    if (currentScreen == Screen.SETTINGS) {
+                        rebuildSettingsList(currentSettingsFocusKey)
+                    }
+                }
+            }
+        }
     }
 
     private val importTicker = object : Runnable {
@@ -102,14 +124,36 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         prefs = LauncherPrefs(this)
         hdmiController = HdmiController(this)
+        weatherWidget = WeatherWidget(
+            prefs = prefs,
+            pillContainer = b.weatherPill,
+            iconView = b.weatherIcon,
+            tempView = b.weatherTemp,
+            cityView = b.weatherCity
+        )
 
         setupGear()
         setupDrawer()
         updateDateText()
         applyBackground()
         renderHomeApps()
+        renderWatchNext()
         renderConsoles()
         setScreen(Screen.HOME)
+
+        // Affiche immédiatement le cache météo local s'il existe
+        prefs.getCachedWeather()?.let { cached ->
+            if (cached.queryCity.equals(prefs.weatherCity, ignoreCase = true)) {
+                weatherWidget.render(
+                    WeatherWidget.WeatherSnapshot(
+                        cityLabel = cached.cityLabel,
+                        tempC = cached.tempC,
+                        weatherCode = cached.weatherCode,
+                        isDay = cached.isDay
+                    )
+                )
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -117,7 +161,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
         })
 
-        refreshAppsAndHdmi()
+        refreshAllHomeData()
     }
 
     override fun onStart() {
@@ -128,25 +172,36 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             addAction(Intent.ACTION_DATE_CHANGED)
         }
         registerReceiver(clockReceiver, filter)
+        hdmiController.startListening(mainHandler) {
+            scheduleHdmiRefresh()
+        }
         updateDateText()
     }
 
     override fun onResume() {
         super.onResume()
-        refreshAppsAndHdmi()
+        refreshAllHomeData()
     }
 
     override fun onStop() {
         super.onStop()
         runCatching { unregisterReceiver(clockReceiver) }
+        hdmiController.stopListening()
+        mainHandler.removeCallbacks(hdmiRefreshRunnable)
         stopImportServer()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacksAndMessages(null)
+        hdmiController.stopListening()
         stopImportServer()
         executor.shutdownNow()
+    }
+
+    private fun scheduleHdmiRefresh() {
+        mainHandler.removeCallbacks(hdmiRefreshRunnable)
+        mainHandler.postDelayed(hdmiRefreshRunnable, 150L)
     }
 
     // ---------- Horloge & Date ----------
@@ -157,6 +212,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val raw = fmt.format(Date())
         b.clockDate.text = raw.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(locale) else it.toString()
+        }
+    }
+
+    // ---------- Météo (Open-Meteo à l'ouverture, cache 30 min) ----------
+
+    private fun refreshWeather(forceRefresh: Boolean = false, notifyResult: Boolean = false) {
+        executor.execute {
+            val snapshot = weatherWidget.fetchIfNeeded(forceRefresh = forceRefresh)
+            mainHandler.post {
+                weatherWidget.render(snapshot)
+                if (notifyResult) {
+                    if (snapshot != null) {
+                        showToast("Météo : ${snapshot.cityLabel} (${Math.round(snapshot.tempC)}°C)")
+                    } else {
+                        showToast("Ville introuvable ou réseau indisponible")
+                    }
+                }
+            }
         }
     }
 
@@ -235,7 +308,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    // ---------- Rangée APPS & Rangée CONSOLES ----------
+    // ---------- Rangées APPS, REPRENDRE LA LECTURE & SOURCES HDMI ----------
 
     private fun setupGear() {
         b.btnGear.setOnClickListener { openSettings() }
@@ -243,24 +316,37 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             v.animate().scaleX(if (hasFocus) 1.05f else 1f).scaleY(if (hasFocus) 1.05f else 1f)
                 .setDuration(100).start()
             b.btnGear.setColorFilter(if (hasFocus) Color.BLACK else 0x99F4F5F7.toInt())
-            if (hasFocus) lastFocusedHomeView = v
+            if (hasFocus) {
+                lastFocusedHomeView = v
+                b.homeSectionsScroll.smoothScrollTo(0, 0)
+            }
         }
         b.btnGear.setColorFilter(0x99F4F5F7.toInt())
     }
 
-    private fun refreshAppsAndHdmi() {
+    private fun refreshAllHomeData() {
         executor.execute {
             val apps = AppRepository.loadInstalledApps(applicationContext)
             val entries = AppRepository.resolveHomeApps(apps)
-            val ports = hdmiController.getHdmiPortStates()
+            val sources = hdmiController.getHdmiSources(prefs.hideHdmi2Earc)
+            val watchNext = WatchNextRepository.loadWatchNextPrograms(applicationContext)
+            val weather = weatherWidget.fetchIfNeeded(forceRefresh = false)
             mainHandler.post {
                 installedApps = apps
                 homeAppEntries = entries
-                hdmiStates = ports
                 drawerAdapter.submit(apps)
                 b.drawerView.drawerCount.text = "${apps.size} applis"
                 updateAppLaunchTargets()
-                updateConsoleStatusDots()
+
+                if (watchNext != watchNextItems) {
+                    watchNextItems = watchNext
+                    renderWatchNext()
+                }
+                if (sources != hdmiSources) {
+                    hdmiSources = sources
+                    renderConsoles()
+                }
+                weatherWidget.render(weather)
             }
         }
     }
@@ -283,12 +369,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.appsRow.removeAllViews()
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
-        val radius = 11f * density
         val byKey = homeAppEntries.associateBy { it.spec.key }
 
         LauncherConfig.CURATED_APPS.forEachIndexed { index, spec ->
             val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
-            item.tileBox.background = spec.bg.toDrawable(radius)
+            item.tileBox.background = AppDrawerAdapter.createUniformCardDrawable(density)
+            item.tileBox.clipToOutline = true
             item.tileLabel.text = spec.label
             if (spec.wordmark != null) {
                 item.tileIcon.visibility = View.GONE
@@ -298,8 +384,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 item.tileWordmark.visibility = View.GONE
                 item.tileIcon.visibility = View.VISIBLE
                 item.tileIcon.setImageResource(spec.iconRes)
-                val padH = if (spec.wideIcon) 18 else 30
-                val padV = if (spec.wideIcon) 15 else 27
+                val padH = if (spec.wideIcon) 18 else 28
+                val padV = if (spec.wideIcon) 15 else 24
                 item.tileIcon.setPadding(
                     (padH * density).toInt(), (padV * density).toInt(),
                     (padH * density).toInt(), (padV * density).toInt()
@@ -321,6 +407,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     lastFocusedAppView = v
                     lastFocusedHomeView = v
                     scrollRowToChild(b.appsScroll, v)
+                    scrollSectionIntoView(b.appsSection)
                 }
             }
             b.appsRow.addView(item.root)
@@ -332,6 +419,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         // Tuile « Toutes les applis » en fin de rangée
         val allTile = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
         allTile.tileBox.setBackgroundResource(R.drawable.bg_tile_all_apps)
+        allTile.tileBox.clipToOutline = true
         allTile.tileLabel.setText(R.string.all_apps_label)
         allTile.tileWordmark.visibility = View.GONE
         allTile.tileIcon.visibility = View.VISIBLE
@@ -347,35 +435,95 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 lastFocusedAppView = v
                 lastFocusedHomeView = v
                 scrollRowToChild(b.appsScroll, v)
+                scrollSectionIntoView(b.appsSection)
             }
         }
         b.appsRow.addView(allTile.root)
     }
 
+    private fun renderWatchNext() {
+        b.watchNextRow.removeAllViews()
+        if (watchNextItems.isEmpty()) {
+            b.watchNextSection.visibility = View.GONE
+            return
+        }
+
+        val inflater = LayoutInflater.from(this)
+        for (program in watchNextItems) {
+            val item = ItemWatchNextTileBinding.inflate(inflater, b.watchNextRow, false)
+            item.watchNextBox.clipToOutline = true
+            item.watchNextTitle.text = program.title
+
+            if (program.progressPercent in 1..100) {
+                item.watchNextProgress.visibility = View.VISIBLE
+                item.watchNextProgress.progress = program.progressPercent
+            } else {
+                item.watchNextProgress.visibility = View.GONE
+            }
+
+            val thumbUri = program.thumbnailUri
+            item.watchNextThumb.tag = thumbUri
+            if (!thumbUri.isNullOrBlank()) {
+                executor.execute {
+                    val bmp = WatchNextRepository.loadThumbnail(applicationContext, thumbUri)
+                    if (bmp != null) {
+                        mainHandler.post {
+                            if (item.watchNextThumb.tag == thumbUri && !bmp.isRecycled) {
+                                item.watchNextThumb.setImageBitmap(bmp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item.root.setOnClickListener {
+                if (!WatchNextRepository.launchItem(this, program)) {
+                    showToast("Impossible de reprendre « ${program.title} »")
+                }
+            }
+            item.root.setOnFocusChangeListener { v, hasFocus ->
+                item.watchNextBox.animate().scaleX(if (hasFocus) 1.05f else 1f)
+                    .scaleY(if (hasFocus) 1.05f else 1f).setDuration(100).start()
+                if (hasFocus) {
+                    lastFocusedHomeView = v
+                    scrollRowToChild(b.watchNextScroll, v)
+                    scrollSectionIntoView(b.watchNextSection)
+                }
+            }
+            b.watchNextRow.addView(item.root)
+        }
+        b.watchNextSection.visibility = View.VISIBLE
+    }
+
     private fun renderConsoles() {
         b.consolesRow.removeAllViews()
+        if (hdmiSources.isEmpty()) {
+            b.consolesSection.visibility = View.GONE
+            return
+        }
+
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
-        val radius = 11f * density
+        val radius = AppDrawerAdapter.CARD_CORNER_DP * density
 
-        var visibleCount = 0
-        for (console in LauncherConfig.DEFAULT_CONSOLES) {
-            val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
-            if (port <= 0) continue
-            visibleCount++
-
+        for (source in hdmiSources) {
             val item = ItemConsoleTileBinding.inflate(inflater, b.consolesRow, false)
-            item.tileBox.background = console.bg.toDrawable(radius)
-            item.consoleIcon.setImageResource(console.iconRes)
-            item.consoleName.text = console.label
-            item.consolePort.text = "HDMI $port"
+            item.tileBox.background = source.bg.toDrawable(radius)
+            item.tileBox.clipToOutline = true
+            item.consoleIcon.setImageResource(source.iconRes)
+            item.consoleName.text = source.displayName
+            item.consolePort.text = source.portSubtitle
             item.statusDot.setBackgroundResource(
-                if (hdmiStates[port] == true) R.drawable.bg_dot_connected else R.drawable.bg_dot_disconnected
+                when (source.state) {
+                    HdmiController.HdmiState.CONNECTED -> R.drawable.bg_dot_connected
+                    HdmiController.HdmiState.STANDBY -> R.drawable.bg_dot_standby
+                    HdmiController.HdmiState.DISCONNECTED -> R.drawable.bg_dot_disconnected
+                }
             )
-            item.root.tag = port
+            item.root.tag = source.inputId
             item.root.setOnClickListener {
-                if (!hdmiController.switchToHdmi(port)) {
-                    showToast("Entrée HDMI $port indisponible (${console.label})")
+                if (!hdmiController.switchToHdmi(source)) {
+                    showToast("Entrée HDMI ${source.portNumber} indisponible (${source.displayName})")
                 }
             }
             item.root.setOnFocusChangeListener { v, hasFocus ->
@@ -384,22 +532,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 if (hasFocus) {
                     lastFocusedHomeView = v
                     scrollRowToChild(b.consolesScroll, v)
+                    scrollSectionIntoView(b.consolesSection)
                 }
             }
             b.consolesRow.addView(item.root)
         }
-        b.consolesSection.visibility = if (visibleCount > 0) View.VISIBLE else View.GONE
-    }
-
-    private fun updateConsoleStatusDots() {
-        for (i in 0 until b.consolesRow.childCount) {
-            val child = b.consolesRow.getChildAt(i)
-            val port = child.tag as? Int ?: continue
-            val dot = child.findViewById<View>(R.id.statusDot) ?: continue
-            dot.setBackgroundResource(
-                if (hdmiStates[port] == true) R.drawable.bg_dot_connected else R.drawable.bg_dot_disconnected
-            )
-        }
+        b.consolesSection.visibility = View.VISIBLE
     }
 
     private fun scrollRowToChild(scroll: android.widget.HorizontalScrollView, child: View) {
@@ -416,6 +554,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             if (target != cur) {
                 scroll.smoothScrollTo(target.coerceAtLeast(0), 0)
+            }
+        }
+    }
+
+    private fun scrollSectionIntoView(section: View) {
+        b.homeSectionsScroll.post {
+            val pad = (12 * resources.displayMetrics.density).toInt()
+            val top = (section.top - pad).coerceAtLeast(0)
+            val bottom = section.bottom + pad
+            val sy = b.homeSectionsScroll.scrollY
+            val h = b.homeSectionsScroll.height
+            if (top < sy) {
+                b.homeSectionsScroll.smoothScrollTo(0, top)
+            } else if (bottom > sy + h) {
+                b.homeSectionsScroll.smoothScrollTo(0, (bottom - h).coerceAtLeast(0))
             }
         }
     }
@@ -444,6 +597,57 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun openSettings() {
         setScreen(Screen.SETTINGS)
         rebuildSettingsList("bg_${prefs.bgMode}")
+    }
+
+    private fun showCityInputDialog() {
+        val density = resources.displayMetrics.density
+        val padH = (24 * density).toInt()
+        val padV = (12 * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+        }
+        val input = EditText(this).apply {
+            setText(prefs.weatherCity)
+            setSelection(text.length)
+            hint = LauncherPrefs.DEFAULT_WEATHER_CITY
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setSingleLine(true)
+        }
+        container.addView(input)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Ville météo")
+            .setMessage("Saisis le nom de la ville (API Open-Meteo)")
+            .setView(container)
+            .setPositiveButton("Valider") { _, _ ->
+                val entered = input.text?.toString()?.trim().orEmpty()
+                if (entered.isNotEmpty()) {
+                    prefs.weatherCity = entered
+                    rebuildSettingsList("weather_city")
+                    refreshWeather(forceRefresh = true, notifyResult = true)
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .create()
+
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                val entered = input.text?.toString()?.trim().orEmpty()
+                if (entered.isNotEmpty()) {
+                    prefs.weatherCity = entered
+                    rebuildSettingsList("weather_city")
+                    refreshWeather(forceRefresh = true, notifyResult = true)
+                }
+                dialog.dismiss()
+                true
+            } else {
+                false
+            }
+        }
+        dialog.show()
     }
 
     private fun rebuildSettingsList(focusKey: String? = currentSettingsFocusKey) {
@@ -526,45 +730,79 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         importRow.root.setOnClickListener { openImportModal() }
         list.addView(importRow.root)
 
-        addHeader("Consoles")
-        for (console in LauncherConfig.DEFAULT_CONSOLES) {
-            val rowKey = "console_${console.id}"
-            val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            row.rowPreview.visibility = View.VISIBLE
-            row.rowPreview.background = console.bg.toDrawable(4f * density)
-            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
-            val cp = (3 * density).toInt()
-            row.rowPreview.setPadding(cp, cp, cp, cp)
-            row.rowPreview.setImageResource(console.iconRes)
-            row.rowLabel.text = console.label
-            row.rowArrowLeft.visibility = View.VISIBLE
-            row.rowValue.visibility = View.VISIBLE
-            row.rowArrowRight.visibility = View.VISIBLE
-            row.rowValue.text = if (port > 0) "HDMI $port" else "Masquée"
-
-            val cycle = { delta: Int ->
-                val cur = prefs.getHdmiPort(console.id, console.defaultHdmi)
-                val next = (cur + delta + 5) % 5
-                prefs.setHdmiPort(console.id, next)
-                renderConsoles()
-                rebuildSettingsList(rowKey)
+        // Section Météo
+        addHeader("Météo")
+        val cityRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        cityRow.rowLabel.text = "Ville"
+        cityRow.rowSub.visibility = View.VISIBLE
+        cityRow.rowSub.text = "OK pour saisir · ◀ ▶ villes rapides"
+        cityRow.rowArrowLeft.visibility = View.VISIBLE
+        cityRow.rowValue.visibility = View.VISIBLE
+        cityRow.rowArrowRight.visibility = View.VISIBLE
+        cityRow.rowValue.text = prefs.weatherCity
+        val cycleCity = { delta: Int ->
+            val presets = WeatherWidget.PRESET_CITIES
+            val idx = presets.indexOfFirst { it.equals(prefs.weatherCity, ignoreCase = true) }
+            val nextIdx = if (idx < 0) 0 else (idx + delta + presets.size) % presets.size
+            prefs.weatherCity = presets[nextIdx]
+            rebuildSettingsList("weather_city")
+            refreshWeather(forceRefresh = true)
+        }
+        cityRow.root.setOnClickListener { showCityInputDialog() }
+        cityRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    cycleCity(-1)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleCity(1)
+                    return@setOnKeyListener true
+                }
             }
-            row.root.setOnClickListener { cycle(1) }
-            row.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        cycle(-1)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        cycle(1)
-                        return@setOnKeyListener true
+            false
+        }
+        bindRowFocus(cityRow, "weather_city", isAction = false)
+        list.addView(cityRow.root)
+
+        // Section Sources HDMI dynamiques (HDMI-CEC)
+        addHeader("Sources HDMI (CEC)")
+        val earcRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        earcRow.rowLabel.text = "Masquer HDMI 2 (eARC)"
+        earcRow.rowSub.visibility = View.VISIBLE
+        earcRow.rowSub.text = "Barre de son audio uniquement"
+        earcRow.rowValue.visibility = View.VISIBLE
+        earcRow.rowValue.text = if (prefs.hideHdmi2Earc) "Masqué" else "Affiché"
+        earcRow.rowCheck.visibility = if (prefs.hideHdmi2Earc) View.VISIBLE else View.GONE
+        bindRowFocus(earcRow, "hdmi_hide_earc", isAction = false)
+        earcRow.root.setOnClickListener {
+            prefs.hideHdmi2Earc = !prefs.hideHdmi2Earc
+            scheduleHdmiRefresh()
+            rebuildSettingsList("hdmi_hide_earc")
+        }
+        list.addView(earcRow.root)
+
+        if (hdmiSources.isNotEmpty()) {
+            for (src in hdmiSources) {
+                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                val rowKey = "hdmi_src_${src.portNumber}"
+                row.rowPreview.visibility = View.VISIBLE
+                row.rowPreview.background = src.bg.toDrawable(4f * density)
+                row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+                val cp = (3 * density).toInt()
+                row.rowPreview.setPadding(cp, cp, cp, cp)
+                row.rowPreview.setImageResource(src.iconRes)
+                row.rowLabel.text = src.displayName
+                row.rowSub.visibility = View.VISIBLE
+                row.rowSub.text = src.portSubtitle
+                bindRowFocus(row, rowKey, isAction = false)
+                row.root.setOnClickListener {
+                    setScreen(Screen.HOME)
+                    if (!hdmiController.switchToHdmi(src)) {
+                        showToast("Entrée HDMI ${src.portNumber} indisponible")
                     }
                 }
-                false
+                list.addView(row.root)
             }
-            bindRowFocus(row, rowKey, isAction = false)
-            list.addView(row.root)
         }
 
         addHeader("Système")
@@ -783,12 +1021,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         when (screen) {
             Screen.HOME -> {
-                updateHints(listOf("OK" to "Open", "▲" to "Settings"))
+                updateHints(listOf("OK" to "Ouvrir", "▲" to "Paramètres"))
                 val target = lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0)
                 target?.post { target.requestFocus() }
             }
-            Screen.DRAWER -> updateHints(listOf("OK" to "Open", "Back" to "Accueil"))
-            Screen.SETTINGS -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "HDMI", "Back" to "Fermer"))
+            Screen.DRAWER -> updateHints(listOf("OK" to "Ouvrir", "Back" to "Accueil"))
+            Screen.SETTINGS -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "Ville", "Back" to "Fermer"))
             Screen.IMPORT -> updateHints(listOf("OK" to "Nouveau code", "Back" to "Fermer"))
         }
     }
@@ -823,7 +1061,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             if (currentScreen == Screen.SETTINGS && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 val tag = currentFocus?.tag as? String
-                if (tag == null || !tag.startsWith("console_")) {
+                if (tag != "weather_city") {
                     handleBack()
                     return true
                 }

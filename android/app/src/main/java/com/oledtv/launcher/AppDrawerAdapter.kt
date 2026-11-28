@@ -1,16 +1,29 @@
 package com.oledtv.launcher
 
-import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.oledtv.launcher.databinding.ItemAppTileBinding
-import kotlin.math.abs
 
 class AppDrawerAdapter(
     private val onAppClick: (LauncherConfig.InstalledApp) -> Unit
 ) : RecyclerView.Adapter<AppDrawerAdapter.Holder>() {
+
+    companion object {
+        const val CARD_CORNER_DP = 14f
+        const val CARD_FILL_COLOR = 0xCC161822.toInt()
+        const val CARD_BORDER_COLOR = 0x26FFFFFF
+
+        fun createUniformCardDrawable(density: Float): GradientDrawable =
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = CARD_CORNER_DP * density
+                setColor(CARD_FILL_COLOR)
+                setStroke((1f * density).toInt().coerceAtLeast(1), CARD_BORDER_COLOR)
+            }
+    }
 
     private var items: List<LauncherConfig.InstalledApp> = emptyList()
 
@@ -34,16 +47,18 @@ class AppDrawerAdapter(
 
         fun bind(app: LauncherConfig.InstalledApp) {
             val density = b.root.resources.displayMetrics.density
-            val radius = 11f * density
             val lp = b.root.layoutParams as RecyclerView.LayoutParams
             lp.bottomMargin = (17f * density).toInt()
             lp.marginEnd = (22f * density).toInt()
             b.root.layoutParams = lp
 
+            // Carte uniforme sombre translucide #CC161822 + bordure #26FFFFFF + coins arrondis 14dp
+            b.tileBox.background = createUniformCardDrawable(density)
+            b.tileBox.clipToOutline = true
             b.tileLabel.text = app.label
+
             val spec = app.matchedSpec
             if (spec != null) {
-                b.tileBox.background = spec.bg.toDrawable(radius)
                 if (spec.wordmark != null) {
                     b.tileIcon.visibility = View.GONE
                     b.tileWordmark.visibility = View.VISIBLE
@@ -52,28 +67,23 @@ class AppDrawerAdapter(
                     b.tileWordmark.visibility = View.GONE
                     b.tileIcon.visibility = View.VISIBLE
                     b.tileIcon.setImageResource(spec.iconRes)
-                    val padH = if (spec.wideIcon) 18 else 30
-                    val padV = if (spec.wideIcon) 15 else 27
+                    val padH = if (spec.wideIcon) 18 else 28
+                    val padV = if (spec.wideIcon) 15 else 24
                     b.tileIcon.setPadding(
                         (padH * density).toInt(), (padV * density).toInt(),
                         (padH * density).toInt(), (padV * density).toInt()
                     )
                 }
+            } else if (app.bannerOrIcon != null) {
+                b.tileWordmark.visibility = View.GONE
+                b.tileIcon.visibility = View.VISIBLE
+                b.tileIcon.setImageDrawable(app.bannerOrIcon)
+                val pad = (14 * density).toInt()
+                b.tileIcon.setPadding(pad, pad, pad, pad)
             } else {
-                val hue = (abs(app.label.hashCode()) % 360).toFloat()
-                val bgColor = Color.HSVToColor(floatArrayOf(hue, 0.34f, 0.26f))
-                b.tileBox.background = LauncherConfig.TileBackground.Solid(bgColor).toDrawable(radius)
-                if (app.bannerOrIcon != null) {
-                    b.tileWordmark.visibility = View.GONE
-                    b.tileIcon.visibility = View.VISIBLE
-                    b.tileIcon.setImageDrawable(app.bannerOrIcon)
-                    val pad = (16 * density).toInt()
-                    b.tileIcon.setPadding(pad, pad, pad, pad)
-                } else {
-                    b.tileIcon.visibility = View.GONE
-                    b.tileWordmark.visibility = View.VISIBLE
-                    b.tileWordmark.text = app.label.take(2).uppercase()
-                }
+                b.tileIcon.visibility = View.GONE
+                b.tileWordmark.visibility = View.VISIBLE
+                b.tileWordmark.text = app.label.take(2).uppercase()
             }
 
             b.root.setOnClickListener { onAppClick(app) }

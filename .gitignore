@@ -5,9 +5,13 @@ arn0-tv/
 preview/imports/
 
 # Android build & secrets locaux
+**/build/
+**/.gradle/
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
+local.properties
 android/local.properties
 android/keystore.properties
 *.jks

@@ -2,7 +2,8 @@
 <resources>
     <string name="app_name">OLED Launcher</string>
     <string name="section_apps">APPS</string>
-    <string name="section_consoles">CONSOLES</string>
+    <string name="section_watch_next">REPRENDRE LA LECTURE</string>
+    <string name="section_consoles">SOURCES HDMI</string>
     <string name="all_apps_label">Toutes les applis</string>
     <string name="settings_title">Paramètres</string>
     <string name="drawer_title">Toutes les applis</string>

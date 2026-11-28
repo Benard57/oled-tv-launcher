@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -5,11 +6,15 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val keystorePropsFile = rootProject.file("keystore.properties")
+val localKeystorePropsFile = rootProject.file("keystore.properties")
+val userKeystorePropsFile = File(System.getProperty("user.home"), ".oled-launcher-signing.properties")
+val keystorePropsFile = when {
+    localKeystorePropsFile.exists() -> localKeystorePropsFile
+    userKeystorePropsFile.exists() -> userKeystorePropsFile
+    else -> null
+}
 val keystoreProps = Properties().apply {
-    if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
-    }
+    keystorePropsFile?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -20,17 +25,23 @@ android {
         applicationId = "com.oledtv.launcher"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
         create("release") {
-            if (keystoreProps.containsKey("storeFile")) {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
+            val storeFilePath = keystoreProps.getProperty("storeFile")
+                ?: System.getenv("OLED_LAUNCHER_KEYSTORE")
+            if (!storeFilePath.isNullOrBlank()) {
+                storeFile = file(storeFilePath)
                 storePassword = keystoreProps.getProperty("storePassword")
+                    ?: System.getenv("OLED_LAUNCHER_STORE_PASSWORD")
                 keyAlias = keystoreProps.getProperty("keyAlias")
+                    ?: System.getenv("OLED_LAUNCHER_KEY_ALIAS")
                 keyPassword = keystoreProps.getProperty("keyPassword")
+                    ?: System.getenv("OLED_LAUNCHER_KEY_PASSWORD")
+                    ?: storePassword
             }
         }
     }
@@ -66,6 +77,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
     testImplementation("junit:junit:4.13.2")
 }
