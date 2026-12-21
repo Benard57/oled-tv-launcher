@@ -2226,7 +2226,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             otaDownloading -> "Téléchargement APK en cours : $otaDownloadPercent %"
             otaStatusText != null -> otaStatusText
             avail != null && avail.changelog.isNotBlank() -> avail.changelog
-            else -> "Version actuelle : v${BuildConfig.VERSION_NAME} (${LauncherConfig.FLAVOR_ID}) · à la demande"
+            else -> "${getString(R.string.app_name)} · v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}) · à la demande"
         }
         otaRow.rowValue.visibility = View.VISIBLE
         otaRow.rowValue.text = when {

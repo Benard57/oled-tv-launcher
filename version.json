@@ -1,7 +1,7 @@
 {
-  "versionCode": 21,
-  "versionName": "2.5.0",
-  "changelog": "Intégration Spotify Web API (OAuth 2.0 PKCE via QR code), mini-contrôleur en haut de l'accueil (Play/Pause, Suivant, Spotify TV), gestion intelligente des conflits avec les musiques locales, nouvelle étape Musique/Spotify dans l'onboarding et animations météo/saisonnières maintenues dans les Paramètres.",
+  "versionCode": 22,
+  "versionName": "2.5.1",
+  "changelog": "Clarification de la distinction entre les éditions TV (TV Launcher · com.oledtv.launcher.tv) et OLED (OLED TV Launcher · com.oledtv.launcher) avec noms affichés explicites, OTA préservée et documentation ADB complète par flavor.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
