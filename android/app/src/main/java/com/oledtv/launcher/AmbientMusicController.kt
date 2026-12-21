@@ -31,7 +31,7 @@ import kotlin.random.Random
  * paliers de volume dédiés, courbe de gain perceptuelle, mode de lecture et sélection de piste.
  */
 object AmbientMusicMath {
-    val VOLUME_STEPS = intArrayOf(10, 20, 35, 50)
+    val VOLUME_STEPS = intArrayOf(0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
     const val DEFAULT_VOLUME_PERCENT = 20
 
     const val MODE_SEQUENTIAL = "sequential"
@@ -224,9 +224,9 @@ object AmbientMusicMath {
     }
 
     /**
-     * Déplace le volume d'un palier (-1 ou +1).
-     * - wrap = false (flèches ◀/▶) : borne entre 10 % et 50 % comme un slider.
-     * - wrap = true (bouton OK) : boucle 10 % → 20 % → 35 % → 50 % → 10 %.
+     * Déplace le volume d'un palier (-1 ou +1, par pas de 10 %).
+     * - wrap = false (flèches ◀/▶) : borne entre 0 % (muet) et 100 % comme un slider.
+     * - wrap = true (bouton OK) : boucle 0 % → 10 % → … → 100 % → 0 %.
      */
     fun stepVolume(currentPercent: Int, delta: Int, wrap: Boolean): Int {
         val nearest = nearestStep(currentPercent)

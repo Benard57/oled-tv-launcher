@@ -13,21 +13,28 @@ class AmbientMusicTest {
 
     @Test
     fun volumeStepsSnapAndNavigateCleanly() {
-        assertEquals(10, AmbientMusicMath.nearestStep(0))
+        assertEquals(
+            listOf(0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100),
+            AmbientMusicMath.VOLUME_STEPS.toList()
+        )
+        assertEquals(0, AmbientMusicMath.nearestStep(-10))
+        assertEquals(0, AmbientMusicMath.nearestStep(0))
         assertEquals(10, AmbientMusicMath.nearestStep(14))
         assertEquals(20, AmbientMusicMath.nearestStep(18))
-        assertEquals(35, AmbientMusicMath.nearestStep(30))
-        assertEquals(50, AmbientMusicMath.nearestStep(80))
+        assertEquals(30, AmbientMusicMath.nearestStep(30))
+        assertEquals(80, AmbientMusicMath.nearestStep(80))
+        assertEquals(100, AmbientMusicMath.nearestStep(120))
 
-        assertEquals(10, AmbientMusicMath.stepVolume(10, -1, wrap = false))
+        assertEquals(0, AmbientMusicMath.stepVolume(0, -1, wrap = false))
+        assertEquals(10, AmbientMusicMath.stepVolume(0, 1, wrap = false))
         assertEquals(20, AmbientMusicMath.stepVolume(10, 1, wrap = false))
-        assertEquals(35, AmbientMusicMath.stepVolume(20, 1, wrap = false))
-        assertEquals(50, AmbientMusicMath.stepVolume(35, 1, wrap = false))
-        assertEquals(50, AmbientMusicMath.stepVolume(50, 1, wrap = false))
-        assertEquals(35, AmbientMusicMath.stepVolume(50, -1, wrap = false))
+        assertEquals(30, AmbientMusicMath.stepVolume(20, 1, wrap = false))
+        assertEquals(100, AmbientMusicMath.stepVolume(90, 1, wrap = false))
+        assertEquals(100, AmbientMusicMath.stepVolume(100, 1, wrap = false))
+        assertEquals(90, AmbientMusicMath.stepVolume(100, -1, wrap = false))
 
-        assertEquals(10, AmbientMusicMath.stepVolume(50, 1, wrap = true))
-        assertEquals(50, AmbientMusicMath.stepVolume(10, -1, wrap = true))
+        assertEquals(0, AmbientMusicMath.stepVolume(100, 1, wrap = true))
+        assertEquals(100, AmbientMusicMath.stepVolume(0, -1, wrap = true))
     }
 
     @Test
@@ -35,15 +42,15 @@ class AmbientMusicTest {
         val g0 = AmbientMusicMath.gainForPercent(0)
         val g10 = AmbientMusicMath.gainForPercent(10)
         val g20 = AmbientMusicMath.gainForPercent(20)
-        val g35 = AmbientMusicMath.gainForPercent(35)
         val g50 = AmbientMusicMath.gainForPercent(50)
+        val g100 = AmbientMusicMath.gainForPercent(100)
 
         assertEquals(0f, g0, 0.0001f)
         assertTrue(g10 in 0.02f..0.05f)
         assertTrue(g20 in 0.06f..0.12f)
-        assertTrue(g35 in 0.16f..0.25f)
         assertTrue(g50 in 0.30f..0.42f)
-        assertTrue(g50 > g35 && g35 > g20 && g20 > g10 && g10 > g0)
+        assertEquals(1f, g100, 0.0001f)
+        assertTrue(g100 > g50 && g50 > g20 && g20 > g10 && g10 > g0)
     }
 
     @Test

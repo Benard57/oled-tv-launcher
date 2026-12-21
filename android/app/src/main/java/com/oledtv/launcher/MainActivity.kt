@@ -2070,7 +2070,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         musicVolRow.rowArrowRight.visibility = View.VISIBLE
         val refreshMusicVolRow = {
             val cur = prefs.ambientMusicVolumePercent
-            musicVolRow.rowValue.text = "$cur %"
+            musicVolRow.rowValue.text = if (cur == 0) "0 % (Muet)" else "$cur %"
             val (canLeft, canRight) = SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, cur)
             updateBoundedArrows(musicVolRow, canLeft, canRight)
         }

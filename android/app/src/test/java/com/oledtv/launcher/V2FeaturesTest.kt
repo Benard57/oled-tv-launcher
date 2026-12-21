@@ -173,7 +173,7 @@ class V2FeaturesTest {
             slideshowIntervalSec = 60,
             ambientMusicEnabled = false,
             ambientMusicAutoSeasonal = false,
-            ambientMusicVolumePercent = 35,
+            ambientMusicVolumePercent = 40,
             ambientMusicMode = AmbientMusicMath.MODE_SHUFFLE,
             ambientMusicTrackId = "raw:silent_night",
             audioSource = LauncherPrefs.AUDIO_SOURCE_SPOTIFY,

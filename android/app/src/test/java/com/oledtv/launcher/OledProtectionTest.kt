@@ -74,9 +74,9 @@ class OledProtectionTest {
         assertTrue(SlideshowMath.canDecrement(300))
         assertFalse(SlideshowMath.canIncrement(300))
 
-        assertEquals(false to true, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 10))
-        assertEquals(true to true, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 20))
-        assertEquals(true to false, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 50))
+        assertEquals(false to true, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 0))
+        assertEquals(true to true, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 50))
+        assertEquals(true to false, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 100))
         assertEquals(false to true, SlideshowMath.arrowBounds(LauncherPrefs.OLED_PURE_DELAYS_SEC, 120))
         assertEquals(true to false, SlideshowMath.arrowBounds(LauncherPrefs.OLED_PURE_DELAYS_SEC, 0))
     }
