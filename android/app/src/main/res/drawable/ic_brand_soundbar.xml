@@ -1,0 +1,36 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Ondes acoustiques discrètes au-dessus de la barre de son -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M8.5,8.8 C10.4,7.4 13.6,7.4 15.5,8.8"
+        android:strokeWidth="1.5"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6.2,6.2 C9.4,4.0 14.6,4.0 17.8,6.2"
+        android:strokeWidth="1.5"
+        android:strokeColor="#80FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Châssis barre de son épuré -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.5,12.2 L20.5,12.2 C21.6,12.2 22.5,13.1 22.5,14.2 L22.5,17.2 C22.5,18.3 21.6,19.2 20.5,19.2 L3.5,19.2 C2.4,19.2 1.5,18.3 1.5,17.2 L1.5,14.2 C1.5,13.1 2.4,12.2 3.5,12.2 Z"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineJoin="round" />
+    <!-- Haut-parleurs gauche / centre / droite -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6,14.5 A1.2,1.2 0 1,0 6,16.9 A1.2,1.2 0 1,0 6,14.5 Z M18,14.5 A1.2,1.2 0 1,0 18,16.9 A1.2,1.2 0 1,0 18,14.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.8,15.7 H14.2"
+        android:strokeWidth="1.7"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeLineCap="round" />
+</vector>

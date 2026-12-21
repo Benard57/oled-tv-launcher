@@ -1,0 +1,123 @@
+package com.oledtv.launcher
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class AmbientMusicTest {
+
+    @Test
+    fun volumeStepsSnapAndNavigateCleanly() {
+        assertEquals(10, AmbientMusicMath.nearestStep(0))
+        assertEquals(10, AmbientMusicMath.nearestStep(14))
+        assertEquals(20, AmbientMusicMath.nearestStep(18))
+        assertEquals(35, AmbientMusicMath.nearestStep(30))
+        assertEquals(50, AmbientMusicMath.nearestStep(80))
+
+        assertEquals(10, AmbientMusicMath.stepVolume(10, -1, wrap = false))
+        assertEquals(20, AmbientMusicMath.stepVolume(10, 1, wrap = false))
+        assertEquals(35, AmbientMusicMath.stepVolume(20, 1, wrap = false))
+        assertEquals(50, AmbientMusicMath.stepVolume(35, 1, wrap = false))
+        assertEquals(50, AmbientMusicMath.stepVolume(50, 1, wrap = false))
+        assertEquals(35, AmbientMusicMath.stepVolume(50, -1, wrap = false))
+
+        assertEquals(10, AmbientMusicMath.stepVolume(50, 1, wrap = true))
+        assertEquals(50, AmbientMusicMath.stepVolume(10, -1, wrap = true))
+    }
+
+    @Test
+    fun perceptualGainCurveIsMonotonicAndSoft() {
+        val g0 = AmbientMusicMath.gainForPercent(0)
+        val g10 = AmbientMusicMath.gainForPercent(10)
+        val g20 = AmbientMusicMath.gainForPercent(20)
+        val g35 = AmbientMusicMath.gainForPercent(35)
+        val g50 = AmbientMusicMath.gainForPercent(50)
+
+        assertEquals(0f, g0, 0.0001f)
+        assertTrue(g10 in 0.02f..0.05f)
+        assertTrue(g20 in 0.06f..0.12f)
+        assertTrue(g35 in 0.16f..0.25f)
+        assertTrue(g50 in 0.30f..0.42f)
+        assertTrue(g50 > g35 && g35 > g20 && g20 > g10 && g10 > g0)
+    }
+
+    @Test
+    fun playlistAdvancementHandlesSequentialShuffleAndSingle() {
+        // Sequential wraps
+        assertEquals(1, AmbientMusicMath.nextTrackIndex(0, 3, AmbientMusicMath.MODE_SEQUENTIAL))
+        assertEquals(2, AmbientMusicMath.nextTrackIndex(1, 3, AmbientMusicMath.MODE_SEQUENTIAL))
+        assertEquals(0, AmbientMusicMath.nextTrackIndex(2, 3, AmbientMusicMath.MODE_SEQUENTIAL))
+
+        // Single repeats same index
+        assertEquals(1, AmbientMusicMath.nextTrackIndex(1, 3, AmbientMusicMath.MODE_SINGLE))
+
+        // Shuffle never picks same index immediately when >= 2 tracks
+        val rng = Random(42)
+        for (cur in 0..2) {
+            repeat(20) {
+                val next = AmbientMusicMath.nextTrackIndex(cur, 3, AmbientMusicMath.MODE_SHUFFLE, rng)
+                assertTrue(next in 0..2)
+                assertNotEquals(cur, next)
+            }
+        }
+    }
+
+    @Test
+    fun playbackPolicyAndBuiltInTracksAreConsistent() {
+        assertTrue(AmbientMusicMath.shouldPlay(enabled = true, hostActive = true, hasCustomAudio = false, season = Season.WINTER))
+        assertFalse(AmbientMusicMath.shouldPlay(enabled = false, hostActive = true, hasCustomAudio = false, season = Season.WINTER))
+        assertFalse(AmbientMusicMath.shouldPlay(enabled = true, hostActive = false, hasCustomAudio = true, season = Season.WINTER))
+        assertFalse(AmbientMusicMath.shouldPlay(enabled = true, hostActive = true, hasCustomAudio = false, season = Season.NONE))
+        assertTrue(AmbientMusicMath.shouldPlay(enabled = true, hostActive = true, hasCustomAudio = true, season = Season.NONE))
+
+        val winterTracks = AmbientMusicController.builtInTracksForSeason(Season.WINTER)
+        assertEquals(3, winterTracks.size)
+        assertTrue(AmbientMusicController.builtInTracksForSeason(Season.NONE).isEmpty())
+    }
+
+    @Test
+    fun supportedAudioExtensionsAndTitleFormatting() {
+        assertTrue(AmbientMusicMath.isSupportedAudioFileName("ambient_last_christmas.ogg"))
+        assertTrue(AmbientMusicMath.isSupportedAudioFileName("ambient_petit_papa_noel.mp3"))
+        assertFalse(AmbientMusicMath.isSupportedAudioFileName("wallpaper.jpg"))
+
+        assertEquals("Last Christmas", AmbientMusicMath.formatTrackTitleFromFileName("ambient_last_christmas.ogg"))
+        assertEquals("Petit Papa Noel", AmbientMusicMath.formatTrackTitleFromFileName("ambient_petit_papa_noel.mp3"))
+
+        assertNotNull(SeasonalCatalog.ambientAudioRes(Season.WINTER))
+        assertNull(SeasonalCatalog.ambientAudioRes(Season.NONE))
+    }
+
+    @Test
+    fun crossfadeMathComputesEqualPowerCurveAndTriggerDelay() {
+        val (outStart, inStart) = AmbientMusicMath.equalPowerFade(0f)
+        assertEquals(1f, outStart, 0.001f)
+        assertEquals(0f, inStart, 0.001f)
+
+        val (outMid, inMid) = AmbientMusicMath.equalPowerFade(0.5f)
+        assertEquals(0.7071f, outMid, 0.01f)
+        assertEquals(0.7071f, inMid, 0.01f)
+        assertEquals(1f, outMid * outMid + inMid * inMid, 0.001f)
+
+        val (outEnd, inEnd) = AmbientMusicMath.equalPowerFade(1f)
+        assertEquals(0f, outEnd, 0.001f)
+        assertEquals(1f, inEnd, 0.001f)
+
+        // Short tracks skip crossfade scheduling
+        assertNull(AmbientMusicMath.crossfadeTriggerDelayMs(durationMs = 4000, positionMs = 0))
+        // Normal track triggers crossfadeMs before end
+        assertEquals(
+            80100L,
+            AmbientMusicMath.crossfadeTriggerDelayMs(durationMs = 82500, positionMs = 0, crossfadeMs = 2400L)
+        )
+        assertEquals(
+            0L,
+            AmbientMusicMath.crossfadeTriggerDelayMs(durationMs = 82500, positionMs = 81000, crossfadeMs = 2400L)
+        )
+    }
+}

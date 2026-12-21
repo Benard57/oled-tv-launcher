@@ -11,6 +11,37 @@ class LauncherPrefs(context: Context) {
         const val BG_STARS = "stars"
         const val BG_PHOTO = "photo"
         const val CUSTOM_WALLPAPER_FILE = "custom_wallpaper.jpg"
+        const val CUSTOM_AUDIO_FILE = "custom_ambient_audio"
+        const val SLIDESHOW_DIR = "slideshow_photos"
+        const val AMBIENT_PLAYLIST_DIR = "ambient_playlist"
+
+        const val DECOR_GARLAND = "garland"
+        const val DECOR_OFF = "off"
+
+        const val EFFECT_MODE_AUTO = "auto"
+        const val EFFECT_MODE_WEATHER_LIVE = "weather_live"
+        const val EFFECT_MODE_WINTER = "winter"
+        const val EFFECT_MODE_SPRING = "spring"
+        const val EFFECT_MODE_SUMMER = "summer"
+        const val EFFECT_MODE_AUTUMN = "autumn"
+        const val EFFECT_MODE_OFF = "off"
+
+        val EFFECT_MODES = listOf(
+            EFFECT_MODE_AUTO,
+            EFFECT_MODE_WEATHER_LIVE,
+            EFFECT_MODE_WINTER,
+            EFFECT_MODE_SPRING,
+            EFFECT_MODE_SUMMER,
+            EFFECT_MODE_AUTUMN,
+            EFFECT_MODE_OFF
+        )
+
+        val SLIDESHOW_INTERVALS_SEC = intArrayOf(15, 30, 60, 300)
+        const val DEFAULT_SLIDESHOW_INTERVAL_SEC = 30
+        val OLED_PURE_DELAYS_SEC = intArrayOf(120, 300, 600, 900, 0)
+        const val DEFAULT_OLED_PURE_DELAY_SEC = 300
+        private const val PINNED_APPS_KEY = "pinned_app_packages_v1"
+        private const val PINNED_APPS_CUSTOMIZED_KEY = "pinned_apps_customized_v1"
     }
 
     private val prefs = context.getSharedPreferences("oled_launcher_prefs", Context.MODE_PRIVATE)
@@ -21,14 +52,249 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putString("bg_mode", value).apply()
         }
 
+    var seasonalEffectsEnabled: Boolean
+        get() = prefs.getBoolean("seasonal_effects_enabled", true) && !performanceMode
+        set(value) {
+            prefs.edit().putBoolean("seasonal_effects_enabled", value).apply()
+        }
+
+    var performanceMode: Boolean
+        get() = prefs.getBoolean("performance_mode", false)
+        set(value) {
+            prefs.edit().putBoolean("performance_mode", value).apply()
+        }
+
+    var seasonalEffectMode: String
+        get() {
+            val saved = prefs.getString("seasonal_effect_mode", EFFECT_MODE_AUTO)
+            return if (saved in EFFECT_MODES) saved!! else EFFECT_MODE_AUTO
+        }
+        set(value) {
+            val normalized = if (value in EFFECT_MODES) value else EFFECT_MODE_AUTO
+            prefs.edit()
+                .putString("seasonal_effect_mode", normalized)
+                .putBoolean("seasonal_effects_enabled", normalized != EFFECT_MODE_OFF)
+                .apply()
+        }
+
+    var oledProtectionEnabled: Boolean
+        get() = prefs.getBoolean("oled_protection_enabled", LauncherConfig.OLED_PROTECTION_DEFAULT)
+        set(value) {
+            prefs.edit().putBoolean("oled_protection_enabled", value).apply()
+        }
+
+    var onboardingCompleted: Boolean
+        get() = prefs.getBoolean("onboarding_completed_v2", false)
+        set(value) {
+            prefs.edit().putBoolean("onboarding_completed_v2", value).apply()
+        }
+
+    var seasonalDecorMode: String
+        get() = when (prefs.getString("seasonal_decor_mode", DECOR_GARLAND)) {
+            DECOR_OFF -> DECOR_OFF
+            else -> DECOR_GARLAND
+        }
+        set(value) {
+            val normalized = if (value == DECOR_OFF) DECOR_OFF else DECOR_GARLAND
+            prefs.edit().putString("seasonal_decor_mode", normalized).apply()
+        }
+
+    val isGarlandEnabled: Boolean
+        get() = seasonalDecorMode == DECOR_GARLAND
+
+    var pinnedAppsCustomized: Boolean
+        get() = prefs.getBoolean(PINNED_APPS_CUSTOMIZED_KEY, false)
+        set(value) {
+            prefs.edit().putBoolean(PINNED_APPS_CUSTOMIZED_KEY, value).apply()
+        }
+
+    var pinnedAppPackages: List<String>
+        get() {
+            val raw = prefs.getString(PINNED_APPS_KEY, "") ?: ""
+            return PinnedAppsMath.deserialize(raw)
+        }
+        set(value) {
+            prefs.edit()
+                .putString(PINNED_APPS_KEY, PinnedAppsMath.serialize(value))
+                .putBoolean(PINNED_APPS_CUSTOMIZED_KEY, true)
+                .apply()
+        }
+
+    fun resetPinnedApps() {
+        prefs.edit()
+            .remove(PINNED_APPS_KEY)
+            .putBoolean(PINNED_APPS_CUSTOMIZED_KEY, false)
+            .apply()
+    }
+
+    var ambientMusicEnabled: Boolean
+        get() = prefs.getBoolean("ambient_music_enabled", true)
+        set(value) {
+            prefs.edit().putBoolean("ambient_music_enabled", value).apply()
+        }
+
+    var ambientMusicVolumePercent: Int
+        get() = AmbientMusicMath.nearestStep(
+            prefs.getInt("ambient_music_volume_percent", AmbientMusicMath.DEFAULT_VOLUME_PERCENT)
+        )
+        set(value) {
+            prefs.edit().putInt(
+                "ambient_music_volume_percent",
+                AmbientMusicMath.nearestStep(value)
+            ).apply()
+        }
+
+    var ambientMusicTrackId: String
+        get() = prefs.getString("ambient_music_track_id", "") ?: ""
+        set(value) {
+            prefs.edit().putString("ambient_music_track_id", value).apply()
+        }
+
+    var ambientMusicMode: String
+        get() = AmbientMusicMath.normalizeMode(prefs.getString("ambient_music_mode", null))
+        set(value) {
+            prefs.edit().putString("ambient_music_mode", AmbientMusicMath.normalizeMode(value)).apply()
+        }
+
+    var customAudioDisplayName: String?
+        get() = prefs.getString("custom_ambient_audio_name", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove("custom_ambient_audio_name").apply()
+            } else {
+                prefs.edit().putString("custom_ambient_audio_name", value).apply()
+            }
+        }
+
+    var weatherCityKey: String
+        get() = prefs.getString("weather_city_key", WeatherCities.KEY_DEFAULT) ?: WeatherCities.KEY_DEFAULT
+        set(value) {
+            prefs.edit().putString("weather_city_key", value).apply()
+        }
+
+    var weatherCustomCityName: String?
+        get() = prefs.getString("weather_custom_city_name", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) prefs.edit().remove("weather_custom_city_name").apply()
+            else prefs.edit().putString("weather_custom_city_name", value.trim()).apply()
+        }
+
+    var weatherCustomLat: Double?
+        get() = prefs.getString("weather_custom_lat", null)?.toDoubleOrNull()
+        set(value) {
+            if (value == null) prefs.edit().remove("weather_custom_lat").apply()
+            else prefs.edit().putString("weather_custom_lat", value.toString()).apply()
+        }
+
+    var weatherCustomLon: Double?
+        get() = prefs.getString("weather_custom_lon", null)?.toDoubleOrNull()
+        set(value) {
+            if (value == null) prefs.edit().remove("weather_custom_lon").apply()
+            else prefs.edit().putString("weather_custom_lon", value.toString()).apply()
+        }
+
+    fun setCustomWeatherCity(name: String, lat: Double, lon: Double) {
+        prefs.edit()
+            .putString("weather_city_key", WeatherCities.KEY_CUSTOM)
+            .putString("weather_custom_city_name", name.trim())
+            .putString("weather_custom_lat", lat.toString())
+            .putString("weather_custom_lon", lon.toString())
+            .apply()
+    }
+
+    var showSoundbarTile: Boolean
+        get() = prefs.getBoolean("show_soundbar_tile", true)
+        set(value) {
+            prefs.edit().putBoolean("show_soundbar_tile", value).apply()
+        }
+
+    var slideshowIntervalSec: Int
+        get() {
+            val saved = prefs.getInt("slideshow_interval_sec", DEFAULT_SLIDESHOW_INTERVAL_SEC)
+            return SLIDESHOW_INTERVALS_SEC.minByOrNull { kotlin.math.abs(it - saved) }
+                ?: DEFAULT_SLIDESHOW_INTERVAL_SEC
+        }
+        set(value) {
+            val nearest = SLIDESHOW_INTERVALS_SEC.minByOrNull { kotlin.math.abs(it - value) }
+                ?: DEFAULT_SLIDESHOW_INTERVAL_SEC
+            prefs.edit().putInt("slideshow_interval_sec", nearest).apply()
+        }
+
+    var oledPureDelaySec: Int
+        get() {
+            val saved = prefs.getInt("oled_pure_delay_sec", DEFAULT_OLED_PURE_DELAY_SEC)
+            return OLED_PURE_DELAYS_SEC.firstOrNull { it == saved } ?: DEFAULT_OLED_PURE_DELAY_SEC
+        }
+        set(value) {
+            val valid = if (value in OLED_PURE_DELAYS_SEC) value else DEFAULT_OLED_PURE_DELAY_SEC
+            prefs.edit().putInt("oled_pure_delay_sec", valid).apply()
+        }
+
     fun customPhotoFile(context: Context): File = File(context.filesDir, CUSTOM_WALLPAPER_FILE)
 
-    fun hasCustomPhoto(context: Context): Boolean = customPhotoFile(context).exists()
+    fun slideshowDir(context: Context): File = File(context.filesDir, SLIDESHOW_DIR).apply {
+        if (!exists()) runCatching { mkdirs() }
+    }
+
+    /**
+     * Retourne toutes les photos importées (diaporama + photo unique historique si présente), triées.
+     */
+    fun slideshowPhotoFiles(context: Context): List<File> {
+        val files = ArrayList<File>()
+        val dir = File(context.filesDir, SLIDESHOW_DIR)
+        if (dir.isDirectory) {
+            dir.listFiles()
+                ?.filter { it.isFile && it.length() > 0L && it.name.endsWith(".jpg", ignoreCase = true) }
+                ?.sortedBy { it.name }
+                ?.let { files.addAll(it) }
+        }
+        val legacy = customPhotoFile(context)
+        if (legacy.isFile && legacy.length() > 0L && files.isEmpty()) {
+            files.add(legacy)
+        }
+        return files
+    }
+
+    fun hasCustomPhoto(context: Context): Boolean = slideshowPhotoFiles(context).isNotEmpty()
+
+    fun clearSlideshowPhotos(context: Context) {
+        runCatching { customPhotoFile(context).delete() }
+        val dir = File(context.filesDir, SLIDESHOW_DIR)
+        runCatching { dir.listFiles()?.forEach { it.delete() } }
+    }
+
+    fun customAudioFile(context: Context): File = File(context.filesDir, CUSTOM_AUDIO_FILE)
+
+    fun ambientPlaylistDir(context: Context): File = File(context.filesDir, AMBIENT_PLAYLIST_DIR).apply {
+        if (!exists()) runCatching { mkdirs() }
+    }
+
+    fun hasCustomAudio(context: Context): Boolean {
+        val f = customAudioFile(context)
+        if (f.exists() && f.length() > 0L) return true
+        val dir = File(context.filesDir, AMBIENT_PLAYLIST_DIR)
+        return dir.isDirectory && dir.listFiles()?.any { it.isFile && it.length() > 0L } == true
+    }
+
+    fun clearCustomAudio(context: Context) {
+        runCatching { customAudioFile(context).delete() }
+        val dir = File(context.filesDir, AMBIENT_PLAYLIST_DIR)
+        runCatching { dir.listFiles()?.forEach { it.delete() } }
+        customAudioDisplayName = null
+    }
 
     fun getHdmiPort(consoleId: String, defaultPort: Int): Int =
-        prefs.getInt("hdmi_$consoleId", defaultPort).coerceIn(0, 4)
+        prefs.getInt("hdmi_$consoleId", defaultPort).coerceIn(0, LauncherConfig.MAX_HDMI_PORTS)
 
     fun setHdmiPort(consoleId: String, port: Int) {
-        prefs.edit().putInt("hdmi_$consoleId", port.coerceIn(0, 4)).apply()
+        prefs.edit().putInt("hdmi_$consoleId", port.coerceIn(0, LauncherConfig.MAX_HDMI_PORTS)).apply()
+    }
+
+    fun getHdmiStyleOverride(consoleId: String): String =
+        prefs.getString("hdmi_style_$consoleId", HdmiCecStyleResolver.OVERRIDE_AUTO)
+            ?: HdmiCecStyleResolver.OVERRIDE_AUTO
+
+    fun setHdmiStyleOverride(consoleId: String, styleKey: String) {
+        prefs.edit().putString("hdmi_style_$consoleId", styleKey).apply()
     }
 }

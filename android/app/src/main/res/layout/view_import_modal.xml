@@ -9,6 +9,7 @@
     android:visibility="gone">
 
     <LinearLayout
+        android:id="@+id/importModalCard"
         android:layout_width="680dp"
         android:layout_height="wrap_content"
         android:layout_gravity="center"

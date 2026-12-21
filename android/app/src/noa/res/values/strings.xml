@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Launcher</string>
+    <string name="section_consoles">ENTRÉES HDMI</string>
+    <string name="settings_section_inputs">Entrées HDMI</string>
+    <string name="bg_black_title">Noir pur</string>
+    <string name="bg_black_sub">Fond uni · #000000</string>
+</resources>

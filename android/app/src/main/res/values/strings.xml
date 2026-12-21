@@ -2,13 +2,16 @@
 <resources>
     <string name="app_name">OLED Launcher</string>
     <string name="section_apps">APPS</string>
-    <string name="section_consoles">CONSOLES</string>
+    <string name="section_consoles">ENTRÉES HDMI</string>
+    <string name="settings_section_inputs">Entrées HDMI</string>
+    <string name="bg_black_title">Noir OLED pur</string>
+    <string name="bg_black_sub">Pixels éteints · #000000</string>
     <string name="all_apps_label">Toutes les applis</string>
     <string name="settings_title">Paramètres</string>
     <string name="drawer_title">Toutes les applis</string>
-    <string name="import_title">Importer une photo</string>
+    <string name="import_title">Configurer depuis le téléphone</string>
     <string name="import_step_1">Connecte ton téléphone au même Wi-Fi que la TV</string>
     <string name="import_step_2">Scanne ce QR code avec l’appareil photo</string>
-    <string name="import_step_3">Choisis une photo : elle s’affiche ici automatiquement</string>
+    <string name="import_step_3">Envoie des photos, des musiques ou change la ville météo</string>
     <string name="qr_expired_overlay">Code expiré\nOK pour un nouveau code</string>
 </resources>

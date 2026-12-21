@@ -8,11 +8,66 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.URLDecoder
 import java.security.SecureRandom
 
 /**
- * Mini-serveur HTTP local embarqué pour recevoir une photo depuis le téléphone sur le Wi-Fi local.
- * Aucun cloud, aucun service persistant : démarré uniquement quand la modale QR est ouverte.
+ * Routage pur (testable hors Android) du mini serveur HTTP local.
+ */
+object LocalServerRoutes {
+    enum class Action {
+        INDEX,
+        STATE,
+        UPLOAD_PHOTO,
+        UPLOAD_AUDIO,
+        WEATHER_SEARCH,
+        WEATHER_SET,
+        CONFIG_EXPORT,
+        CONFIG_IMPORT
+    }
+
+    data class ParsedRoute(val token: String, val action: Action)
+
+    private val ROUTE_REGEX = Regex(
+        "^/u/([0-9a-f]{32})(?:/(upload|upload-audio|state|weather/search|weather|config/export|config/import))?/?$"
+    )
+
+    fun parse(uri: String): ParsedRoute? {
+        val m = ROUTE_REGEX.matchEntire(uri) ?: return null
+        val token = m.groupValues[1]
+        val action = when (m.groupValues[2]) {
+            "" -> Action.INDEX
+            "state" -> Action.STATE
+            "upload" -> Action.UPLOAD_PHOTO
+            "upload-audio" -> Action.UPLOAD_AUDIO
+            "weather/search" -> Action.WEATHER_SEARCH
+            "weather" -> Action.WEATHER_SET
+            "config/export" -> Action.CONFIG_EXPORT
+            "config/import" -> Action.CONFIG_IMPORT
+            else -> return null
+        }
+        return ParsedRoute(token, action)
+    }
+
+    fun sanitizeUploadedFileName(raw: String?, fallback: String): String {
+        val decoded = raw?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            .orEmpty()
+        return decoded.ifEmpty { fallback }
+    }
+}
+
+/**
+ * Mini-serveur HTTP local embarqué pour configurer la TV depuis le téléphone sur le Wi-Fi local :
+ * - Upload de photos de diaporama (adaptation 4K)
+ * - Upload de musiques d'ambiance (.mp3, .ogg, .m4a, .wav, .flac, .aac, .opus)
+ * - Recherche et édition de la ville météo (Open-Meteo à la demande)
+ * - Export / Import de la configuration `.json`
+ *
+ * Zéro cloud, zéro service persistant : démarré UNIQUEMENT quand l'écran QR est affiché
+ * et arrêté immédiatement à sa fermeture.
  */
 class LocalUploadServer private constructor(
     private val context: Context,
@@ -20,19 +75,31 @@ class LocalUploadServer private constructor(
     private val listener: Listener
 ) : NanoHTTPD(port) {
 
+    data class PortalStatus(
+        val weatherCity: String,
+        val photoCount: Int,
+        val musicCount: Int
+    )
+
     interface Listener {
         fun onPageOpened()
-        fun onUploadProgress(progress: Float)
-        fun onUploadReceived(tempFile: File)
+        fun onUploadProgress(progress: Float, batchIndex: Int, batchTotal: Int, kind: String)
+        fun onUploadReceived(tempFile: File, batchIndex: Int, batchTotal: Int)
+        fun onAudioUploadReceived(tempFile: File, originalFileName: String, batchIndex: Int, batchTotal: Int)
+        fun onWeatherCityUpdated(name: String?, lat: Double?, lon: Double?)
+        fun onConfigJsonRequested(): String
+        fun onConfigJsonImported(rawJson: String): Result<Unit>
+        fun onPortalStatusRequested(): PortalStatus
         fun onUploadError(message: String)
     }
 
-    enum class State { WAITING, OPENED, UPLOADING, RECEIVED, EXPIRED }
+    enum class State { WAITING, OPENED, UPLOADING, EXPIRED }
 
     companion object {
-        private const val TOKEN_TTL_MS = 5 * 60 * 1000L
-        private const val MAX_UPLOAD_BYTES = 40L * 1024L * 1024L
-        private val UPLOAD_PATH_REGEX = Regex("^/u/([0-9a-f]{32})(/upload)?/?$")
+        private const val TOKEN_TTL_MS = 10 * 60 * 1000L
+        private const val MAX_PHOTO_BYTES = 40L * 1024L * 1024L
+        private const val MAX_AUDIO_BYTES = 50L * 1024L * 1024L
+        private const val MAX_JSON_BYTES = 256L * 1024L
 
         fun startOnAvailablePort(context: Context, listener: Listener): LocalUploadServer {
             var lastError: Throwable? = null
@@ -106,8 +173,12 @@ class LocalUploadServer private constructor(
         return hex
     }
 
+    private fun touchSession() {
+        expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS
+    }
+
     fun isExpired(): Boolean {
-        if (state == State.RECEIVED || state == State.UPLOADING) return false
+        if (state == State.UPLOADING) return false
         if (System.currentTimeMillis() > expiresAt) {
             state = State.EXPIRED
             return true
@@ -116,102 +187,296 @@ class LocalUploadServer private constructor(
     }
 
     override fun serve(session: IHTTPSession): Response {
-        val m = UPLOAD_PATH_REGEX.matchEntire(session.uri)
+        val parsed = LocalServerRoutes.parse(session.uri)
             ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Introuvable")
 
-        val reqToken = m.groupValues[1]
-        val isUpload = m.groupValues[2].isNotEmpty()
-        val usable = reqToken == token && !isExpired() && (state == State.WAITING || state == State.OPENED)
-
-        if (session.method == Method.GET && !isUpload) {
-            if (!usable) {
-                val msg = if (reqToken == token && state == State.RECEIVED) {
-                    "Photo déjà envoyée."
-                } else {
-                    "Ce QR code a expiré."
-                }
-                return newFixedLengthResponse(Response.Status.GONE, "text/html; charset=utf-8", expiredPageHtml(msg))
-            }
-            state = State.OPENED
-            mainHandler.post { listener.onPageOpened() }
-            return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", mobileHtml).apply {
-                addHeader("Cache-Control", "no-store")
+        val usable = parsed.token == token && !isExpired() && state != State.EXPIRED
+        if (!usable) {
+            return if (session.method == Method.GET && parsed.action == LocalServerRoutes.Action.INDEX) {
+                newFixedLengthResponse(
+                    Response.Status.GONE,
+                    "text/html; charset=utf-8",
+                    expiredPageHtml("Ce QR code a expiré.")
+                )
+            } else {
+                newFixedLengthResponse(
+                    Response.Status.GONE,
+                    "text/plain; charset=utf-8",
+                    "Session expirée — génère un nouveau QR code sur la TV."
+                )
             }
         }
 
-        if (session.method == Method.POST && isUpload) {
-            if (!usable) {
-                return newFixedLengthResponse(
-                    Response.Status.GONE,
-                    "text/plain; charset=utf-8",
-                    "Ce QR code a expiré, régénère-le sur la TV."
-                )
-            }
-            val mime = (session.headers["content-type"] ?: "").substringBefore(';').trim().lowercase()
-            if (!mime.startsWith("image/")) {
-                return newFixedLengthResponse(
-                    Response.Status.UNSUPPORTED_MEDIA_TYPE,
-                    "text/plain; charset=utf-8",
-                    "Seules les images sont acceptées."
-                )
-            }
-            val contentLength = session.headers["content-length"]?.toLongOrNull() ?: -1L
-            if (contentLength > MAX_UPLOAD_BYTES) {
-                return newFixedLengthResponse(
-                    Response.Status.PAYLOAD_TOO_LARGE,
-                    "text/plain; charset=utf-8",
-                    "Fichier trop volumineux (max 40 Mo)."
-                )
+        touchSession()
+
+        return when (parsed.action) {
+            LocalServerRoutes.Action.INDEX -> {
+                if (session.method != Method.GET) return methodNotAllowed()
+                if (state == State.WAITING) state = State.OPENED
+                mainHandler.post { listener.onPageOpened() }
+                newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", mobileHtml).apply {
+                    addHeader("Cache-Control", "no-store")
+                }
             }
 
-            state = State.UPLOADING
-            val tmpFile = File(context.cacheDir, "incoming_upload.tmp")
-            return try {
-                val input = session.inputStream
-                val buf = ByteArray(16 * 1024)
-                var totalRead = 0L
-                var lastReported = -1
-                FileOutputStream(tmpFile).use { out ->
-                    while (true) {
-                        val toRead = if (contentLength > 0) {
-                            minOf(buf.size.toLong(), contentLength - totalRead).toInt()
-                        } else {
-                            buf.size
-                        }
-                        if (toRead <= 0) break
-                        val n = input.read(buf, 0, toRead)
-                        if (n <= 0) break
-                        totalRead += n
-                        if (totalRead > MAX_UPLOAD_BYTES) {
-                            throw IllegalArgumentException("Fichier trop volumineux (max 40 Mo).")
-                        }
-                        out.write(buf, 0, n)
-                        if (contentLength > 0) {
-                            val pct = ((totalRead * 100L) / contentLength).toInt().coerceIn(0, 100)
-                            if (pct != lastReported) {
-                                lastReported = pct
-                                mainHandler.post { listener.onUploadProgress(pct / 100f) }
+            LocalServerRoutes.Action.STATE -> {
+                if (session.method != Method.GET) return methodNotAllowed()
+                val st = listener.onPortalStatusRequested()
+                val json = MiniJson.encode(
+                    mapOf(
+                        "weatherCity" to st.weatherCity,
+                        "photoCount" to st.photoCount,
+                        "musicCount" to st.musicCount
+                    ),
+                    indent = 0
+                )
+                jsonResponse(Response.Status.OK, json)
+            }
+
+            LocalServerRoutes.Action.UPLOAD_PHOTO -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                handlePhotoUpload(session)
+            }
+
+            LocalServerRoutes.Action.UPLOAD_AUDIO -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                handleAudioUpload(session)
+            }
+
+            LocalServerRoutes.Action.WEATHER_SEARCH -> {
+                if (session.method != Method.GET) return methodNotAllowed()
+                handleWeatherSearch(session)
+            }
+
+            LocalServerRoutes.Action.WEATHER_SET -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                handleWeatherSet(session)
+            }
+
+            LocalServerRoutes.Action.CONFIG_EXPORT -> {
+                if (session.method != Method.GET) return methodNotAllowed()
+                val json = listener.onConfigJsonRequested()
+                newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", json).apply {
+                    addHeader("Cache-Control", "no-store")
+                    addHeader("Content-Disposition", "attachment; filename=\"${ConfigBackupManager.BACKUP_FILENAME}\"")
+                }
+            }
+
+            LocalServerRoutes.Action.CONFIG_IMPORT -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                handleConfigImport(session)
+            }
+        }
+    }
+
+    private fun handlePhotoUpload(session: IHTTPSession): Response {
+        val mime = (session.headers["content-type"] ?: "").substringBefore(';').trim().lowercase()
+        if (!mime.startsWith("image/")) {
+            return newFixedLengthResponse(
+                Response.Status.UNSUPPORTED_MEDIA_TYPE,
+                "text/plain; charset=utf-8",
+                "Seules les images sont acceptées."
+            )
+        }
+        val batchIndex = session.headers["x-photo-index"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val batchTotal = session.headers["x-photo-total"]?.toIntOrNull()?.coerceAtLeast(batchIndex) ?: 1
+        val tmpFile = File(context.cacheDir, "incoming_photo_${System.nanoTime()}.tmp")
+        return streamUploadToFile(
+            session = session,
+            tmpFile = tmpFile,
+            maxBytes = MAX_PHOTO_BYTES,
+            batchIndex = batchIndex,
+            batchTotal = batchTotal,
+            kind = "photo"
+        ) {
+            mainHandler.post { listener.onUploadReceived(tmpFile, batchIndex, batchTotal) }
+        }
+    }
+
+    private fun handleAudioUpload(session: IHTTPSession): Response {
+        val mime = (session.headers["content-type"] ?: "").substringBefore(';').trim().lowercase()
+        val fileName = LocalServerRoutes.sanitizeUploadedFileName(
+            session.headers["x-file-name"],
+            "musique.mp3"
+        )
+        val validType = mime.startsWith("audio/") ||
+            mime == "application/ogg" ||
+            AmbientMusicMath.isSupportedAudioFileName(fileName)
+        if (!validType) {
+            return newFixedLengthResponse(
+                Response.Status.UNSUPPORTED_MEDIA_TYPE,
+                "text/plain; charset=utf-8",
+                "Format audio non supporté (.mp3, .ogg, .m4a, .wav, .flac, .aac)."
+            )
+        }
+        val batchIndex = session.headers["x-file-index"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val batchTotal = session.headers["x-file-total"]?.toIntOrNull()?.coerceAtLeast(batchIndex) ?: 1
+        val tmpFile = File(context.cacheDir, "incoming_audio_${System.nanoTime()}.tmp")
+        return streamUploadToFile(
+            session = session,
+            tmpFile = tmpFile,
+            maxBytes = MAX_AUDIO_BYTES,
+            batchIndex = batchIndex,
+            batchTotal = batchTotal,
+            kind = "audio"
+        ) {
+            mainHandler.post { listener.onAudioUploadReceived(tmpFile, fileName, batchIndex, batchTotal) }
+        }
+    }
+
+    private fun streamUploadToFile(
+        session: IHTTPSession,
+        tmpFile: File,
+        maxBytes: Long,
+        batchIndex: Int,
+        batchTotal: Int,
+        kind: String,
+        onComplete: () -> Unit
+    ): Response {
+        val contentLength = session.headers["content-length"]?.toLongOrNull() ?: -1L
+        if (contentLength > maxBytes) {
+            return newFixedLengthResponse(
+                Response.Status.PAYLOAD_TOO_LARGE,
+                "text/plain; charset=utf-8",
+                "Fichier trop volumineux."
+            )
+        }
+
+        state = State.UPLOADING
+        return try {
+            val input = session.inputStream
+            val buf = ByteArray(16 * 1024)
+            var totalRead = 0L
+            var lastReported = -1
+            FileOutputStream(tmpFile).use { out ->
+                while (true) {
+                    val toRead = if (contentLength > 0) {
+                        minOf(buf.size.toLong(), contentLength - totalRead).toInt()
+                    } else {
+                        buf.size
+                    }
+                    if (toRead <= 0) break
+                    val n = input.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    totalRead += n
+                    if (totalRead > maxBytes) {
+                        throw IllegalArgumentException("Fichier trop volumineux.")
+                    }
+                    out.write(buf, 0, n)
+                    if (contentLength > 0) {
+                        val pct = ((totalRead * 100L) / contentLength).toInt().coerceIn(0, 100)
+                        if (pct != lastReported) {
+                            lastReported = pct
+                            mainHandler.post {
+                                listener.onUploadProgress(pct / 100f, batchIndex, batchTotal, kind)
                             }
                         }
                     }
                 }
-                state = State.RECEIVED
-                mainHandler.post { listener.onUploadReceived(tmpFile) }
-                newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", "OK")
-            } catch (e: Exception) {
-                state = State.OPENED
-                tmpFile.delete()
-                val err = e.message ?: "Erreur lors de la réception"
-                mainHandler.post { listener.onUploadError(err) }
-                newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain; charset=utf-8", err)
             }
+            if (totalRead <= 0L) throw IllegalArgumentException("Fichier vide.")
+            state = State.OPENED
+            touchSession()
+            onComplete()
+            newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", "OK")
+        } catch (e: Exception) {
+            state = State.OPENED
+            tmpFile.delete()
+            val err = e.message ?: "Erreur lors de la réception"
+            mainHandler.post { listener.onUploadError(err) }
+            newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain; charset=utf-8", err)
+        }
+    }
+
+    private fun handleWeatherSearch(session: IHTTPSession): Response {
+        val q = session.parameters["q"]?.firstOrNull()?.trim().orEmpty()
+        if (q.length < 2) {
+            return jsonResponse(Response.Status.OK, """{"results":[]}""")
+        }
+        val matches = runCatching { WeatherGeocoder.searchCities(q, count = 6) }.getOrElse {
+            return jsonResponse(Response.Status.INTERNAL_ERROR, """{"error":"Erreur réseau Open-Meteo"}""")
+        }
+        val items = matches.map { c ->
+            mapOf(
+                "name" to c.name,
+                "subtitle" to c.subtitle(),
+                "lat" to c.latitude,
+                "lon" to c.longitude
+            )
+        }
+        return jsonResponse(Response.Status.OK, MiniJson.encode(mapOf("results" to items), indent = 0))
+    }
+
+    private fun handleWeatherSet(session: IHTTPSession): Response {
+        val body = readLimitedBody(session, MAX_JSON_BYTES)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Corps invalide")
+        val obj = MiniJson.parseObject(body)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "JSON invalide")
+        val isOff = (obj["off"] as? Boolean) == true
+        if (isOff) {
+            mainHandler.post { listener.onWeatherCityUpdated(null, null, null) }
+            return jsonResponse(Response.Status.OK, """{"ok":true,"city":"Désactivée"}""")
+        }
+        val name = (obj["name"] as? String)?.trim().orEmpty()
+        val lat = (obj["lat"] as? Number)?.toDouble()
+        val lon = (obj["lon"] as? Number)?.toDouble()
+        if (name.isEmpty() || lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Ville invalide")
+        }
+        mainHandler.post { listener.onWeatherCityUpdated(name, lat, lon) }
+        return jsonResponse(
+            Response.Status.OK,
+            MiniJson.encode(mapOf("ok" to true, "city" to name), indent = 0)
+        )
+    }
+
+    private fun handleConfigImport(session: IHTTPSession): Response {
+        val body = readLimitedBody(session, MAX_JSON_BYTES)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Fichier trop volumineux ou vide")
+        val parsed = ConfigBackupSerializer.fromJson(body)
+        if (parsed.isFailure) {
+            return newFixedLengthResponse(
+                Response.Status.BAD_REQUEST,
+                "text/plain; charset=utf-8",
+                "JSON invalide : ${parsed.exceptionOrNull()?.message ?: "format"}"
+            )
+        }
+        val result = listener.onConfigJsonImported(body)
+        return if (result.isSuccess) {
+            jsonResponse(Response.Status.OK, """{"ok":true}""")
+        } else {
+            newFixedLengthResponse(
+                Response.Status.BAD_REQUEST,
+                "text/plain; charset=utf-8",
+                result.exceptionOrNull()?.message ?: "Import refusé"
+            )
+        }
+    }
+
+    private fun readLimitedBody(session: IHTTPSession, maxBytes: Long): String? {
+        val contentLength = session.headers["content-length"]?.toLongOrNull() ?: return null
+        if (contentLength <= 0L || contentLength > maxBytes) return null
+        val buf = ByteArray(contentLength.toInt())
+        var offset = 0
+        val input = session.inputStream
+        while (offset < buf.size) {
+            val n = input.read(buf, offset, buf.size - offset)
+            if (n <= 0) break
+            offset += n
+        }
+        return String(buf, 0, offset, Charsets.UTF_8)
+    }
+
+    private fun jsonResponse(status: Response.Status, body: String): Response =
+        newFixedLengthResponse(status, "application/json; charset=utf-8", body).apply {
+            addHeader("Cache-Control", "no-store")
         }
 
-        return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "Method not allowed")
-    }
+    private fun methodNotAllowed(): Response =
+        newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "Method not allowed")
 
     private fun expiredPageHtml(msg: String): String =
         """<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">""" +
             """<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#05050b;color:#f4f5f7;font:17px -apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:24px">""" +
-            """<div><div style="font-size:44px;margin-bottom:12px">⌛</div><b>$msg</b><p style="color:#999">Ouvre à nouveau « Importer une photo depuis mon téléphone » sur la TV pour obtenir un nouveau QR code.</p></div></body></html>"""
+            """<div><div style="font-size:44px;margin-bottom:12px">⌛</div><b>$msg</b><p style="color:#999">Ouvre à nouveau « Importer / Configurer depuis le téléphone » sur la TV pour obtenir un nouveau QR code.</p></div></body></html>"""
 }

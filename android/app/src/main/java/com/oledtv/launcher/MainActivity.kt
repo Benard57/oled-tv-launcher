@@ -1,27 +1,41 @@
 package com.oledtv.launcher
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import com.oledtv.launcher.databinding.ActivityMainBinding
@@ -36,30 +50,92 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
-    private enum class Screen { HOME, DRAWER, SETTINGS, IMPORT }
+    private enum class Screen { HOME, DRAWER, SETTINGS, IMPORT, ONBOARDING }
+    private enum class SettingsSubmenu {
+        MAIN,
+        HOME,
+        APPEARANCE,
+        SYSTEM,
+        HOME_APPS,
+        AUDIO_PICKER,
+        HDMI_OVERRIDES,
+        WEATHER_SEARCH
+    }
 
     private lateinit var b: ActivityMainBinding
     private lateinit var prefs: LauncherPrefs
     private lateinit var hdmiController: HdmiController
+    private lateinit var weatherController: WeatherController
+    private lateinit var oledProtection: OledProtectionController
+    private lateinit var ambientMusic: AmbientMusicController
+    private lateinit var slideshowController: SlideshowController
     private lateinit var drawerAdapter: AppDrawerAdapter
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val weatherExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var currentScreen = Screen.HOME
     private var installedApps: List<LauncherConfig.InstalledApp> = emptyList()
     private var homeAppEntries: List<AppRepository.HomeAppEntry> = emptyList()
-    private var hdmiStates: Map<Int, Boolean> = emptyMap()
+    private var hdmiStates: Map<Int, HdmiController.HdmiPortState> = emptyMap()
 
     private var auroraBitmap: Bitmap? = null
-    private var customPhotoBitmap: Bitmap? = null
+    private var lastWeatherReading: WeatherController.WeatherReading? = null
+    private var isLightHeader = false
+    private var isLightWeatherHeader = false
+    private var pureModeConsumedKeyCode: Int? = null
     private var lastFocusedAppView: View? = null
     private var lastFocusedHomeView: View? = null
 
+    private lateinit var settingsFocusIndicator: UiMotion.SlidingIndicatorController
+    private var lastDpadNavTimeMs = 0L
+    private var lastDpadDirection = 0
+    private var pendingToggleAnimateKey: String? = null
+
+    private var weatherSearchQuery = ""
+    private var weatherSearchInProgress = false
+    private var weatherSearchError = false
+    private var weatherSearchResults: List<WeatherGeocoder.CityMatch> = emptyList()
+
+    // Assistant de premier démarrage (Onboarding 3 étapes)
+    private var onboardingStep = 0
+    private var onboardingWeatherQuery = ""
+    private var onboardingWeatherBusy = false
+    private var onboardingWeatherResults: List<WeatherGeocoder.CityMatch> = emptyList()
+
+    // Vérificateur OTA à la demande (GitHub Releases)
+    private var otaChecking = false
+    private var otaDownloading = false
+    private var otaDownloadPercent = 0
+    private var otaStatusText: String? = null
+    private var otaAvailableRelease: OtaReleaseInfo? = null
+    private var otaDownloadedApk: File? = null
+
     private var uploadServer: LocalUploadServer? = null
     private var importBusy = false
-    private var importDone = false
+    private var importReturnSubmenu = SettingsSubmenu.APPEARANCE
+    private var importReturnFocusKey = "import"
     private var currentSettingsFocusKey: String? = null
+    private var settingsSubmenu = SettingsSubmenu.MAIN
+    private var audioScanInProgress = false
+    private var scannedAudioCandidates: List<AmbientMusicController.LocalAudioCandidate> = emptyList()
+
+    private val audioDocumentPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null) {
+            importCustomAudioAsync(uri = uri)
+        }
+    }
+
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // Même si la permission globale est refusée, on ouvre le sélecteur pour le dossier du launcher
+        openTvAudioPickerSubmenu()
+    }
 
     private val toastHideRunnable = Runnable {
         b.toastView.animate().alpha(0f).setDuration(180).withEndAction {
@@ -69,7 +145,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private val importTicker = object : Runnable {
         override fun run() {
-            if (currentScreen != Screen.IMPORT || importDone || importBusy) return
+            if (currentScreen != Screen.IMPORT || importBusy) return
             val srv = uploadServer ?: return
             if (srv.isExpired()) {
                 b.importView.qrExpiredOverlay.visibility = View.VISIBLE
@@ -83,7 +159,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             val min = leftSec / 60
             val sec = leftSec % 60
             b.importView.importMeta.text =
-                "Code à usage unique · valable %d:%02d · serveur local, aucune donnée ne quitte le réseau"
+                "Serveur local actif (%d:%02d) · arrêté immédiatement à la fermeture · zéro cloud"
                     .format(min, sec)
             mainHandler.postDelayed(this, 1000L)
         }
@@ -102,14 +178,64 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         prefs = LauncherPrefs(this)
         hdmiController = HdmiController(this)
+        weatherController = WeatherController(this, prefs)
+        ambientMusic = AmbientMusicController(this, prefs)
+        slideshowController = SlideshowController(
+            context = this,
+            prefs = prefs,
+            bgImage = b.bgImage,
+            bgImageNext = b.bgImageNext,
+            mainHandler = mainHandler,
+            executor = executor
+        ).apply {
+            onHeaderLuminanceChanged = { lum ->
+                applyHeaderReadability(
+                    isLightLeft = WallpaperReadabilityMath.isLightSurface(lum.topLeft),
+                    isLightRight = WallpaperReadabilityMath.isLightWeatherSurface(lum.topRight)
+                )
+            }
+        }
+        settingsFocusIndicator = UiMotion.SlidingIndicatorController(b.settingsView.settingsFocusIndicator)
+        oledProtection = OledProtectionController(
+            handler = mainHandler,
+            density = resources.displayMetrics.density,
+            bgImage = b.bgImage,
+            bgImageNext = b.bgImageNext,
+            bgVeil = b.bgVeil,
+            ambientBreathing = b.ambientBreathing,
+            oledDimVeil = b.oledDimVeil,
+            homeContainer = b.homeContainer,
+            clockBlock = b.clockBlock,
+            weatherContainer = b.weatherContainer,
+            btnGear = b.btnGear,
+            appsSection = b.appsSection,
+            consolesSection = b.consolesSection,
+            hintsBar = b.hintsBar,
+            seasonalOverlay = b.seasonalOverlay,
+            onPureModeChanged = { active -> onPureWallpaperModeChanged(active) }
+        )
+        b.seasonalOverlay.setTileSources(b.homeContainer, b.appsRow, b.consolesRow)
+        UiMotion.reducedMotion = prefs.performanceMode
+        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+        oledProtection.setPerformanceMode(prefs.performanceMode)
+        oledProtection.setAutoPureDelaySeconds(prefs.oledPureDelaySec)
 
         setupGear()
         setupDrawer()
+        setupOnboardingButtons()
         updateDateText()
+        lastWeatherReading = weatherController.getCachedReading()
+        renderWeather(lastWeatherReading)
         applyBackground()
+        applySeasonalOverlay()
         renderHomeApps()
         renderConsoles()
-        setScreen(Screen.HOME)
+
+        if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
+            openOnboarding()
+        } else {
+            setScreen(Screen.HOME)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -117,6 +243,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
         })
 
+        refreshWeatherAsync(force = false)
         refreshAppsAndHdmi()
     }
 
@@ -128,25 +255,53 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             addAction(Intent.ACTION_DATE_CHANGED)
         }
         registerReceiver(clockReceiver, filter)
+        hdmiController.registerChangeListener(mainHandler) { refreshHdmiOnly() }
         updateDateText()
     }
 
     override fun onResume() {
         super.onResume()
+        applySeasonalOverlay()
+        b.seasonalOverlay.setHostActive(true)
+        oledProtection.start()
+        slideshowController.resume()
+        ambientMusic.onHostResume()
+        refreshWeatherAsync(force = false)
         refreshAppsAndHdmi()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        pureModeConsumedKeyCode = null
+        b.seasonalOverlay.setHostActive(false)
+        oledProtection.stop()
+        slideshowController.pause()
+        ambientMusic.onHostPause()
     }
 
     override fun onStop() {
         super.onStop()
         runCatching { unregisterReceiver(clockReceiver) }
+        hdmiController.unregisterChangeListener()
+        b.seasonalOverlay.setHostActive(false)
+        oledProtection.stop()
+        slideshowController.pause()
+        ambientMusic.onHostStop()
         stopImportServer()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacksAndMessages(null)
+        if (::slideshowController.isInitialized) {
+            slideshowController.release()
+        }
+        if (::ambientMusic.isInitialized) {
+            ambientMusic.onHostDestroy()
+        }
         stopImportServer()
         executor.shutdownNow()
+        weatherExecutor.shutdownNow()
     }
 
     // ---------- Horloge & Date ----------
@@ -158,9 +313,133 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.clockDate.text = raw.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(locale) else it.toString()
         }
+        applySeasonalOverlay()
+        if (::ambientMusic.isInitialized) {
+            ambientMusic.refreshFromPrefs(userInitiated = false)
+        }
     }
 
-    // ---------- Fonds d'écran ----------
+    private fun applySeasonalOverlay() {
+        b.seasonalOverlay.configure(
+            enabled = prefs.seasonalEffectsEnabled,
+            effectMode = prefs.seasonalEffectMode,
+            performanceMode = prefs.performanceMode,
+            liveWeatherCode = lastWeatherReading?.weatherCode,
+            garlandEnabled = prefs.isGarlandEnabled
+        )
+    }
+
+    private fun refreshWeatherAsync(force: Boolean) {
+        if (!weatherController.isConfigured) {
+            lastWeatherReading = null
+            renderWeather(null)
+            applySeasonalOverlay()
+            return
+        }
+        weatherExecutor.execute {
+            val reading = weatherController.fetchIfNeeded(force = force)
+            mainHandler.post {
+                lastWeatherReading = reading
+                renderWeather(reading)
+                applySeasonalOverlay()
+            }
+        }
+    }
+
+    private fun renderWeather(reading: WeatherController.WeatherReading?) {
+        if (!weatherController.isConfigured || reading == null) {
+            b.weatherContainer.animate().cancel()
+            b.weatherContainer.visibility = View.GONE
+            return
+        }
+        val wasHidden = b.weatherContainer.visibility != View.VISIBLE
+        b.weatherIcon.setImageResource(reading.iconRes)
+        b.weatherTemp.text = reading.tempText
+        b.weatherDetail.text = reading.detailText(weatherController.city)
+        applyWeatherPillStyle(isLightWeatherHeader)
+        if (wasHidden) {
+            val shift = -6f * resources.displayMetrics.density
+            b.weatherContainer.animate().cancel()
+            b.weatherContainer.alpha = 0f
+            b.weatherContainer.translationY = shift
+            b.weatherContainer.visibility = View.VISIBLE
+            b.weatherContainer.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(280L)
+                .setInterpolator(UiMotion.EASE_OUT)
+                .start()
+        } else {
+            b.weatherContainer.alpha = 1f
+            b.weatherContainer.translationY = 0f
+            b.weatherContainer.visibility = View.VISIBLE
+        }
+    }
+
+    private fun applyWeatherPillStyle(isLightRight: Boolean) {
+        val density = resources.displayMetrics.density
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
+        val pillBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f * density
+            if (isLightRight) {
+                setColor(Color.argb(198, 255, 255, 255))
+                setStroke(strokePx, Color.argb(72, 17, 17, 17))
+            } else {
+                setColor(Color.argb(156, 10, 12, 18))
+                setStroke(strokePx, Color.argb(56, 255, 255, 255))
+            }
+        }
+        b.weatherContainer.background = pillBg
+
+        val primaryColor = if (isLightRight) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
+        val secondaryColor = if (isLightRight) 0xD91E1E1E.toInt() else 0xCCF4F5F7.toInt()
+        val shadowColor = if (isLightRight) 0x33FFFFFF.toInt() else 0x73000000.toInt()
+
+        b.weatherTemp.setTextColor(primaryColor)
+        b.weatherTemp.setShadowLayer(6f, 0f, 1f, shadowColor)
+        b.weatherDetail.setTextColor(secondaryColor)
+        b.weatherDetail.setShadowLayer(4f, 0f, 1f, shadowColor)
+        b.weatherIcon.setColorFilter(primaryColor)
+    }
+
+    private fun applyHeaderReadability(isLightLeft: Boolean, isLightRight: Boolean = isLightLeft) {
+        isLightHeader = isLightLeft
+        isLightWeatherHeader = isLightRight
+        b.bgVeil.setLightTopMode(isLightLeft)
+
+        val primaryLeft = if (isLightLeft) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
+        val secondaryLeft = if (isLightLeft) 0xCC1E1E1E.toInt() else 0x99F4F5F7.toInt()
+        val shadowLeft = if (isLightLeft) 0x59FFFFFF.toInt() else 0x73000000.toInt()
+
+        b.clockTime.setTextColor(primaryLeft)
+        b.clockTime.setShadowLayer(14f, 0f, 1f, shadowLeft)
+
+        b.clockDate.setTextColor(secondaryLeft)
+        b.clockDate.setShadowLayer(10f, 0f, 1f, shadowLeft)
+
+        applyWeatherPillStyle(isLightRight)
+
+        val gearUnfocused = if (isLightRight) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
+        if (!b.btnGear.isFocused) {
+            b.btnGear.setColorFilter(gearUnfocused)
+        }
+    }
+
+    // ---------- Fonds d'écran, Diaporama & Mode Fond pur OLED ----------
+
+    private fun onPureWallpaperModeChanged(active: Boolean) {
+        if (active) {
+            // En veille OLED (5 min) ou mode Fond pur manuel : lance le diaporama si des photos existent
+            if (prefs.hasCustomPhoto(this)) {
+                b.bgImage.visibility = View.VISIBLE
+                oledProtection.setBackgroundAnimated(true)
+                slideshowController.start(resetIndex = false)
+            }
+        } else {
+            applyBackground()
+        }
+    }
 
     private fun applyBackground() {
         var mode = prefs.bgMode
@@ -171,23 +450,33 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         when (mode) {
             LauncherPrefs.BG_BLACK -> {
+                slideshowController.stop(clearViews = false)
                 b.bgImage.setImageDrawable(null)
                 b.bgImage.visibility = View.GONE
                 b.bgVeil.visibility = View.GONE
+                applyHeaderReadability(false)
+                oledProtection.setBackgroundAnimated(false)
             }
             LauncherPrefs.BG_STARS -> {
+                slideshowController.stop(clearViews = false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
+                applyHeaderReadability(false)
                 b.bgImage.setImageResource(R.drawable.bg_milky_way)
+                oledProtection.setBackgroundAnimated(true)
             }
             LauncherPrefs.BG_PHOTO -> {
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
-                loadCustomPhotoAsync()
+                oledProtection.setBackgroundAnimated(true)
+                slideshowController.start(resetIndex = false)
             }
             else -> {
+                slideshowController.stop(clearViews = false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
+                applyHeaderReadability(false)
+                oledProtection.setBackgroundAnimated(true)
                 val cached = auroraBitmap
                 if (cached != null) {
                     b.bgImage.setImageBitmap(cached)
@@ -196,7 +485,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         val bmp = AuroraRenderer.loadOrGenerate(applicationContext)
                         auroraBitmap = bmp
                         mainHandler.post {
-                            if (prefs.bgMode == LauncherPrefs.BG_AURORA) {
+                            if (prefs.bgMode == LauncherPrefs.BG_AURORA && !oledProtection.isPureModeActive) {
                                 b.bgImage.setImageBitmap(bmp)
                             }
                         }
@@ -206,46 +495,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    private fun loadCustomPhotoAsync(forceReload: Boolean = false) {
-        val cached = customPhotoBitmap
-        if (!forceReload && cached != null && !cached.isRecycled) {
-            b.bgImage.setImageBitmap(cached)
-            return
-        }
-        val file = prefs.customPhotoFile(this)
-        if (!file.exists()) return
-        executor.execute {
-            val opts = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.RGB_565
-                inSampleSize = 2 // 1920x1080 sur dalle Google TV UI (~4 Mo au lieu de ~16 Mo)
-            }
-            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
-            mainHandler.post {
-                if (bmp != null) {
-                    val prev = customPhotoBitmap
-                    customPhotoBitmap = bmp
-                    if (prefs.bgMode == LauncherPrefs.BG_PHOTO) {
-                        b.bgImage.setImageBitmap(bmp)
-                    }
-                    if (prev != null && prev !== bmp && !prev.isRecycled) {
-                        prev.recycle()
-                    }
-                }
-            }
-        }
-    }
-
     // ---------- Rangée APPS & Rangée CONSOLES ----------
 
     private fun setupGear() {
-        b.btnGear.setOnClickListener { openSettings() }
+        b.btnGear.setOnClickListener { openSettings(b.btnGear) }
         b.btnGear.setOnFocusChangeListener { v, hasFocus ->
-            v.animate().scaleX(if (hasFocus) 1.05f else 1f).scaleY(if (hasFocus) 1.05f else 1f)
-                .setDuration(100).start()
-            b.btnGear.setColorFilter(if (hasFocus) Color.BLACK else 0x99F4F5F7.toInt())
+            v.animate()
+                .scaleX(if (hasFocus) 1.07f else 1f)
+                .scaleY(if (hasFocus) 1.07f else 1f)
+                .setDuration(140L)
+                .setInterpolator(UiMotion.EASE_OUT)
+                .start()
+            val unfocusedColor = if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
+            b.btnGear.setColorFilter(if (hasFocus) Color.BLACK else unfocusedColor)
             if (hasFocus) lastFocusedHomeView = v
         }
-        b.btnGear.setColorFilter(0x99F4F5F7.toInt())
+        b.btnGear.setColorFilter(if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt())
     }
 
     private fun refreshAppsAndHdmi() {
@@ -259,73 +524,126 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 hdmiStates = ports
                 drawerAdapter.submit(apps)
                 b.drawerView.drawerCount.text = "${apps.size} applis"
-                updateAppLaunchTargets()
+                renderHomeApps()
+                updateConsoleStatusDots()
+                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.HOME_APPS) {
+                    rebuildHomeAppsPickerList(currentSettingsFocusKey)
+                } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 1) {
+                    renderOnboardingStep(keepFocus = false)
+                }
+            }
+        }
+    }
+
+    private fun refreshHdmiOnly() {
+        executor.execute {
+            val ports = hdmiController.getHdmiPortStates()
+            mainHandler.post {
+                hdmiStates = ports
                 updateConsoleStatusDots()
             }
         }
     }
 
-    private fun updateAppLaunchTargets() {
-        val byKey = homeAppEntries.associateBy { it.spec.key }
-        for (i in 0 until b.appsRow.childCount) {
-            val child = b.appsRow.getChildAt(i)
-            val key = child.tag as? String ?: continue
-            val entry = byKey[key] ?: continue
-            child.setOnClickListener {
-                if (!AppRepository.launchApp(this, entry.packageName)) {
-                    showToast("${entry.spec.label} non installée sur la TV")
-                }
-            }
-        }
-    }
+    private fun currentDisplayedHomeApps(): List<LauncherConfig.InstalledApp> =
+        AppRepository.resolveDisplayedApps(
+            installed = installedApps,
+            savedPinned = prefs.pinnedAppPackages,
+            customized = prefs.pinnedAppsCustomized
+        )
 
     private fun renderHomeApps() {
+        val focusedPkg = (currentFocus?.tag as? String)
         b.appsRow.removeAllViews()
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
         val radius = 11f * density
-        val byKey = homeAppEntries.associateBy { it.spec.key }
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
 
-        LauncherConfig.CURATED_APPS.forEachIndexed { index, spec ->
-            val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
-            item.tileBox.background = spec.bg.toDrawable(radius)
-            item.tileLabel.text = spec.label
-            if (spec.wordmark != null) {
-                item.tileIcon.visibility = View.GONE
-                item.tileWordmark.visibility = View.VISIBLE
-                item.tileWordmark.text = spec.wordmark
-            } else {
-                item.tileWordmark.visibility = View.GONE
-                item.tileIcon.visibility = View.VISIBLE
-                item.tileIcon.setImageResource(spec.iconRes)
-                val padH = if (spec.wideIcon) 18 else 30
-                val padV = if (spec.wideIcon) 15 else 27
-                item.tileIcon.setPadding(
-                    (padH * density).toInt(), (padV * density).toInt(),
-                    (padH * density).toInt(), (padV * density).toInt()
-                )
-            }
-
-            item.root.tag = spec.key
-            item.root.setOnClickListener {
-                val pkg = byKey[spec.key]?.packageName
-                if (!AppRepository.launchApp(this, pkg)) {
-                    showToast("${spec.label} non installée sur la TV")
+        if (installedApps.isEmpty() && !prefs.pinnedAppsCustomized) {
+            // Rendu immédiat avant la fin du premier scan asynchrone
+            LauncherConfig.CURATED_APPS.forEachIndexed { index, spec ->
+                val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
+                bindCuratedAppTile(item, spec, density, radius, strokePx)
+                item.root.tag = spec.key
+                item.root.setOnClickListener {
+                    showToast("Chargement des applications…")
+                }
+                bindHomeAppFocus(item, item.root)
+                b.appsRow.addView(item.root)
+                if (index == 0 && lastFocusedAppView == null) {
+                    lastFocusedAppView = item.root
                 }
             }
-            item.root.setOnFocusChangeListener { v, hasFocus ->
-                item.tileBox.animate().scaleX(if (hasFocus) 1.05f else 1f)
-                    .scaleY(if (hasFocus) 1.05f else 1f).setDuration(100).start()
-                item.tileLabel.setTextColor(if (hasFocus) 0xFFF4F5F7.toInt() else 0x8CF4F5F7.toInt())
-                if (hasFocus) {
-                    lastFocusedAppView = v
-                    lastFocusedHomeView = v
-                    scrollRowToChild(b.appsScroll, v)
+        } else {
+            val displayed = currentDisplayedHomeApps()
+            displayed.forEachIndexed { index, app ->
+                val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
+                val spec = app.matchedSpec
+                applyRoundedTileOutline(item.tileBox, radius)
+                if (spec != null) {
+                    bindCuratedAppTile(item, spec, density, radius, strokePx)
+                    item.tileLabel.text = spec.label
+                } else if (app.isBanner && app.bannerOrIcon != null) {
+                    // Bannière TV (leanback) plein cadre sur toute la surface arrondie de la tuile
+                    item.tileBox.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = radius
+                        setColor(0xFF0E1016.toInt())
+                    }
+                    item.tileLabel.text = app.label
+                    item.tileWordmark.visibility = View.GONE
+                    item.tileIcon.visibility = View.VISIBLE
+                    item.tileIcon.scaleType = ImageView.ScaleType.CENTER_CROP
+                    item.tileIcon.setPadding(0, 0, 0, 0)
+                    item.tileIcon.setImageDrawable(app.bannerOrIcon)
+                } else {
+                    // Icône carrée : fond plein homogène dérivé de la couleur dominante de l'icône
+                    val bgDrawable = app.dominantColor?.let { dom ->
+                        val darker = darkenColor(dom, 0.72f)
+                        GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(dom, darker)
+                        ).apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = radius
+                            setStroke(strokePx, 0x33FFFFFF)
+                        }
+                    } ?: GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(0xFF1F222B.toInt(), 0xFF111319.toInt())
+                    ).apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = radius
+                        setStroke(strokePx, 0x26FFFFFF)
+                    }
+                    item.tileBox.background = bgDrawable
+                    item.tileLabel.text = app.label
+                    item.tileWordmark.visibility = View.GONE
+                    item.tileIcon.visibility = View.VISIBLE
+                    item.tileIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+                    if (app.bannerOrIcon != null) {
+                        item.tileIcon.setImageDrawable(app.bannerOrIcon)
+                    } else {
+                        item.tileIcon.setImageResource(R.drawable.ic_all_apps)
+                    }
+                    val pad = (14 * density).toInt()
+                    item.tileIcon.setPadding(pad, pad, pad, pad)
                 }
-            }
-            b.appsRow.addView(item.root)
-            if (index == 0 && lastFocusedAppView == null) {
-                lastFocusedAppView = item.root
+
+                item.root.tag = app.packageName
+                item.root.setOnClickListener {
+                    if (!AppRepository.launchApp(this, app.packageName)) {
+                        showToast("Impossible de lancer ${app.label}")
+                    }
+                }
+                bindHomeAppFocus(item, item.root)
+                b.appsRow.addView(item.root)
+                if (index == 0 && (lastFocusedAppView == null || focusedPkg == null)) {
+                    lastFocusedAppView = item.root
+                } else if (focusedPkg == app.packageName) {
+                    lastFocusedAppView = item.root
+                }
             }
         }
 
@@ -338,18 +656,86 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         allTile.tileIcon.setImageResource(R.drawable.ic_all_apps)
         val pad = (28 * density).toInt()
         allTile.tileIcon.setPadding(pad, pad, pad, pad)
-        allTile.root.setOnClickListener { openDrawer() }
-        allTile.root.setOnFocusChangeListener { v, hasFocus ->
-            allTile.tileBox.animate().scaleX(if (hasFocus) 1.05f else 1f)
-                .scaleY(if (hasFocus) 1.05f else 1f).setDuration(100).start()
-            allTile.tileLabel.setTextColor(if (hasFocus) 0xFFF4F5F7.toInt() else 0x8CF4F5F7.toInt())
+        allTile.root.tag = "all_apps_tile"
+        allTile.root.setOnClickListener { openDrawer(allTile.root) }
+        bindHomeAppFocus(allTile, allTile.root)
+        b.appsRow.addView(allTile.root)
+        if (b.appsRow.childCount == 1) {
+            lastFocusedAppView = allTile.root
+        }
+    }
+
+    private fun bindCuratedAppTile(
+        item: ItemAppTileBinding,
+        spec: LauncherConfig.AppSpec,
+        density: Float,
+        radius: Float,
+        strokePx: Int
+    ) {
+        item.tileBox.background = spec.bg.toDrawable(radius, strokePx)
+        item.tileLabel.text = spec.label
+        if (spec.wordmark != null) {
+            item.tileIcon.visibility = View.GONE
+            item.tileWordmark.visibility = View.VISIBLE
+            item.tileWordmark.text = formatWordmark(spec.wordmark, spec.wordmarkAccentColor)
+        } else {
+            item.tileWordmark.visibility = View.GONE
+            item.tileIcon.visibility = View.VISIBLE
+            item.tileIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+            item.tileIcon.setImageResource(spec.iconRes)
+            val padH = if (spec.wideIcon) 18 else 30
+            val padV = if (spec.wideIcon) 15 else 27
+            item.tileIcon.setPadding(
+                (padH * density).toInt(), (padV * density).toInt(),
+                (padH * density).toInt(), (padV * density).toInt()
+            )
+        }
+    }
+
+    private fun applyRoundedTileOutline(view: View, radiusPx: Float) {
+        view.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                outline.setRoundRect(0, 0, v.width, v.height, radiusPx)
+            }
+        }
+        view.clipToOutline = true
+    }
+
+    private fun darkenColor(color: Int, factor: Float): Int {
+        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun bindHomeAppFocus(item: ItemAppTileBinding, root: View) {
+        root.setOnFocusChangeListener { v, hasFocus ->
+            val velocity = if (hasFocus) {
+                UiMotion.dpadVelocityFactor(System.currentTimeMillis() - lastDpadNavTimeMs)
+            } else {
+                0f
+            }
+            UiMotion.animateTileFocus(
+                tileBox = item.tileBox,
+                hasFocus = hasFocus,
+                direction = lastDpadDirection,
+                velocity = velocity,
+                density = resources.displayMetrics.density
+            )
+            item.tileLabel.setTextColor(if (hasFocus) 0xFFF4F5F7.toInt() else 0x8CF4F5F7.toInt())
             if (hasFocus) {
                 lastFocusedAppView = v
                 lastFocusedHomeView = v
                 scrollRowToChild(b.appsScroll, v)
             }
         }
-        b.appsRow.addView(allTile.root)
+    }
+
+    private fun shouldHideConsoleTile(console: LauncherConfig.ConsoleSpec, port: Int): Boolean {
+        if (prefs.showSoundbarTile) return false
+        val state = hdmiStates[port]
+        val manualKey = prefs.getHdmiStyleOverride(console.id)
+        return HdmiCecStyleResolver.isSoundbarDevice(state?.cecDeviceName, manualKey)
     }
 
     private fun renderConsoles() {
@@ -361,26 +747,43 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         var visibleCount = 0
         for (console in LauncherConfig.DEFAULT_CONSOLES) {
             val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
-            if (port <= 0) continue
+            if (port <= 0 || shouldHideConsoleTile(console, port)) continue
             visibleCount++
 
             val item = ItemConsoleTileBinding.inflate(inflater, b.consolesRow, false)
-            item.tileBox.background = console.bg.toDrawable(radius)
-            item.consoleIcon.setImageResource(console.iconRes)
-            item.consoleName.text = console.label
-            item.consolePort.text = "HDMI $port"
-            item.statusDot.setBackgroundResource(
-                if (hdmiStates[port] == true) R.drawable.bg_dot_connected else R.drawable.bg_dot_disconnected
+            val state = hdmiStates[port]
+            applyHdmiTileVisuals(
+                tileBox = item.tileBox,
+                iconView = item.consoleIcon,
+                nameView = item.consoleName,
+                portView = item.consolePort,
+                dotView = item.statusDot,
+                console = console,
+                port = port,
+                state = state,
+                radius = radius
             )
-            item.root.tag = port
+            item.root.tag = console to port
             item.root.setOnClickListener {
                 if (!hdmiController.switchToHdmi(port)) {
-                    showToast("Entrée HDMI $port indisponible (${console.label})")
+                    val name = (hdmiStates[port]?.cecDeviceName?.takeIf { LauncherConfig.DYNAMIC_CEC_LABELS })
+                        ?: console.label
+                    showToast("Entrée HDMI $port indisponible ($name)")
                 }
             }
             item.root.setOnFocusChangeListener { v, hasFocus ->
-                item.tileBox.animate().scaleX(if (hasFocus) 1.05f else 1f)
-                    .scaleY(if (hasFocus) 1.05f else 1f).setDuration(100).start()
+                val velocity = if (hasFocus) {
+                    UiMotion.dpadVelocityFactor(System.currentTimeMillis() - lastDpadNavTimeMs)
+                } else {
+                    0f
+                }
+                UiMotion.animateTileFocus(
+                    tileBox = item.tileBox,
+                    hasFocus = hasFocus,
+                    direction = lastDpadDirection,
+                    velocity = velocity,
+                    density = resources.displayMetrics.density
+                )
                 if (hasFocus) {
                     lastFocusedHomeView = v
                     scrollRowToChild(b.consolesScroll, v)
@@ -391,14 +794,92 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.consolesSection.visibility = if (visibleCount > 0) View.VISIBLE else View.GONE
     }
 
+    private fun applyHdmiTileVisuals(
+        tileBox: View,
+        iconView: ImageView,
+        nameView: TextView,
+        portView: TextView,
+        dotView: View,
+        console: LauncherConfig.ConsoleSpec,
+        port: Int,
+        state: HdmiController.HdmiPortState?,
+        radius: Float
+    ) {
+        val connected = state?.connected == true
+        val cecName = state?.cecDeviceName
+        val manualKey = prefs.getHdmiStyleOverride(console.id)
+        val (resolvedStyle, resolvedName) = if (LauncherConfig.DYNAMIC_CEC_LABELS) {
+            HdmiCecStyleResolver.resolveWithOverride(cecName, manualKey)
+        } else {
+            null to null
+        }
+
+        val bg = resolvedStyle?.bg ?: console.bg
+        val iconRes = resolvedStyle?.iconRes ?: console.iconRes
+        val wideIcon = resolvedStyle?.wideIcon ?: console.wideIcon
+        val density = resources.displayMetrics.density
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
+        tileBox.background = bg.toDrawable(radius, strokePx)
+        iconView.setImageResource(iconRes)
+
+        val targetW = ((if (wideIcon) 70 else 40) * density).toInt()
+        val targetH = ((if (wideIcon) 38 else 40) * density).toInt()
+        val targetEnd = ((if (wideIcon) 14 else 15) * density).toInt()
+        val lp = iconView.layoutParams as? LinearLayout.LayoutParams
+        if (lp != null && (lp.width != targetW || lp.height != targetH || lp.marginEnd != targetEnd)) {
+            lp.width = targetW
+            lp.height = targetH
+            lp.marginEnd = targetEnd
+            iconView.layoutParams = lp
+        }
+
+        if (LauncherConfig.DYNAMIC_CEC_LABELS) {
+            if (!resolvedName.isNullOrBlank()) {
+                nameView.text = resolvedName
+                portView.text = "HDMI $port"
+            } else {
+                nameView.text = "HDMI $port"
+                portView.text = when {
+                    connected -> "Connecté"
+                    state?.standby == true -> "Veille"
+                    else -> "Disponible"
+                }
+            }
+        } else {
+            nameView.text = console.label
+            portView.text = "HDMI $port"
+        }
+        dotView.setBackgroundResource(
+            if (connected) R.drawable.bg_dot_connected else R.drawable.bg_dot_disconnected
+        )
+    }
+
     private fun updateConsoleStatusDots() {
+        val expectedIds = LauncherConfig.DEFAULT_CONSOLES.mapNotNull { console ->
+            val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+            if (port > 0 && !shouldHideConsoleTile(console, port)) console.id else null
+        }
+        val currentIds = (0 until b.consolesRow.childCount).mapNotNull { i ->
+            @Suppress("UNCHECKED_CAST")
+            (b.consolesRow.getChildAt(i).tag as? Pair<LauncherConfig.ConsoleSpec, Int>)?.first?.id
+        }
+        if (expectedIds != currentIds) {
+            renderConsoles()
+            return
+        }
+
+        val radius = 11f * resources.displayMetrics.density
         for (i in 0 until b.consolesRow.childCount) {
             val child = b.consolesRow.getChildAt(i)
-            val port = child.tag as? Int ?: continue
+            @Suppress("UNCHECKED_CAST")
+            val pair = child.tag as? Pair<LauncherConfig.ConsoleSpec, Int> ?: continue
+            val (console, port) = pair
+            val tileBox = child.findViewById<View>(R.id.tileBox) ?: continue
+            val iconView = child.findViewById<ImageView>(R.id.consoleIcon) ?: continue
+            val nameView = child.findViewById<TextView>(R.id.consoleName) ?: continue
+            val portView = child.findViewById<TextView>(R.id.consolePort) ?: continue
             val dot = child.findViewById<View>(R.id.statusDot) ?: continue
-            dot.setBackgroundResource(
-                if (hdmiStates[port] == true) R.drawable.bg_dot_connected else R.drawable.bg_dot_disconnected
-            )
+            applyHdmiTileVisuals(tileBox, iconView, nameView, portView, dot, console, port, hdmiStates[port], radius)
         }
     }
 
@@ -432,112 +913,269 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.drawerView.drawerGrid.adapter = drawerAdapter
     }
 
-    private fun openDrawer() {
+    private fun openDrawer(anchor: View? = currentFocus) {
         setScreen(Screen.DRAWER)
+        UiMotion.animateOriginReveal(b.drawerView.drawerRoot, anchor, fromScale = 0.95f, durationMs = 220L)
         b.drawerView.drawerGrid.post {
             b.drawerView.drawerGrid.getChildAt(0)?.requestFocus()
         }
     }
 
-    // ---------- Panneau Paramètres ----------
+    // ---------- Panneau Paramètres (catégories courtes & fluides) ----------
 
-    private fun openSettings() {
+    private fun openSettings(anchor: View? = b.btnGear) {
+        settingsSubmenu = SettingsSubmenu.MAIN
         setScreen(Screen.SETTINGS)
-        rebuildSettingsList("bg_${prefs.bgMode}")
+        settingsFocusIndicator.reset()
+        UiMotion.animateOriginReveal(b.settingsView.settingsPanel, anchor, fromScale = 0.93f, durationMs = 220L)
+        rebuildSettingsList("cat_home")
+    }
+
+    private fun navigateSettingsSubmenu(
+        target: SettingsSubmenu,
+        focusKey: String?,
+        forward: Boolean = true,
+        anchorView: View? = null
+    ) {
+        val pivotRatio = if (anchorView != null && b.settingsView.settingsList.height > 0) {
+            ((anchorView.top + anchorView.height * 0.5f) / b.settingsView.settingsList.height.toFloat()).coerceIn(0.08f, 0.92f)
+        } else {
+            0.22f
+        }
+        hideSoftKeyboard()
+        settingsSubmenu = target
+        settingsFocusIndicator.reset()
+        rebuildSettingsList(focusKey)
+        UiMotion.animateSubmenuTransition(b.settingsView.settingsList, pivotRatio, forward)
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(InputMethodManager::class.java) ?: return
+        val token = currentFocus?.windowToken ?: b.root.windowToken
+        imm.hideSoftInputFromWindow(token, 0)
+    }
+
+    private fun addSettingsHeader(list: LinearLayout, title: String) {
+        val density = resources.displayMetrics.density
+        val tv = TextView(this).apply {
+            text = title.uppercase(Locale.getDefault())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(0x99F4F5F7.toInt())
+            letterSpacing = 0.16f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
+            setPadding((8 * density).toInt(), (14 * density).toInt(), 0, (6 * density).toInt())
+        }
+        list.addView(tv)
+    }
+
+    private fun addSettingsBackRow(
+        list: LinearLayout,
+        key: String,
+        label: String,
+        onBack: () -> Unit
+    ) {
+        val row = ItemSettingsRowBinding.inflate(LayoutInflater.from(this), list, false)
+        row.rowLabel.text = "◀  $label"
+        row.root.setOnClickListener { onBack() }
+        bindRowFocus(row, key, isAction = false)
+        list.addView(row.root)
+    }
+
+    private fun setSettingsTitle(title: String) {
+        b.settingsView.settingsTitle.text = title
     }
 
     private fun rebuildSettingsList(focusKey: String? = currentSettingsFocusKey) {
+        when (settingsSubmenu) {
+            SettingsSubmenu.MAIN -> rebuildSettingsMainList(focusKey)
+            SettingsSubmenu.HOME -> rebuildSettingsHomeList(focusKey)
+            SettingsSubmenu.APPEARANCE -> rebuildSettingsAppearanceList(focusKey)
+            SettingsSubmenu.SYSTEM -> rebuildSettingsSystemList(focusKey)
+            SettingsSubmenu.HOME_APPS -> rebuildHomeAppsPickerList(focusKey)
+            SettingsSubmenu.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
+            SettingsSubmenu.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
+            SettingsSubmenu.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
+        }
+    }
+
+    private fun rebuildSettingsMainList(focusKey: String? = "cat_home") {
+        setSettingsTitle(getString(R.string.settings_title))
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        fun addCategoryRow(
+            key: String,
+            title: String,
+            subtitle: String,
+            target: SettingsSubmenu,
+            initialFocus: String
+        ) {
+            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+            row.rowLabel.text = title
+            row.rowSub.visibility = View.VISIBLE
+            row.rowSub.text = subtitle
+            row.rowValue.visibility = View.VISIBLE
+            row.rowValue.text = "▶"
+            row.root.setOnClickListener {
+                navigateSettingsSubmenu(target, initialFocus, forward = true, anchorView = row.root)
+            }
+            bindRowFocus(row, key, isAction = false)
+            list.addView(row.root)
+        }
+
+        val displayedCount = currentDisplayedHomeApps().size
+        val weatherLabel = WeatherCities.resolveFromPrefs(prefs).label
+        addCategoryRow(
+            key = "cat_home",
+            title = "Écran d’accueil",
+            subtitle = "$displayedCount applis · Météo ($weatherLabel) · Entrées HDMI",
+            target = SettingsSubmenu.HOME,
+            initialFocus = "home_apps_menu"
+        )
+
+        val bgLabel = when (prefs.bgMode) {
+            LauncherPrefs.BG_BLACK -> getString(R.string.bg_black_title)
+            LauncherPrefs.BG_STARS -> "Étoiles"
+            LauncherPrefs.BG_PHOTO -> if (slideshowController.currentPhotoCount() > 1) "Diaporama" else "Photo"
+            else -> "Aurore"
+        }
+        val effectsSummary = if (prefs.performanceMode) {
+            "Mode Performance"
+        } else {
+            SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
+        }
+        addCategoryRow(
+            key = "cat_appearance",
+            title = "Apparence & Effets",
+            subtitle = "$bgLabel · $effectsSummary · Musique",
+            target = SettingsSubmenu.APPEARANCE,
+            initialFocus = "bg_mode_cycle"
+        )
+
+        val phoneRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        phoneRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+        phoneRow.rowPreview.visibility = View.VISIBLE
+        phoneRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+        phoneRow.rowPreview.setBackgroundColor(0x40818CF8)
+        val p = (3 * resources.displayMetrics.density).toInt()
+        phoneRow.rowPreview.setPadding(p, p, p, p)
+        phoneRow.rowPreview.setImageResource(R.drawable.ic_phone_upload)
+        phoneRow.rowLabel.text = "Importer / Configurer depuis le téléphone"
+        phoneRow.rowSub.visibility = View.VISIBLE
+        phoneRow.rowSub.text = "QR Code · Photos, musiques, météo & sauvegarde"
+        phoneRow.rowValue.visibility = View.VISIBLE
+        phoneRow.rowValue.text = "QR ▶"
+        phoneRow.root.setOnClickListener {
+            openImportModal(
+                anchor = phoneRow.root,
+                returnSubmenu = SettingsSubmenu.MAIN,
+                returnFocusKey = "cat_phone_portal"
+            )
+        }
+        bindRowFocus(phoneRow, "cat_phone_portal", isAction = true)
+        list.addView(phoneRow.root)
+
+        val oledLabel = if (prefs.oledProtectionEnabled) {
+            "OLED ON (${OledProtectionMath.formatDelay(prefs.oledPureDelaySec)})"
+        } else {
+            "Protection OLED OFF"
+        }
+        addCategoryRow(
+            key = "cat_system",
+            title = "Système / OLED",
+            subtitle = "$oledLabel · OTA v${BuildConfig.VERSION_NAME} · Export JSON",
+            target = SettingsSubmenu.SYSTEM,
+            initialFocus = "oled_protection_toggle"
+        )
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildSettingsHomeList(focusKey: String? = "home_apps_menu") {
+        setSettingsTitle("Écran d’accueil")
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
+        val previewStrokePx = (1f * density).toInt().coerceAtLeast(1)
 
-        fun addHeader(title: String) {
-            val tv = TextView(this).apply {
-                text = title.uppercase(Locale.getDefault())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                setTextColor(0x99F4F5F7.toInt())
-                letterSpacing = 0.16f
-                typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
-                setPadding((8 * density).toInt(), (14 * density).toInt(), 0, (6 * density).toInt())
-            }
-            list.addView(tv)
+        addSettingsBackRow(list, "home_back", "Paramètres") {
+            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_home", forward = false)
         }
 
-        fun addBgRow(key: String, label: String, sub: String?, setupPreview: (ImageView) -> Unit) {
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            val fullKey = "bg_$key"
-            row.rowPreview.visibility = View.VISIBLE
-            setupPreview(row.rowPreview)
-            row.rowLabel.text = label
-            if (sub != null) {
-                row.rowSub.visibility = View.VISIBLE
-                row.rowSub.text = sub
-            }
-            val active = prefs.bgMode == key
-            row.rowCheck.visibility = if (active) View.VISIBLE else View.GONE
-            bindRowFocus(row, fullKey, isAction = false)
-            row.root.setOnClickListener {
-                prefs.bgMode = key
-                applyBackground()
-                rebuildSettingsList(fullKey)
-            }
-            list.addView(row.root)
+        // Applications favorites (sélection + ordre)
+        val displayedCount = currentDisplayedHomeApps().size
+        val favAppsRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        favAppsRow.rowLabel.text = "Applications favorites"
+        favAppsRow.rowSub.visibility = View.VISIBLE
+        favAppsRow.rowSub.text = "$displayedCount affichée(s) · cocher et réordonner"
+        favAppsRow.rowValue.visibility = View.VISIBLE
+        favAppsRow.rowValue.text = "Choisir ▶"
+        favAppsRow.root.setOnClickListener {
+            navigateSettingsSubmenu(SettingsSubmenu.HOME_APPS, "home_apps_back", forward = true, anchorView = favAppsRow.root)
         }
+        bindRowFocus(favAppsRow, "home_apps_menu", isAction = false)
+        list.addView(favAppsRow.root)
 
-        addHeader("Fond d’écran")
-        addBgRow(LauncherPrefs.BG_AURORA, "Aurore boréale", "Par défaut · bleu nuit et violet, grain subtil") { iv ->
-            val cached = auroraBitmap
-            if (cached != null) iv.setImageBitmap(cached)
-            else iv.setImageDrawable(
-                GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xFF18348C.toInt(), 0xFF4E1C8C.toInt(), 0xFF05050B.toInt())
-                )
-            )
+        // Météo / recherche libre de ville (Open-Meteo)
+        val weatherRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        val weatherKey = "weather_city"
+        val curWeatherPreset = WeatherCities.resolveFromPrefs(prefs)
+        weatherRow.rowLabel.text = "Météo / Ville"
+        weatherRow.rowSub.visibility = View.VISIBLE
+        weatherRow.rowSub.text = "Rechercher n’importe quelle ville (Open-Meteo)"
+        weatherRow.rowValue.visibility = View.VISIBLE
+        weatherRow.rowValue.text = "${curWeatherPreset.label} ▶"
+        weatherRow.root.setOnClickListener {
+            weatherSearchQuery = ""
+            weatherSearchResults = emptyList()
+            weatherSearchError = false
+            weatherSearchInProgress = false
+            navigateSettingsSubmenu(SettingsSubmenu.WEATHER_SEARCH, "weather_search_input", forward = true, anchorView = weatherRow.root)
         }
-        addBgRow(LauncherPrefs.BG_BLACK, "Noir OLED pur", "Pixels éteints · #000000") { iv ->
-            iv.setBackgroundColor(Color.BLACK)
-        }
-        addBgRow(LauncherPrefs.BG_STARS, "Espace étoilé", null) { iv ->
-            iv.setImageResource(R.drawable.bg_milky_way)
-        }
-        if (prefs.hasCustomPhoto(this)) {
-            addBgRow(LauncherPrefs.BG_PHOTO, "Photo importée", "3840×2160") { iv ->
-                val bmp = customPhotoBitmap
-                if (bmp != null && !bmp.isRecycled) iv.setImageBitmap(bmp)
-                else iv.setBackgroundColor(0xFF252730.toInt())
-            }
-        }
+        bindRowFocus(weatherRow, weatherKey, isAction = false)
+        list.addView(weatherRow.root)
 
-        // Bouton Importer via QR code
-        val importRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        importRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-        importRow.rowPreview.visibility = View.VISIBLE
-        importRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
-        importRow.rowPreview.setBackgroundColor(0x40818CF8)
-        val p = (3 * density).toInt()
-        importRow.rowPreview.setPadding(p, p, p, p)
-        importRow.rowPreview.setImageResource(R.drawable.ic_phone_upload)
-        importRow.rowLabel.text = "Importer une photo depuis mon téléphone"
-        importRow.rowSub.visibility = View.VISIBLE
-        importRow.rowSub.text = "QR code · Wi-Fi local, aucun cloud"
-        bindRowFocus(importRow, "import", isAction = true)
-        importRow.root.setOnClickListener { openImportModal() }
-        list.addView(importRow.root)
+        addSettingsHeader(list, getString(R.string.settings_section_inputs))
 
-        addHeader("Consoles")
+        // Option pour masquer ou afficher la tuile « Barre de son »
+        val soundbarRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        soundbarRow.rowLabel.text = "Afficher la barre de son"
+        soundbarRow.rowSub.visibility = View.VISIBLE
+        soundbarRow.rowSub.text = "Masquer ou afficher les appareils Audio System / Samsung"
+        val toggleSoundbar = {
+            prefs.showSoundbarTile = !prefs.showSoundbarTile
+            pendingToggleAnimateKey = "show_soundbar_toggle"
+            renderConsoles()
+            rebuildSettingsHomeList("show_soundbar_toggle")
+        }
+        bindSquishyToggleRow(soundbarRow, "show_soundbar_toggle", prefs.showSoundbarTile, toggleSoundbar)
+        list.addView(soundbarRow.root)
+        val portStatesCount = LauncherConfig.MAX_HDMI_PORTS + 1
         for (console in LauncherConfig.DEFAULT_CONSOLES) {
             val rowKey = "console_${console.id}"
             val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+            val state = if (port > 0) hdmiStates[port] else null
+            val cecName = state?.cecDeviceName
+            val manualKey = prefs.getHdmiStyleOverride(console.id)
+            val (resolvedStyle, resolvedName) = if (LauncherConfig.DYNAMIC_CEC_LABELS) {
+                HdmiCecStyleResolver.resolveWithOverride(cecName, manualKey)
+            } else {
+                null to null
+            }
             val row = ItemSettingsRowBinding.inflate(inflater, list, false)
             row.rowPreview.visibility = View.VISIBLE
-            row.rowPreview.background = console.bg.toDrawable(4f * density)
+            row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
             row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
             val cp = (3 * density).toInt()
             row.rowPreview.setPadding(cp, cp, cp, cp)
-            row.rowPreview.setImageResource(console.iconRes)
+            row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
             row.rowLabel.text = console.label
+            if (LauncherConfig.DYNAMIC_CEC_LABELS && !resolvedName.isNullOrBlank()) {
+                row.rowSub.visibility = View.VISIBLE
+                row.rowSub.text = resolvedName
+            }
             row.rowArrowLeft.visibility = View.VISIBLE
             row.rowValue.visibility = View.VISIBLE
             row.rowArrowRight.visibility = View.VISIBLE
@@ -545,10 +1183,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
             val cycle = { delta: Int ->
                 val cur = prefs.getHdmiPort(console.id, console.defaultHdmi)
-                val next = (cur + delta + 5) % 5
+                val next = (cur + delta + portStatesCount) % portStatesCount
                 prefs.setHdmiPort(console.id, next)
                 renderConsoles()
-                rebuildSettingsList(rowKey)
+                rebuildSettingsHomeList(rowKey)
             }
             row.root.setOnClickListener { cycle(1) }
             row.root.setOnKeyListener { _, keyCode, event ->
@@ -567,7 +1205,521 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             list.addView(row.root)
         }
 
-        addHeader("Système")
+        val hdmiOverrideRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        hdmiOverrideRow.rowLabel.text = "Box TV & appareils HDMI"
+        hdmiOverrideRow.rowSub.visibility = View.VISIBLE
+        hdmiOverrideRow.rowSub.text = "Orange, Bbox, Freebox, Canal+, consoles…"
+        hdmiOverrideRow.rowValue.visibility = View.VISIBLE
+        hdmiOverrideRow.rowValue.text = "Choisir ▶"
+        hdmiOverrideRow.root.setOnClickListener {
+            navigateSettingsSubmenu(
+                SettingsSubmenu.HDMI_OVERRIDES,
+                "hdmi_style_${LauncherConfig.DEFAULT_CONSOLES.first().id}",
+                forward = true,
+                anchorView = hdmiOverrideRow.root
+            )
+        }
+        bindRowFocus(hdmiOverrideRow, "hdmi_overrides_menu", isAction = false)
+        list.addView(hdmiOverrideRow.root)
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildSettingsAppearanceList(focusKey: String? = "bg_mode_cycle") {
+        setSettingsTitle("Apparence & Effets")
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
+
+        addSettingsBackRow(list, "appearance_back", "Paramètres") {
+            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_appearance", forward = false)
+        }
+
+        val photoCount = slideshowController.currentPhotoCount()
+        val bgOptions = buildList {
+            add(LauncherPrefs.BG_AURORA to "Aurore boréale")
+            add(LauncherPrefs.BG_BLACK to getString(R.string.bg_black_title))
+            add(LauncherPrefs.BG_STARS to "Espace étoilé")
+            if (photoCount > 0) {
+                add(LauncherPrefs.BG_PHOTO to if (photoCount > 1) "Diaporama ($photoCount)" else "Photo importée")
+            }
+        }
+        val curBgIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
+        val bgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        bgRow.rowLabel.text = "Fond d’écran"
+        bgRow.rowPreview.visibility = View.VISIBLE
+        when (prefs.bgMode) {
+            LauncherPrefs.BG_BLACK -> bgRow.rowPreview.setBackgroundColor(Color.BLACK)
+            LauncherPrefs.BG_STARS -> bgRow.rowPreview.setImageResource(R.drawable.bg_milky_way)
+            LauncherPrefs.BG_PHOTO -> {
+                bgRow.rowPreview.setBackgroundColor(0xFF252730.toInt())
+                val firstFile = prefs.slideshowPhotoFiles(this).firstOrNull()
+                if (firstFile != null) {
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = 16
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    runCatching { BitmapFactory.decodeFile(firstFile.absolutePath, opts) }
+                        .getOrNull()
+                        ?.let { bgRow.rowPreview.setImageBitmap(it) }
+                }
+            }
+            else -> {
+                val cached = auroraBitmap
+                if (cached != null) bgRow.rowPreview.setImageBitmap(cached)
+                else bgRow.rowPreview.setImageDrawable(
+                    GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(0xFF18348C.toInt(), 0xFF4E1C8C.toInt(), 0xFF05050B.toInt())
+                    )
+                )
+            }
+        }
+        bgRow.rowArrowLeft.visibility = View.VISIBLE
+        bgRow.rowValue.visibility = View.VISIBLE
+        bgRow.rowArrowRight.visibility = View.VISIBLE
+        bgRow.rowValue.text = bgOptions[curBgIdx].second
+        val cycleBg = { delta: Int ->
+            val nextIdx = ((curBgIdx + delta) % bgOptions.size + bgOptions.size) % bgOptions.size
+            prefs.bgMode = bgOptions[nextIdx].first
+            applyBackground()
+            rebuildSettingsAppearanceList("bg_mode_cycle")
+        }
+        bgRow.root.setOnClickListener { cycleBg(1) }
+        bgRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    cycleBg(-1)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleBg(1)
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        bindRowFocus(bgRow, "bg_mode_cycle", isAction = false)
+        list.addView(bgRow.root)
+
+        if (photoCount > 0) {
+            val intervalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            intervalRow.rowLabel.text = "Durée par image"
+            intervalRow.rowArrowLeft.visibility = View.VISIBLE
+            intervalRow.rowValue.visibility = View.VISIBLE
+            intervalRow.rowArrowRight.visibility = View.VISIBLE
+            intervalRow.rowValue.text = SlideshowMath.formatInterval(prefs.slideshowIntervalSec)
+            val adjustInterval = { delta: Int, wrap: Boolean ->
+                val next = SlideshowMath.stepInterval(prefs.slideshowIntervalSec, delta, wrap)
+                if (next != prefs.slideshowIntervalSec) {
+                    prefs.slideshowIntervalSec = next
+                    slideshowController.onIntervalChanged()
+                }
+                rebuildSettingsAppearanceList("slideshow_interval")
+            }
+            intervalRow.root.setOnClickListener { adjustInterval(1, true) }
+            intervalRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        adjustInterval(-1, false)
+                        return@setOnKeyListener true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        adjustInterval(1, false)
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+            bindRowFocus(intervalRow, "slideshow_interval", isAction = false)
+            list.addView(intervalRow.root)
+        }
+
+        val importRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        importRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+        importRow.rowPreview.visibility = View.VISIBLE
+        importRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+        importRow.rowPreview.setBackgroundColor(0x40818CF8)
+        val p = (3 * density).toInt()
+        importRow.rowPreview.setPadding(p, p, p, p)
+        importRow.rowPreview.setImageResource(R.drawable.ic_phone_upload)
+        importRow.rowLabel.text = "Importer / Configurer (téléphone)"
+        importRow.rowSub.visibility = View.VISIBLE
+        importRow.rowSub.text = if (photoCount > 0) {
+            "$photoCount photo(s) · Musiques & météo via QR Wi-Fi local"
+        } else {
+            "Photos diaporama, musiques & météo via QR Wi-Fi local"
+        }
+        bindRowFocus(importRow, "import", isAction = true)
+        importRow.root.setOnClickListener {
+            openImportModal(
+                anchor = importRow.root,
+                returnSubmenu = SettingsSubmenu.APPEARANCE,
+                returnFocusKey = "import"
+            )
+        }
+        list.addView(importRow.root)
+
+        if (photoCount > 0) {
+            val clearPhotosRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            clearPhotosRow.rowLabel.text = "Effacer la galerie photo"
+            clearPhotosRow.rowValue.visibility = View.VISIBLE
+            clearPhotosRow.rowValue.text = "$photoCount photo(s)"
+            clearPhotosRow.root.setOnClickListener {
+                prefs.clearSlideshowPhotos(this)
+                if (prefs.bgMode == LauncherPrefs.BG_PHOTO) {
+                    prefs.bgMode = LauncherPrefs.BG_AURORA
+                }
+                applyBackground()
+                showToast("Galerie photo effacée")
+                rebuildSettingsAppearanceList("import")
+            }
+            bindRowFocus(clearPhotosRow, "slideshow_clear", isAction = false)
+            list.addView(clearPhotosRow.root)
+        }
+
+        addSettingsHeader(list, "Effets & Performance")
+        val currentSeason = SeasonalCatalog.currentSeason()
+
+        val perfRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        perfRow.rowLabel.text = "Mode Performance (sans effets)"
+        perfRow.rowSub.visibility = View.VISIBLE
+        perfRow.rowSub.text = "Coupe effets saisonniers, météo live et animations lourdes"
+        val togglePerf = {
+            prefs.performanceMode = !prefs.performanceMode
+            pendingToggleAnimateKey = "performance_mode_toggle"
+            UiMotion.reducedMotion = prefs.performanceMode
+            oledProtection.setPerformanceMode(prefs.performanceMode)
+            applySeasonalOverlay()
+            rebuildSettingsAppearanceList("performance_mode_toggle")
+        }
+        bindSquishyToggleRow(perfRow, "performance_mode_toggle", prefs.performanceMode, togglePerf)
+        list.addView(perfRow.root)
+
+        val effectModeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        effectModeRow.rowLabel.text = "Effets saisonniers & météo"
+        effectModeRow.rowSub.visibility = View.VISIBLE
+        effectModeRow.rowSub.text = if (prefs.performanceMode) {
+            "En pause (Mode Performance actif)"
+        } else {
+            "4 saisons (Hiver, Printemps, Été, Automne) ou Météo live"
+        }
+        effectModeRow.rowArrowLeft.visibility = View.VISIBLE
+        effectModeRow.rowValue.visibility = View.VISIBLE
+        effectModeRow.rowArrowRight.visibility = View.VISIBLE
+        effectModeRow.rowValue.text = SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
+        val cycleEffect = { delta: Int ->
+            val next = SeasonalCatalog.cycleEffectMode(prefs.seasonalEffectMode, delta)
+            prefs.seasonalEffectMode = next
+            if (next != LauncherPrefs.EFFECT_MODE_OFF && prefs.performanceMode) {
+                prefs.performanceMode = false
+                UiMotion.reducedMotion = false
+                oledProtection.setPerformanceMode(false)
+            }
+            applySeasonalOverlay()
+            rebuildSettingsAppearanceList("seasonal_effect_mode")
+        }
+        effectModeRow.root.setOnClickListener { cycleEffect(1) }
+        effectModeRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    cycleEffect(-1)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleEffect(1)
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        bindRowFocus(effectModeRow, "seasonal_effect_mode", isAction = false)
+        list.addView(effectModeRow.root)
+
+        val decorRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        decorRow.rowLabel.text = "Guirlande de Noël"
+        decorRow.rowSub.visibility = View.VISIBLE
+        decorRow.rowSub.text = "Lumière blanche/argentée sobre en mode Hiver"
+        val toggleDecor = {
+            prefs.seasonalDecorMode = if (prefs.isGarlandEnabled) {
+                LauncherPrefs.DECOR_OFF
+            } else {
+                LauncherPrefs.DECOR_GARLAND
+            }
+            pendingToggleAnimateKey = "seasonal_decor"
+            applySeasonalOverlay()
+            rebuildSettingsAppearanceList("seasonal_decor")
+        }
+        bindSquishyToggleRow(decorRow, "seasonal_decor", prefs.isGarlandEnabled, toggleDecor)
+        list.addView(decorRow.root)
+
+        addSettingsHeader(list, "Musique d’ambiance")
+
+        val musicToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        musicToggleRow.rowLabel.text = "Musique d’ambiance"
+        val toggleMusic = {
+            prefs.ambientMusicEnabled = !prefs.ambientMusicEnabled
+            pendingToggleAnimateKey = "ambient_music_toggle"
+            ambientMusic.refreshFromPrefs(userInitiated = true)
+            rebuildSettingsAppearanceList("ambient_music_toggle")
+        }
+        bindSquishyToggleRow(musicToggleRow, "ambient_music_toggle", prefs.ambientMusicEnabled, toggleMusic)
+        list.addView(musicToggleRow.root)
+
+        val playlistTracks = ambientMusic.availableTracks(currentSeason)
+        if (playlistTracks.isNotEmpty()) {
+            val activeTrack = ambientMusic.currentTrack(currentSeason)
+            val trackRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            trackRow.rowLabel.text = "Piste musicale"
+            trackRow.rowArrowLeft.visibility = View.VISIBLE
+            trackRow.rowValue.visibility = View.VISIBLE
+            trackRow.rowArrowRight.visibility = View.VISIBLE
+            trackRow.rowValue.text = activeTrack?.title ?: "—"
+            val switchTrack = { delta: Int ->
+                prefs.ambientMusicEnabled = true
+                ambientMusic.selectTrackByDelta(delta)
+                rebuildSettingsAppearanceList("ambient_music_track")
+            }
+            trackRow.root.setOnClickListener { switchTrack(1) }
+            trackRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        switchTrack(-1)
+                        return@setOnKeyListener true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        switchTrack(1)
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+            bindRowFocus(trackRow, "ambient_music_track", isAction = false)
+            list.addView(trackRow.root)
+
+            val modeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            modeRow.rowLabel.text = "Mode de lecture"
+            modeRow.rowArrowLeft.visibility = View.VISIBLE
+            modeRow.rowValue.visibility = View.VISIBLE
+            modeRow.rowArrowRight.visibility = View.VISIBLE
+            modeRow.rowValue.text = AmbientMusicMath.modeLabel(prefs.ambientMusicMode)
+            val cycleMode = { delta: Int ->
+                prefs.ambientMusicMode = AmbientMusicMath.cycleMode(prefs.ambientMusicMode, delta)
+                ambientMusic.refreshFromPrefs(userInitiated = true)
+                rebuildSettingsAppearanceList("ambient_music_mode")
+            }
+            modeRow.root.setOnClickListener { cycleMode(1) }
+            modeRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        cycleMode(-1)
+                        return@setOnKeyListener true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        cycleMode(1)
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+            bindRowFocus(modeRow, "ambient_music_mode", isAction = false)
+            list.addView(modeRow.root)
+        }
+
+        val musicVolRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        musicVolRow.rowLabel.text = "Volume musique"
+        musicVolRow.rowArrowLeft.visibility = View.VISIBLE
+        musicVolRow.rowValue.visibility = View.VISIBLE
+        musicVolRow.rowArrowRight.visibility = View.VISIBLE
+        musicVolRow.rowValue.text = "${prefs.ambientMusicVolumePercent} %"
+        val adjustMusicVolume = { delta: Int, wrap: Boolean ->
+            val next = AmbientMusicMath.stepVolume(prefs.ambientMusicVolumePercent, delta, wrap)
+            if (next != prefs.ambientMusicVolumePercent) {
+                prefs.ambientMusicVolumePercent = next
+                ambientMusic.applyVolumeNow()
+                ambientMusic.refreshFromPrefs(userInitiated = true)
+            }
+            rebuildSettingsAppearanceList("ambient_music_volume")
+        }
+        musicVolRow.root.setOnClickListener { adjustMusicVolume(1, true) }
+        musicVolRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    adjustMusicVolume(-1, false)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    adjustMusicVolume(1, false)
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        bindRowFocus(musicVolRow, "ambient_music_volume", isAction = false)
+        list.addView(musicVolRow.root)
+
+        val customAudioRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        val customTracksCount = playlistTracks.count { it.isCustom }
+        customAudioRow.rowLabel.text = "Ajouter des musiques (TV)"
+        customAudioRow.rowSub.visibility = View.VISIBLE
+        customAudioRow.rowSub.text = if (customTracksCount > 0) {
+            "$customTracksCount piste(s) perso ajoutée(s)"
+        } else {
+            "Importer des .mp3 / .ogg depuis le stockage TV"
+        }
+        customAudioRow.rowValue.visibility = View.VISIBLE
+        customAudioRow.rowValue.text = "Playlist ▶"
+        customAudioRow.root.setOnClickListener { onChooseCustomAudioClicked() }
+        bindRowFocus(customAudioRow, "ambient_music_custom", isAction = false)
+        list.addView(customAudioRow.root)
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildSettingsSystemList(focusKey: String? = "oled_protection_toggle") {
+        setSettingsTitle("Système / OLED")
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        addSettingsBackRow(list, "system_back", "Paramètres") {
+            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_system", forward = false)
+        }
+
+        // Toggle Protection OLED (désactivable sur TV LED classique pour zéro overhead)
+        val oledToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        oledToggleRow.rowLabel.text = "Protection OLED"
+        oledToggleRow.rowSub.visibility = View.VISIBLE
+        oledToggleRow.rowSub.text = "Pixel shift + veille anti-burn-in (uniquement sur dalle OLED)"
+        val toggleOled = {
+            prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
+            pendingToggleAnimateKey = "oled_protection_toggle"
+            oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+            rebuildSettingsSystemList("oled_protection_toggle")
+        }
+        bindSquishyToggleRow(oledToggleRow, "oled_protection_toggle", prefs.oledProtectionEnabled, toggleOled)
+        list.addView(oledToggleRow.root)
+
+        if (prefs.oledProtectionEnabled) {
+            val delayRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            delayRow.rowLabel.text = "Veille OLED (fond pur)"
+            delayRow.rowSub.visibility = View.VISIBLE
+            delayRow.rowSub.text = "Masque l’UI après inactivité (anti-burn-in)"
+            delayRow.rowArrowLeft.visibility = View.VISIBLE
+            delayRow.rowValue.visibility = View.VISIBLE
+            delayRow.rowArrowRight.visibility = View.VISIBLE
+            delayRow.rowValue.text = OledProtectionMath.formatDelay(prefs.oledPureDelaySec)
+            val adjustDelay = { delta: Int, wrap: Boolean ->
+                val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap)
+                prefs.oledPureDelaySec = next
+                oledProtection.setAutoPureDelaySeconds(next)
+                rebuildSettingsSystemList("oled_pure_delay")
+            }
+            delayRow.root.setOnClickListener { adjustDelay(1, true) }
+            delayRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        adjustDelay(-1, false)
+                        return@setOnKeyListener true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        adjustDelay(1, false)
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+            bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
+            list.addView(delayRow.root)
+        }
+
+        val photoCount = slideshowController.currentPhotoCount()
+        val pureRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        pureRow.rowLabel.text = "Lancer le mode fond pur"
+        pureRow.rowSub.visibility = View.VISIBLE
+        pureRow.rowSub.text = "Aussi accessible via ▼ tout en bas de l’accueil"
+        pureRow.rowValue.visibility = View.VISIBLE
+        pureRow.rowValue.text = if (photoCount > 0) "Diaporama" else "Fond pur"
+        pureRow.root.setOnClickListener {
+            setScreen(Screen.HOME)
+            b.root.post { oledProtection.enterManualPureMode() }
+        }
+        bindRowFocus(pureRow, "pure_wallpaper", isAction = false)
+        list.addView(pureRow.root)
+
+        addSettingsHeader(list, "Mises à jour & Sauvegarde")
+
+        // Mise à jour OTA (GitHub Releases, 100 % à la demande)
+        val otaRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        val avail = otaAvailableRelease
+        otaRow.rowLabel.text = when {
+            otaDownloading -> "Téléchargement de la mise à jour…"
+            otaChecking -> "Vérification GitHub Releases…"
+            avail != null -> "Installer la mise à jour v${avail.versionName}"
+            else -> "Vérifier les mises à jour (OTA)"
+        }
+        otaRow.rowSub.visibility = View.VISIBLE
+        otaRow.rowSub.text = when {
+            otaDownloading -> "Téléchargement APK en cours : $otaDownloadPercent %"
+            otaStatusText != null -> otaStatusText
+            avail != null && avail.changelog.isNotBlank() -> avail.changelog
+            else -> "Version actuelle : v${BuildConfig.VERSION_NAME} (${LauncherConfig.FLAVOR_ID}) · à la demande"
+        }
+        otaRow.rowValue.visibility = View.VISIBLE
+        otaRow.rowValue.text = when {
+            otaDownloading -> "$otaDownloadPercent %"
+            otaChecking -> "…"
+            avail != null -> "Installer ▶"
+            else -> "Vérifier"
+        }
+        otaRow.root.setOnClickListener {
+            if (otaChecking || otaDownloading) return@setOnClickListener
+            val existingApk = otaDownloadedApk
+            if (avail != null && existingApk != null && existingApk.isFile) {
+                installOtaApk(existingApk)
+            } else if (avail != null) {
+                downloadAndInstallOta(avail)
+            } else {
+                checkOtaUpdateAsync()
+            }
+        }
+        bindRowFocus(otaRow, "ota_check", isAction = avail != null)
+        list.addView(otaRow.root)
+
+        // Export configuration (.json)
+        val exportRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        exportRow.rowLabel.text = "Exporter la configuration (.json)"
+        exportRow.rowSub.visibility = View.VISIBLE
+        exportRow.rowSub.text = "Sauvegarde toutes les préférences dans ${ConfigBackupManager.BACKUP_FILENAME}"
+        exportRow.rowValue.visibility = View.VISIBLE
+        exportRow.rowValue.text = "Exporter"
+        exportRow.root.setOnClickListener { exportConfigJsonAsync() }
+        bindRowFocus(exportRow, "config_export", isAction = false)
+        list.addView(exportRow.root)
+
+        // Import configuration (.json)
+        val importCfgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        importCfgRow.rowLabel.text = "Importer une configuration (.json)"
+        importCfgRow.rowSub.visibility = View.VISIBLE
+        val existingBackup = ConfigBackupManager.findImportableBackupFile(this)
+        importCfgRow.rowSub.text = if (existingBackup != null) {
+            "Restaurer depuis ${existingBackup.name} (${existingBackup.parentFile?.name ?: "local"})"
+        } else {
+            "Lit ${ConfigBackupManager.BACKUP_FILENAME} (ou via le portail téléphone QR)"
+        }
+        importCfgRow.rowValue.visibility = View.VISIBLE
+        importCfgRow.rowValue.text = "Importer"
+        importCfgRow.root.setOnClickListener { importConfigJsonAsync() }
+        bindRowFocus(importCfgRow, "config_import", isAction = false)
+        list.addView(importCfgRow.root)
+
+        // Relancer l'assistant 3 étapes
+        val wizardRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        wizardRow.rowLabel.text = "Assistant de configuration"
+        wizardRow.rowSub.visibility = View.VISIBLE
+        wizardRow.rowSub.text = "Météo → Applis favorites → Rôle des ports HDMI"
+        wizardRow.rowValue.visibility = View.VISIBLE
+        wizardRow.rowValue.text = "Lancer ▶"
+        wizardRow.root.setOnClickListener { openOnboarding() }
+        bindRowFocus(wizardRow, "launch_onboarding", isAction = false)
+        list.addView(wizardRow.root)
+
+        addSettingsHeader(list, "Système")
+
         val allRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         allRow.rowLabel.text = "Toutes les applications"
         bindRowFocus(allRow, "sys_all", isAction = false)
@@ -585,6 +1737,426 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         list.addView(tvSettingsRow.root)
 
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildHomeAppsPickerList(focusKey: String? = "home_apps_back") {
+        setSettingsTitle("Applications favorites")
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
+
+        addSettingsBackRow(list, "home_apps_back", "Écran d’accueil") {
+            navigateSettingsSubmenu(SettingsSubmenu.HOME, "home_apps_menu", forward = false)
+        }
+
+        if (installedApps.isEmpty()) {
+            val loadingRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            loadingRow.rowLabel.text = "Chargement des applications…"
+            bindRowFocus(loadingRow, "home_apps_loading", isAction = false)
+            list.addView(loadingRow.root)
+            focusSettingsRowByTag(list, focusKey)
+            return
+        }
+
+        val currentOrdered = currentDisplayedHomeApps().map { it.packageName }
+        val currentSet = currentOrdered.toSet()
+        val byPkg = installedApps.associateBy { it.packageName }
+        val pinnedApps = currentOrdered.mapNotNull { byPkg[it] }
+        val otherApps = installedApps.filter { it.packageName !in currentSet }
+
+        addSettingsHeader(list, "Affichées sur l’accueil (${pinnedApps.size})")
+        if (pinnedApps.isEmpty()) {
+            val emptyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            emptyRow.rowLabel.text = "Aucune appli épinglée"
+            emptyRow.rowSub.visibility = View.VISIBLE
+            emptyRow.rowSub.text = "Appuie sur OK sur une appli ci-dessous pour l’ajouter"
+            bindRowFocus(emptyRow, "home_apps_empty", isAction = false)
+            list.addView(emptyRow.root)
+        } else {
+            pinnedApps.forEachIndexed { idx, app ->
+                val rowKey = "fav_app_${app.packageName}"
+                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                bindAppPreviewIcon(row, app, density)
+                row.rowLabel.text = app.matchedSpec?.label ?: app.label
+                row.rowSub.visibility = View.VISIBLE
+                row.rowSub.text = "#${idx + 1} · OK : masquer · ◀ ▶ : déplacer"
+                row.rowArrowLeft.visibility = if (idx > 0) View.VISIBLE else View.GONE
+                row.rowArrowRight.visibility = if (idx < pinnedApps.lastIndex) View.VISIBLE else View.GONE
+                row.rowCheck.visibility = View.VISIBLE
+
+                row.root.setOnClickListener {
+                    val updated = PinnedAppsMath.toggle(currentOrdered, app.packageName)
+                    prefs.pinnedAppPackages = updated
+                    renderHomeApps()
+                    rebuildHomeAppsPickerList(rowKey)
+                }
+                row.root.setOnKeyListener { _, keyCode, event ->
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && idx > 0) {
+                            prefs.pinnedAppPackages = PinnedAppsMath.move(currentOrdered, app.packageName, -1)
+                            renderHomeApps()
+                            rebuildHomeAppsPickerList(rowKey)
+                            return@setOnKeyListener true
+                        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && idx < pinnedApps.lastIndex) {
+                            prefs.pinnedAppPackages = PinnedAppsMath.move(currentOrdered, app.packageName, 1)
+                            renderHomeApps()
+                            rebuildHomeAppsPickerList(rowKey)
+                            return@setOnKeyListener true
+                        }
+                    }
+                    false
+                }
+                bindRowFocus(row, rowKey, isAction = false)
+                list.addView(row.root)
+            }
+        }
+
+        if (otherApps.isNotEmpty()) {
+            addSettingsHeader(list, "Autres applis installées (${otherApps.size})")
+            for (app in otherApps) {
+                val rowKey = "fav_app_${app.packageName}"
+                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                bindAppPreviewIcon(row, app, density)
+                row.rowLabel.text = app.matchedSpec?.label ?: app.label
+                row.rowSub.visibility = View.VISIBLE
+                row.rowSub.text = "OK : ajouter sur l’accueil"
+                row.root.setOnClickListener {
+                    val updated = PinnedAppsMath.toggle(currentOrdered, app.packageName)
+                    prefs.pinnedAppPackages = updated
+                    renderHomeApps()
+                    rebuildHomeAppsPickerList(rowKey)
+                }
+                bindRowFocus(row, rowKey, isAction = false)
+                list.addView(row.root)
+            }
+        }
+
+        val resetRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        resetRow.rowLabel.text = "Réinitialiser la sélection par défaut"
+        resetRow.rowSub.visibility = View.VISIBLE
+        resetRow.rowSub.text = "Restaure les applications recommandées"
+        resetRow.root.setOnClickListener {
+            prefs.resetPinnedApps()
+            renderHomeApps()
+            showToast("Sélection par défaut restaurée")
+            rebuildHomeAppsPickerList("home_apps_back")
+        }
+        bindRowFocus(resetRow, "home_apps_reset", isAction = false)
+        list.addView(resetRow.root)
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun bindAppPreviewIcon(
+        row: ItemSettingsRowBinding,
+        app: LauncherConfig.InstalledApp,
+        density: Float
+    ) {
+        row.rowPreview.visibility = View.VISIBLE
+        row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+        val pad = (2 * density).toInt()
+        row.rowPreview.setPadding(pad, pad, pad, pad)
+        val spec = app.matchedSpec
+        if (spec != null) {
+            row.rowPreview.background = spec.bg.toDrawable(4f * density, 1)
+            if (spec.wordmark == null) {
+                row.rowPreview.setImageResource(spec.iconRes)
+            } else {
+                row.rowPreview.setImageDrawable(app.bannerOrIcon)
+            }
+        } else {
+            row.rowPreview.setBackgroundColor(0xFF1F222B.toInt())
+            row.rowPreview.setImageDrawable(app.bannerOrIcon)
+        }
+    }
+
+    private fun bindSquishyToggleRow(
+        row: ItemSettingsRowBinding,
+        key: String,
+        checked: Boolean,
+        onToggle: () -> Unit
+    ) {
+        val density = resources.displayMetrics.density
+        row.rowSwitchTrack.visibility = View.VISIBLE
+        val shouldAnimate = pendingToggleAnimateKey == key
+        if (shouldAnimate) {
+            pendingToggleAnimateKey = null
+        }
+        UiMotion.bindSquishyToggle(
+            track = row.rowSwitchTrack,
+            thumb = row.rowSwitchThumb,
+            checked = checked,
+            focused = false,
+            animate = shouldAnimate,
+            density = density
+        )
+        row.root.setOnClickListener { onToggle() }
+        row.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+            ) {
+                onToggle()
+                return@setOnKeyListener true
+            }
+            false
+        }
+        bindRowFocus(row, key, isAction = false, toggleChecked = checked)
+    }
+
+    private fun bindRowFocus(
+        row: ItemSettingsRowBinding,
+        key: String,
+        isAction: Boolean,
+        toggleChecked: Boolean? = null
+    ) {
+        row.root.tag = key
+        row.root.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                currentSettingsFocusKey = key
+                b.settingsView.settingsList.post {
+                    if (row.root.isFocused) {
+                        settingsFocusIndicator.moveTo(row.root)
+                    }
+                }
+                b.settingsView.settingsScroll.post {
+                    val pad = (24 * resources.displayMetrics.density).toInt()
+                    val top = row.root.top - pad
+                    val bottom = row.root.bottom + pad
+                    val sy = b.settingsView.settingsScroll.scrollY
+                    val h = b.settingsView.settingsScroll.height
+                    if (top < sy) b.settingsView.settingsScroll.smoothScrollTo(0, top.coerceAtLeast(0))
+                    else if (bottom > sy + h) b.settingsView.settingsScroll.smoothScrollTo(0, bottom - h)
+                }
+            }
+            row.rowLabel.setTextColor(if (hasFocus) Color.BLACK else 0xD9F4F5F7.toInt())
+            row.rowSub.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
+            row.rowValue.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
+            row.rowArrowLeft.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
+            row.rowArrowRight.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
+            row.rowCheck.setTextColor(if (hasFocus) Color.BLACK else 0xFF4ADE80.toInt())
+            if (toggleChecked != null) {
+                UiMotion.bindSquishyToggle(
+                    track = row.rowSwitchTrack,
+                    thumb = row.rowSwitchThumb,
+                    checked = toggleChecked,
+                    focused = hasFocus,
+                    animate = false,
+                    density = resources.displayMetrics.density
+                )
+            }
+            if (isAction) {
+                row.rowPreview.setBackgroundColor(if (hasFocus) 0xFF1E1B4B.toInt() else 0x40818CF8)
+            }
+        }
+    }
+
+    // ---------- Sélection fichier audio personnalisé (stockage TV) ----------
+
+    private fun onChooseCustomAudioClicked() {
+        if (AmbientMusicController.hasRealDocumentPicker(this)) {
+            launchAudioDocumentPicker()
+            return
+        }
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
+            openTvAudioPickerSubmenu()
+        } else {
+            audioPermissionLauncher.launch(perm)
+        }
+    }
+
+    private fun launchAudioDocumentPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("audio/mpeg", "audio/ogg", "audio/wav", "audio/mp4", "audio/aac", "audio/flac", "audio/*")
+            )
+        }
+        runCatching {
+            audioDocumentPickerLauncher.launch(intent)
+        }.onFailure {
+            openTvAudioPickerSubmenu()
+        }
+    }
+
+    private fun openTvAudioPickerSubmenu() {
+        settingsSubmenu = SettingsSubmenu.AUDIO_PICKER
+        audioScanInProgress = true
+        scannedAudioCandidates = emptyList()
+        rebuildAudioPickerList("audio_pick_back")
+
+        executor.execute {
+            val found = AmbientMusicController.scanTvStorageAudio(applicationContext)
+            mainHandler.post {
+                audioScanInProgress = false
+                scannedAudioCandidates = found
+                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.AUDIO_PICKER) {
+                    val focus = if (found.isNotEmpty()) "audio_cand_0" else "audio_track_0"
+                    rebuildAudioPickerList(focus)
+                }
+            }
+        }
+    }
+
+    private fun rebuildHdmiOverridesList(focusKey: String? = "hdmi_override_back") {
+        setSettingsTitle("Appareils HDMI")
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
+        val previewStrokePx = (1f * density).toInt().coerceAtLeast(1)
+
+        addSettingsBackRow(list, "hdmi_override_back", "Écran d’accueil") {
+            navigateSettingsSubmenu(SettingsSubmenu.HOME, "hdmi_overrides_menu", forward = false)
+        }
+
+        addSettingsHeader(list, "Type d’appareil par port HDMI")
+        for (console in LauncherConfig.DEFAULT_CONSOLES) {
+            val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+            val rowKey = "hdmi_style_${console.id}"
+            val manualKey = prefs.getHdmiStyleOverride(console.id)
+            val state = if (port > 0) hdmiStates[port] else null
+            val (resolvedStyle, resolvedName) = HdmiCecStyleResolver.resolveWithOverride(state?.cecDeviceName, manualKey)
+
+            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+            row.rowPreview.visibility = View.VISIBLE
+            row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
+            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+            val cp = (3 * density).toInt()
+            row.rowPreview.setPadding(cp, cp, cp, cp)
+            row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
+            row.rowLabel.text = if (port > 0) "HDMI $port" else "${console.label} (masquée)"
+            row.rowSub.visibility = View.VISIBLE
+            row.rowSub.text = resolvedName?.let { "Affiché : $it" } ?: "Détection automatique CEC"
+            row.rowArrowLeft.visibility = View.VISIBLE
+            row.rowValue.visibility = View.VISIBLE
+            row.rowArrowRight.visibility = View.VISIBLE
+            row.rowValue.text = HdmiCecStyleResolver.presetLabel(manualKey)
+
+            val cycleStyle = { delta: Int ->
+                val next = HdmiCecStyleResolver.cyclePresetKey(prefs.getHdmiStyleOverride(console.id), delta)
+                prefs.setHdmiStyleOverride(console.id, next)
+                renderConsoles()
+                rebuildHdmiOverridesList(rowKey)
+            }
+            row.root.setOnClickListener { cycleStyle(1) }
+            row.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        cycleStyle(-1)
+                        return@setOnKeyListener true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        cycleStyle(1)
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+            bindRowFocus(row, rowKey, isAction = false)
+            list.addView(row.root)
+        }
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildAudioPickerList(focusKey: String? = "audio_pick_back") {
+        setSettingsTitle("Playlist audio")
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        addSettingsBackRow(list, "audio_pick_back", "Apparence & Effets") {
+            navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "ambient_music_custom", forward = false)
+        }
+
+        val tracks = ambientMusic.availableTracks()
+        val activeTrackId = ambientMusic.currentTrack()?.id
+        addSettingsHeader(list, "Playlist active (${tracks.size})")
+        tracks.forEachIndexed { idx, track ->
+            val rowKey = "audio_track_$idx"
+            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+            row.rowLabel.text = track.title
+            row.rowSub.visibility = View.VISIBLE
+            row.rowSub.text = if (track.isCustom) "Piste personnalisée" else "Piste saisonnière intégrée"
+            row.rowCheck.visibility = if (track.id == activeTrackId) View.VISIBLE else View.GONE
+            row.root.setOnClickListener {
+                prefs.ambientMusicEnabled = true
+                ambientMusic.selectTrack(track.id)
+                showToast("Lecture : ${track.title}")
+                rebuildAudioPickerList(rowKey)
+            }
+            bindRowFocus(row, rowKey, isAction = false)
+            list.addView(row.root)
+        }
+
+        if (prefs.hasCustomAudio(this)) {
+            val clearRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            clearRow.rowLabel.text = "Supprimer les pistes importées"
+            clearRow.rowSub.visibility = View.VISIBLE
+            clearRow.rowSub.text = "Conserve uniquement les pistes saisonnières intégrées"
+            clearRow.root.setOnClickListener {
+                prefs.clearCustomAudio(this)
+                prefs.ambientMusicTrackId = ""
+                ambientMusic.refreshFromPrefs(userInitiated = true)
+                showToast("Pistes importées supprimées")
+                rebuildAudioPickerList("audio_track_0")
+            }
+            bindRowFocus(clearRow, "audio_clear_custom", isAction = false)
+            list.addView(clearRow.root)
+        }
+
+        addSettingsHeader(list, "Ajouter depuis le stockage TV")
+        when {
+            audioScanInProgress -> {
+                val loadingRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                loadingRow.rowLabel.text = "Recherche de fichiers audio…"
+                loadingRow.rowSub.visibility = View.VISIBLE
+                loadingRow.rowSub.text = "Music, Download et dossier du launcher"
+                bindRowFocus(loadingRow, "audio_pick_loading", isAction = false)
+                list.addView(loadingRow.root)
+            }
+            scannedAudioCandidates.isEmpty() -> {
+                val emptyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                emptyRow.rowLabel.text = "Aucun fichier audio détecté"
+                emptyRow.rowSub.visibility = View.VISIBLE
+                emptyRow.rowSub.text =
+                    "Copie tes .mp3 / .ogg dans /sdcard/Music ou Android/data/$packageName/files/Music"
+                emptyRow.root.setOnClickListener { openTvAudioPickerSubmenu() }
+                bindRowFocus(emptyRow, "audio_pick_empty", isAction = false)
+                list.addView(emptyRow.root)
+            }
+            else -> {
+                scannedAudioCandidates.forEachIndexed { idx, cand ->
+                    val rowKey = "audio_cand_$idx"
+                    val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                    row.rowLabel.text = cand.displayName
+                    row.rowSub.visibility = View.VISIBLE
+                    row.rowSub.text = "${cand.sourceLabel} · OK pour ajouter à la playlist"
+                    row.root.setOnClickListener {
+                        importCustomAudioAsync(
+                            uri = cand.uri,
+                            file = cand.file,
+                            fallbackName = cand.displayName
+                        )
+                    }
+                    bindRowFocus(row, rowKey, isAction = false)
+                    list.addView(row.root)
+                }
+            }
+        }
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun focusSettingsRowByTag(list: LinearLayout, focusKey: String?) {
         list.post {
             var target: View? = null
             for (i in 0 until list.childCount) {
@@ -607,43 +2179,770 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    private fun bindRowFocus(row: ItemSettingsRowBinding, key: String, isAction: Boolean) {
-        row.root.tag = key
-        row.root.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus) {
-                currentSettingsFocusKey = key
-                b.settingsView.settingsScroll.post {
-                    val pad = (24 * resources.displayMetrics.density).toInt()
-                    val top = row.root.top - pad
-                    val bottom = row.root.bottom + pad
-                    val sy = b.settingsView.settingsScroll.scrollY
-                    val h = b.settingsView.settingsScroll.height
-                    if (top < sy) b.settingsView.settingsScroll.smoothScrollTo(0, top.coerceAtLeast(0))
-                    else if (bottom > sy + h) b.settingsView.settingsScroll.smoothScrollTo(0, bottom - h)
+    private fun importCustomAudioAsync(
+        uri: Uri? = null,
+        file: File? = null,
+        fallbackName: String? = null
+    ) {
+        showToast("Ajout à la playlist…")
+        executor.execute {
+            val result = AmbientMusicController.importCustomAudio(
+                context = applicationContext,
+                prefs = prefs,
+                uri = uri,
+                file = file,
+                fallbackName = fallbackName
+            )
+            mainHandler.post {
+                result.onSuccess { track ->
+                    prefs.ambientMusicEnabled = true
+                    ambientMusic.refreshFromPrefs(userInitiated = true)
+                    showToast("Ajouté et en lecture : ${track.title}")
+                    if (currentScreen == Screen.SETTINGS) {
+                        if (settingsSubmenu == SettingsSubmenu.AUDIO_PICKER) {
+                            rebuildAudioPickerList("audio_pick_back")
+                        } else {
+                            rebuildSettingsList("ambient_music_track")
+                        }
+                    }
+                }.onFailure { err ->
+                    showToast("Fichier audio illisible (${err.message ?: "format"})")
                 }
-            }
-            row.rowLabel.setTextColor(if (hasFocus) Color.BLACK else 0xD9F4F5F7.toInt())
-            row.rowSub.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
-            row.rowValue.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
-            row.rowArrowLeft.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
-            row.rowArrowRight.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
-            row.rowCheck.setTextColor(if (hasFocus) Color.BLACK else 0xFF4ADE80.toInt())
-            if (isAction) {
-                row.rowPreview.setBackgroundColor(if (hasFocus) 0xFF1E1B4B.toInt() else 0x40818CF8)
             }
         }
     }
 
-    // ---------- Modale d'import QR code + Upscaling 4K ----------
+    private fun rebuildWeatherSearchList(focusKey: String? = "weather_search_input") {
+        setSettingsTitle("Ville météo")
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
 
-    private fun openImportModal() {
+        addSettingsBackRow(list, "weather_search_back", "Écran d’accueil") {
+            navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+        }
+
+        val curPreset = WeatherCities.resolveFromPrefs(prefs)
+        addSettingsHeader(list, "Recherche libre (Open-Meteo)")
+
+        val input = EditText(this).apply {
+            tag = "weather_search_input"
+            setText(weatherSearchQuery)
+            setSelection(weatherSearchQuery.length)
+            hint = "Ex: New York, Paris, Tokyo…"
+            setHintTextColor(0x66F4F5F7)
+            setTextColor(0xFFF4F5F7.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_medium)
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            val padH = (12 * density).toInt()
+            val padV = (10 * density).toInt()
+            setPadding(padH, padV, padH, padV)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (6 * density).toInt()
+            }
+            val updateInputBg = { focused: Boolean ->
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 8f * density
+                    setColor(if (focused) 0xFF1A1D26.toInt() else 0xFF13151C.toInt())
+                    setStroke(
+                        (if (focused) 2f else 1f).let { (it * density).toInt().coerceAtLeast(1) },
+                        if (focused) 0xFFF4F5F7.toInt() else 0x33FFFFFF
+                    )
+                }
+            }
+            updateInputBg(false)
+            setOnFocusChangeListener { v, hasFocus ->
+                updateInputBg(hasFocus)
+                if (hasFocus) {
+                    currentSettingsFocusKey = "weather_search_input"
+                    b.settingsView.settingsList.post {
+                        if (v.isFocused) settingsFocusIndicator.moveTo(v)
+                    }
+                }
+            }
+            setOnEditorActionListener { _, actionId, event ->
+                val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE || isEnter) {
+                    runWeatherCitySearch(text.toString())
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        list.addView(input)
+
+        val searchBtn = ItemSettingsRowBinding.inflate(inflater, list, false)
+        searchBtn.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+        searchBtn.rowLabel.text = if (weatherSearchInProgress) "Recherche en cours…" else "Rechercher cette ville"
+        searchBtn.rowSub.visibility = View.VISIBLE
+        searchBtn.rowSub.text = "Actuelle : ${curPreset.label}"
+        searchBtn.rowValue.visibility = View.VISIBLE
+        searchBtn.rowValue.text = "OK ▶"
+        searchBtn.root.setOnClickListener {
+            runWeatherCitySearch(input.text.toString())
+        }
+        bindRowFocus(searchBtn, "weather_search_btn", isAction = true)
+        list.addView(searchBtn.root)
+
+        if (weatherSearchInProgress) {
+            addSettingsHeader(list, "Résultats")
+            val loadingRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            loadingRow.rowLabel.text = "Interrogation d’Open-Meteo…"
+            bindRowFocus(loadingRow, "weather_loading", isAction = false)
+            list.addView(loadingRow.root)
+        } else if (weatherSearchResults.isNotEmpty()) {
+            addSettingsHeader(list, "Résultats (${weatherSearchResults.size})")
+            weatherSearchResults.forEachIndexed { idx, city ->
+                val rowKey = "weather_res_$idx"
+                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                row.rowLabel.text = city.name
+                row.rowSub.visibility = View.VISIBLE
+                val sub = city.subtitle()
+                val coords = String.format(Locale.US, "%.2f, %.2f", city.latitude, city.longitude)
+                row.rowSub.text = if (sub.isNotEmpty()) "$sub · $coords" else coords
+                row.rowValue.visibility = View.VISIBLE
+                row.rowValue.text = "Choisir"
+                row.root.setOnClickListener {
+                    hideSoftKeyboard()
+                    prefs.setCustomWeatherCity(city.name, city.latitude, city.longitude)
+                    weatherController.clearFailureBackoff()
+                    renderWeather(null)
+                    refreshWeatherAsync(force = true)
+                    showToast("Météo : ${city.name}")
+                    navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+                }
+                bindRowFocus(row, rowKey, isAction = false)
+                list.addView(row.root)
+            }
+        } else if (weatherSearchQuery.isNotBlank()) {
+            addSettingsHeader(list, "Résultats")
+            val emptyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            emptyRow.rowLabel.text = if (weatherSearchError) "Erreur réseau Open-Meteo" else "Aucune ville trouvée"
+            emptyRow.rowSub.visibility = View.VISIBLE
+            emptyRow.rowSub.text = "Vérifie l’orthographe ou réessaie"
+            bindRowFocus(emptyRow, "weather_empty", isAction = false)
+            list.addView(emptyRow.root)
+        } else {
+            addSettingsHeader(list, "Accès rapide")
+            val quickCities = listOf(
+                WeatherCities.CityPreset(WeatherCities.KEY_DEFAULT, LauncherConfig.WEATHER_CITY ?: "Pont-à-Mousson", LauncherConfig.WEATHER_LAT ?: 48.9044, LauncherConfig.WEATHER_LON ?: 6.0542),
+                WeatherCities.CityPreset("paris", "Paris", 48.8566, 2.3522),
+                WeatherCities.CityPreset("new_york", "New York", 40.7128, -74.0060),
+                WeatherCities.CityPreset("tokyo", "Tokyo", 35.6762, 139.6503),
+                WeatherCities.CityPreset(WeatherCities.KEY_OFF, "Désactiver la météo", null, null)
+            )
+            quickCities.forEach { preset ->
+                val rowKey = "weather_quick_${preset.key}"
+                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                row.rowLabel.text = preset.label
+                val isSelected = if (preset.key == WeatherCities.KEY_OFF) {
+                    prefs.weatherCityKey == WeatherCities.KEY_OFF
+                } else {
+                    curPreset.label.equals(preset.label, ignoreCase = true)
+                }
+                row.rowCheck.visibility = if (isSelected) View.VISIBLE else View.GONE
+                row.root.setOnClickListener {
+                    hideSoftKeyboard()
+                    if (preset.key == WeatherCities.KEY_OFF) {
+                        prefs.weatherCityKey = WeatherCities.KEY_OFF
+                    } else if (preset.key == WeatherCities.KEY_DEFAULT) {
+                        prefs.weatherCityKey = WeatherCities.KEY_DEFAULT
+                    } else {
+                        prefs.setCustomWeatherCity(preset.label, preset.lat!!, preset.lon!!)
+                    }
+                    weatherController.clearFailureBackoff()
+                    renderWeather(weatherController.getCachedReading())
+                    refreshWeatherAsync(force = true)
+                    showToast(if (preset.key == WeatherCities.KEY_OFF) "Météo désactivée" else "Météo : ${preset.label}")
+                    navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+                }
+                bindRowFocus(row, rowKey, isAction = false)
+                list.addView(row.root)
+            }
+        }
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun runWeatherCitySearch(rawQuery: String) {
+        val q = rawQuery.trim()
+        if (q.length < 2) {
+            showToast("Tape au moins 2 lettres pour rechercher une ville")
+            return
+        }
+        hideSoftKeyboard()
+        weatherSearchQuery = q
+        weatherSearchInProgress = true
+        weatherSearchError = false
+        weatherSearchResults = emptyList()
+        rebuildWeatherSearchList("weather_search_btn")
+
+        weatherExecutor.execute {
+            val result = runCatching { WeatherGeocoder.searchCities(q, count = 8) }
+            mainHandler.post {
+                if (currentScreen != Screen.SETTINGS || settingsSubmenu != SettingsSubmenu.WEATHER_SEARCH) return@post
+                weatherSearchInProgress = false
+                result.onSuccess { matches ->
+                    weatherSearchError = false
+                    weatherSearchResults = matches
+                    val nextFocus = if (matches.isNotEmpty()) "weather_res_0" else "weather_search_input"
+                    rebuildWeatherSearchList(nextFocus)
+                }.onFailure {
+                    weatherSearchError = true
+                    weatherSearchResults = emptyList()
+                    rebuildWeatherSearchList("weather_search_input")
+                }
+            }
+        }
+    }
+
+    // ---------- OTA (GitHub Releases) & Sauvegarde .json ----------
+
+    private fun checkOtaUpdateAsync() {
+        otaChecking = true
+        otaStatusText = "Interrogation de GitHub Releases…"
+        otaAvailableRelease = null
+        otaDownloadedApk = null
+        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+            rebuildSettingsSystemList("ota_check")
+        }
+        executor.execute {
+            val result = OtaUpdater.checkForUpdate()
+            mainHandler.post {
+                otaChecking = false
+                when (result) {
+                    is OtaUpdater.CheckResult.UpToDate -> {
+                        otaAvailableRelease = null
+                        otaStatusText = "À jour (v${result.currentVersionName}) ✓"
+                        showToast("Le launcher est déjà à jour (v${result.currentVersionName})")
+                    }
+                    is OtaUpdater.CheckResult.UpdateAvailable -> {
+                        otaAvailableRelease = result.release
+                        otaStatusText = result.release.changelog.ifBlank {
+                            "Nouvelle version v${result.release.versionName} disponible — OK pour télécharger"
+                        }
+                        showToast("Mise à jour v${result.release.versionName} disponible !")
+                    }
+                    is OtaUpdater.CheckResult.Error -> {
+                        otaAvailableRelease = null
+                        otaStatusText = result.message
+                        showToast(result.message)
+                    }
+                }
+                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                    rebuildSettingsSystemList("ota_check")
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallOta(release: OtaReleaseInfo) {
+        otaDownloading = true
+        otaDownloadPercent = 0
+        otaStatusText = "Téléchargement de v${release.versionName}…"
+        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+            rebuildSettingsSystemList("ota_check")
+        }
+        executor.execute {
+            val res = OtaUpdater.downloadApk(applicationContext, release.apkUrl) { pct ->
+                mainHandler.post {
+                    otaDownloadPercent = pct
+                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                        rebuildSettingsSystemList("ota_check")
+                    }
+                }
+            }
+            mainHandler.post {
+                otaDownloading = false
+                res.onSuccess { apkFile ->
+                    otaDownloadedApk = apkFile
+                    otaStatusText = "v${release.versionName} téléchargée — lancement de l’installation"
+                    installOtaApk(apkFile)
+                }.onFailure { err ->
+                    otaStatusText = "Erreur téléchargement : ${err.message ?: "réseau"}"
+                    showToast(otaStatusText!!)
+                }
+                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                    rebuildSettingsSystemList("ota_check")
+                }
+            }
+        }
+    }
+
+    private fun installOtaApk(apkFile: File) {
+        when (OtaUpdater.launchApkInstall(this, apkFile)) {
+            OtaUpdater.InstallLaunchResult.LAUNCHED -> {
+                showToast("Installateur Android ouvert")
+            }
+            OtaUpdater.InstallLaunchResult.NEEDS_PERMISSION -> {
+                otaStatusText = "Autorise les sources inconnues puis appuie à nouveau sur OK"
+                showToast("Autorise l’installation depuis cette app puis réappuie sur OK")
+            }
+            OtaUpdater.InstallLaunchResult.FAILED -> {
+                showToast("Impossible de lancer l’installation de l’APK")
+            }
+        }
+    }
+
+    private fun exportConfigJsonAsync() {
+        executor.execute {
+            val res = ConfigBackupManager.exportToLocalFile(applicationContext, prefs)
+            mainHandler.post {
+                res.onSuccess { file ->
+                    showToast("Configuration exportée : ${file.name}")
+                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                        rebuildSettingsSystemList("config_export")
+                    }
+                }.onFailure { err ->
+                    showToast("Échec export : ${err.message ?: "écriture"}")
+                }
+            }
+        }
+    }
+
+    private fun importConfigJsonAsync() {
+        executor.execute {
+            val res = ConfigBackupManager.importFromLocalFile(applicationContext, prefs)
+            mainHandler.post {
+                res.onSuccess { file ->
+                    applyAllPreferencesAfterImport()
+                    showToast("Configuration restaurée depuis ${file.name} ✓")
+                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                        rebuildSettingsSystemList("config_import")
+                    }
+                }.onFailure { err ->
+                    showToast(err.message ?: "Fichier launcher-config.json introuvable")
+                }
+            }
+        }
+    }
+
+    private fun applyAllPreferencesAfterImport() {
+        UiMotion.reducedMotion = prefs.performanceMode
+        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+        oledProtection.setPerformanceMode(prefs.performanceMode)
+        oledProtection.setAutoPureDelaySeconds(prefs.oledPureDelaySec)
+        applyBackground()
+        applySeasonalOverlay()
+        renderHomeApps()
+        renderConsoles()
+        weatherController.clearFailureBackoff()
+        lastWeatherReading = weatherController.getCachedReading()
+        renderWeather(lastWeatherReading)
+        refreshWeatherAsync(force = true)
+        ambientMusic.refreshFromPrefs(userInitiated = false)
+    }
+
+    // ---------- Assistant de premier démarrage (Onboarding 3 étapes au D-pad) ----------
+
+    private fun setupOnboardingButtons() {
+        val bindBtnFocus = { tv: TextView, isPrimary: Boolean ->
+            tv.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    tv.setTextColor(Color.BLACK)
+                } else {
+                    tv.setTextColor(if (isPrimary) 0xFFF4F5F7.toInt() else 0xCCF4F5F7.toInt())
+                }
+            }
+        }
+        bindBtnFocus(b.onboardingView.btnOnboardingSkip, false)
+        bindBtnFocus(b.onboardingView.btnOnboardingPrev, false)
+        bindBtnFocus(b.onboardingView.btnOnboardingNext, true)
+
+        b.onboardingView.btnOnboardingSkip.setOnClickListener {
+            finishOnboarding()
+        }
+        b.onboardingView.btnOnboardingPrev.setOnClickListener {
+            if (onboardingStep > 0) {
+                onboardingStep--
+                renderOnboardingStep(keepFocus = false)
+            }
+        }
+        b.onboardingView.btnOnboardingNext.setOnClickListener {
+            if (onboardingStep < 2) {
+                onboardingStep++
+                renderOnboardingStep(keepFocus = false)
+            } else {
+                finishOnboarding()
+            }
+        }
+    }
+
+    private fun openOnboarding() {
+        onboardingStep = 0
+        onboardingWeatherQuery = ""
+        onboardingWeatherBusy = false
+        onboardingWeatherResults = emptyList()
+        setScreen(Screen.ONBOARDING)
+        renderOnboardingStep(keepFocus = false)
+    }
+
+    private fun finishOnboarding() {
+        hideSoftKeyboard()
+        prefs.onboardingCompleted = true
+        UiMotion.reducedMotion = prefs.performanceMode
+        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+        oledProtection.setPerformanceMode(prefs.performanceMode)
+        weatherController.clearFailureBackoff()
+        lastWeatherReading = weatherController.getCachedReading()
+        renderWeather(lastWeatherReading)
+        refreshWeatherAsync(force = true)
+        renderHomeApps()
+        renderConsoles()
+        applySeasonalOverlay()
+        setScreen(Screen.HOME)
+        showToast("Configuration enregistrée ✓")
+    }
+
+    private fun renderOnboardingStep(keepFocus: Boolean, focusTag: String? = null) {
+        val list = b.onboardingView.onboardingList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
+
+        b.onboardingView.onboardingStepBadge.text = "ÉTAPE ${onboardingStep + 1} / 3"
+        b.onboardingView.btnOnboardingPrev.visibility = if (onboardingStep > 0) View.VISIBLE else View.GONE
+        b.onboardingView.btnOnboardingNext.text = if (onboardingStep < 2) "Suivant ▶" else "Terminer ✓"
+
+        fun bindOnboardingRowFocus(row: ItemSettingsRowBinding, tagKey: String, toggleChecked: Boolean? = null) {
+            row.root.tag = tagKey
+            row.root.setOnFocusChangeListener { _, hasFocus ->
+                row.rowLabel.setTextColor(if (hasFocus) Color.BLACK else 0xD9F4F5F7.toInt())
+                row.rowSub.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
+                row.rowValue.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
+                row.rowArrowLeft.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
+                row.rowArrowRight.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
+                row.rowCheck.setTextColor(if (hasFocus) Color.BLACK else 0xFF4ADE80.toInt())
+                if (toggleChecked != null) {
+                    UiMotion.bindSquishyToggle(
+                        track = row.rowSwitchTrack,
+                        thumb = row.rowSwitchThumb,
+                        checked = toggleChecked,
+                        focused = hasFocus,
+                        animate = false,
+                        density = density
+                    )
+                }
+                if (hasFocus) {
+                    b.onboardingView.onboardingScroll.post {
+                        val pad = (20 * density).toInt()
+                        val top = row.root.top - pad
+                        val bottom = row.root.bottom + pad
+                        val sy = b.onboardingView.onboardingScroll.scrollY
+                        val h = b.onboardingView.onboardingScroll.height
+                        if (top < sy) b.onboardingView.onboardingScroll.smoothScrollTo(0, top.coerceAtLeast(0))
+                        else if (bottom > sy + h) b.onboardingView.onboardingScroll.smoothScrollTo(0, bottom - h)
+                    }
+                }
+            }
+        }
+
+        when (onboardingStep) {
+            0 -> {
+                b.onboardingView.onboardingTitle.text = "Ville météo & Type d’écran"
+                b.onboardingView.onboardingSubtitle.text =
+                    "Choisis ta ville pour la météo locale et active la protection OLED uniquement si ta TV est OLED."
+
+                // Toggle Protection OLED
+                val oledRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                oledRow.rowLabel.text = "Protection OLED"
+                oledRow.rowSub.visibility = View.VISIBLE
+                oledRow.rowSub.text = "Pixel shift + veille anti-burn-in (désactivé sur LED classique)"
+                oledRow.rowSwitchTrack.visibility = View.VISIBLE
+                UiMotion.bindSquishyToggle(
+                    track = oledRow.rowSwitchTrack,
+                    thumb = oledRow.rowSwitchThumb,
+                    checked = prefs.oledProtectionEnabled,
+                    focused = false,
+                    animate = false,
+                    density = density
+                )
+                val toggleOled = {
+                    prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
+                    oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+                    renderOnboardingStep(keepFocus = true, focusTag = "onb_oled")
+                }
+                oledRow.root.setOnClickListener { toggleOled() }
+                oledRow.root.setOnKeyListener { _, keyCode, event ->
+                    if (event.action == KeyEvent.ACTION_DOWN &&
+                        (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+                    ) {
+                        toggleOled()
+                        return@setOnKeyListener true
+                    }
+                    false
+                }
+                bindOnboardingRowFocus(oledRow, "onb_oled", toggleChecked = prefs.oledProtectionEnabled)
+                list.addView(oledRow.root)
+
+                val curPreset = WeatherCities.resolveFromPrefs(prefs)
+                addSettingsHeader(list, "Ville météo (actuelle : ${curPreset.label})")
+
+                val input = EditText(this).apply {
+                    tag = "onb_weather_input"
+                    setText(onboardingWeatherQuery)
+                    setSelection(onboardingWeatherQuery.length)
+                    hint = "Rechercher une ville (ex : Lyon, Paris, Metz…)"
+                    setHintTextColor(0x66F4F5F7)
+                    setTextColor(0xFFF4F5F7.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_medium)
+                    isSingleLine = true
+                    imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                    val padH = (12 * density).toInt()
+                    val padV = (9 * density).toInt()
+                    setPadding(padH, padV, padH, padV)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (6 * density).toInt() }
+                    val updateBg = { focused: Boolean ->
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = 8f * density
+                            setColor(if (focused) 0xFF1A1D26.toInt() else 0xFF13151C.toInt())
+                            setStroke(
+                                ((if (focused) 2f else 1f) * density).toInt().coerceAtLeast(1),
+                                if (focused) 0xFFF4F5F7.toInt() else 0x33FFFFFF
+                            )
+                        }
+                    }
+                    updateBg(false)
+                    setOnFocusChangeListener { _, hasFocus -> updateBg(hasFocus) }
+                    setOnEditorActionListener { _, actionId, event ->
+                        val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+                        if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE || isEnter) {
+                            runOnboardingWeatherSearch(text.toString())
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                list.addView(input)
+
+                val searchRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                searchRow.rowLabel.text = if (onboardingWeatherBusy) "Recherche Open-Meteo…" else "Rechercher cette ville"
+                searchRow.rowValue.visibility = View.VISIBLE
+                searchRow.rowValue.text = "Chercher ▶"
+                searchRow.root.setOnClickListener { runOnboardingWeatherSearch(input.text.toString()) }
+                bindOnboardingRowFocus(searchRow, "onb_weather_search")
+                list.addView(searchRow.root)
+
+                if (onboardingWeatherResults.isNotEmpty()) {
+                    onboardingWeatherResults.forEachIndexed { idx, city ->
+                        val rowKey = "onb_wres_$idx"
+                        val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                        row.rowLabel.text = city.name
+                        row.rowSub.visibility = View.VISIBLE
+                        row.rowSub.text = city.subtitle().ifEmpty { "Open-Meteo" }
+                        row.rowValue.visibility = View.VISIBLE
+                        row.rowValue.text = "Choisir"
+                        row.root.setOnClickListener {
+                            hideSoftKeyboard()
+                            prefs.setCustomWeatherCity(city.name, city.latitude, city.longitude)
+                            onboardingWeatherResults = emptyList()
+                            onboardingWeatherQuery = ""
+                            showToast("Ville météo : ${city.name}")
+                            renderOnboardingStep(keepFocus = true, focusTag = "onb_oled")
+                        }
+                        bindOnboardingRowFocus(row, rowKey)
+                        list.addView(row.root)
+                    }
+                } else {
+                    val quickList = listOf(
+                        WeatherCities.CityPreset("paris", "Paris", 48.8566, 2.3522),
+                        WeatherCities.CityPreset("lyon", "Lyon", 45.7640, 4.8357),
+                        WeatherCities.CityPreset("marseille", "Marseille", 43.2965, 5.3698),
+                        WeatherCities.CityPreset("strasbourg", "Strasbourg", 48.5734, 7.7521),
+                        WeatherCities.CityPreset("pam", "Pont-à-Mousson", 48.9044, 6.0542),
+                        WeatherCities.CityPreset(WeatherCities.KEY_OFF, "Désactiver la météo", null, null)
+                    )
+                    quickList.forEach { preset ->
+                        val rowKey = "onb_city_${preset.key}"
+                        val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                        row.rowLabel.text = preset.label
+                        val selected = if (preset.key == WeatherCities.KEY_OFF) {
+                            prefs.weatherCityKey == WeatherCities.KEY_OFF
+                        } else {
+                            curPreset.label.equals(preset.label, ignoreCase = true) && prefs.weatherCityKey != WeatherCities.KEY_OFF
+                        }
+                        row.rowCheck.visibility = if (selected) View.VISIBLE else View.GONE
+                        row.root.setOnClickListener {
+                            if (preset.key == WeatherCities.KEY_OFF) {
+                                prefs.weatherCityKey = WeatherCities.KEY_OFF
+                            } else {
+                                prefs.setCustomWeatherCity(preset.label, preset.lat!!, preset.lon!!)
+                            }
+                            renderOnboardingStep(keepFocus = true, focusTag = rowKey)
+                        }
+                        bindOnboardingRowFocus(row, rowKey)
+                        list.addView(row.root)
+                    }
+                }
+            }
+
+            1 -> {
+                b.onboardingView.onboardingTitle.text = "Applications favorites"
+                b.onboardingView.onboardingSubtitle.text =
+                    "Appuie sur OK pour choisir les applis à afficher sur ton écran d’accueil."
+
+                if (installedApps.isEmpty()) {
+                    val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                    row.rowLabel.text = "Chargement des applications installées…"
+                    bindOnboardingRowFocus(row, "onb_apps_loading")
+                    list.addView(row.root)
+                } else {
+                    val currentPinned = currentDisplayedHomeApps().map { it.packageName }
+                    val pinnedSet = currentPinned.toSet()
+                    val orderedApps = installedApps.sortedWith(
+                        compareByDescending<LauncherConfig.InstalledApp> { it.packageName in pinnedSet }
+                            .thenByDescending { it.matchedSpec != null }
+                            .thenBy { it.label.lowercase() }
+                    )
+                    orderedApps.forEach { app ->
+                        val rowKey = "onb_app_${app.packageName}"
+                        val isPinned = app.packageName in pinnedSet
+                        val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                        bindAppPreviewIcon(row, app, density)
+                        row.rowLabel.text = app.matchedSpec?.label ?: app.label
+                        row.rowSub.visibility = View.VISIBLE
+                        row.rowSub.text = if (isPinned) "Épinglée sur l’accueil · OK pour retirer" else "OK pour ajouter"
+                        row.rowCheck.visibility = if (isPinned) View.VISIBLE else View.GONE
+                        row.root.setOnClickListener {
+                            val updated = PinnedAppsMath.toggle(currentPinned, app.packageName)
+                            prefs.pinnedAppPackages = updated
+                            renderHomeApps()
+                            renderOnboardingStep(keepFocus = true, focusTag = rowKey)
+                        }
+                        bindOnboardingRowFocus(row, rowKey)
+                        list.addView(row.root)
+                    }
+                }
+            }
+
+            else -> {
+                b.onboardingView.onboardingTitle.text = "Rôle des ports HDMI"
+                b.onboardingView.onboardingSubtitle.text =
+                    "Associe chaque port HDMI (PS5, Switch, Box TV, Blu-ray, Barre de son…) avec ◀ ▶ ou OK."
+
+                val previewStrokePx = (1f * density).toInt().coerceAtLeast(1)
+                for (console in LauncherConfig.DEFAULT_CONSOLES) {
+                    val rowKey = "onb_hdmi_${console.id}"
+                    val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+                    val manualKey = prefs.getHdmiStyleOverride(console.id)
+                    val state = if (port > 0) hdmiStates[port] else null
+                    val (resolvedStyle, resolvedName) = HdmiCecStyleResolver.resolveWithOverride(state?.cecDeviceName, manualKey)
+
+                    val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+                    row.rowPreview.visibility = View.VISIBLE
+                    row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
+                    row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+                    val cp = (3 * density).toInt()
+                    row.rowPreview.setPadding(cp, cp, cp, cp)
+                    row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
+                    row.rowLabel.text = "HDMI ${console.defaultHdmi}"
+                    row.rowSub.visibility = View.VISIBLE
+                    row.rowSub.text = if (port == 0) {
+                        "Port masqué sur l’accueil"
+                    } else {
+                        resolvedName?.let { "Affiché : $it" } ?: "Détection automatique CEC"
+                    }
+                    row.rowArrowLeft.visibility = View.VISIBLE
+                    row.rowValue.visibility = View.VISIBLE
+                    row.rowArrowRight.visibility = View.VISIBLE
+                    row.rowValue.text = if (port == 0) "Masqué" else HdmiCecStyleResolver.presetLabel(manualKey)
+
+                    val cycleRole = { delta: Int ->
+                        val keys = HdmiCecStyleResolver.MANUAL_PRESETS.map { it.key } + "hidden"
+                        val curKey = if (port == 0) "hidden" else manualKey
+                        val idx = keys.indexOf(curKey).coerceAtLeast(0)
+                        val nextKey = keys[((idx + delta) % keys.size + keys.size) % keys.size]
+                        if (nextKey == "hidden") {
+                            prefs.setHdmiPort(console.id, 0)
+                        } else {
+                            prefs.setHdmiPort(console.id, console.defaultHdmi)
+                            prefs.setHdmiStyleOverride(console.id, nextKey)
+                        }
+                        renderConsoles()
+                        renderOnboardingStep(keepFocus = true, focusTag = rowKey)
+                    }
+                    row.root.setOnClickListener { cycleRole(1) }
+                    row.root.setOnKeyListener { _, keyCode, event ->
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                cycleRole(-1)
+                                return@setOnKeyListener true
+                            } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                                cycleRole(1)
+                                return@setOnKeyListener true
+                            }
+                        }
+                        false
+                    }
+                    bindOnboardingRowFocus(row, rowKey)
+                    list.addView(row.root)
+                }
+            }
+        }
+
+        val targetFocus = if (keepFocus) focusTag else null
+        focusSettingsRowByTag(list, targetFocus)
+    }
+
+    private fun runOnboardingWeatherSearch(rawQuery: String) {
+        val q = rawQuery.trim()
+        if (q.length < 2) {
+            showToast("Tape au moins 2 lettres")
+            return
+        }
+        hideSoftKeyboard()
+        onboardingWeatherQuery = q
+        onboardingWeatherBusy = true
+        onboardingWeatherResults = emptyList()
+        renderOnboardingStep(keepFocus = true, focusTag = "onb_weather_search")
+
+        weatherExecutor.execute {
+            val res = runCatching { WeatherGeocoder.searchCities(q, count = 6) }
+            mainHandler.post {
+                if (currentScreen != Screen.ONBOARDING || onboardingStep != 0) return@post
+                onboardingWeatherBusy = false
+                onboardingWeatherResults = res.getOrDefault(emptyList())
+                if (onboardingWeatherResults.isEmpty()) {
+                    showToast("Aucune ville trouvée pour « $q »")
+                }
+                val nextFocus = if (onboardingWeatherResults.isNotEmpty()) "onb_wres_0" else "onb_weather_input"
+                renderOnboardingStep(keepFocus = true, focusTag = nextFocus)
+            }
+        }
+    }
+
+    // ---------- Modale d'import / config téléphone (QR code + serveur local temporaire) ----------
+
+    private fun openImportModal(
+        anchor: View? = currentFocus,
+        returnSubmenu: SettingsSubmenu = SettingsSubmenu.APPEARANCE,
+        returnFocusKey: String = "import"
+    ) {
+        importReturnSubmenu = returnSubmenu
+        importReturnFocusKey = returnFocusKey
         setScreen(Screen.IMPORT)
+        UiMotion.animateOriginReveal(b.importView.importModalCard, anchor, fromScale = 0.92f, durationMs = 220L)
         startImportSession()
     }
 
     private fun startImportSession() {
         if (importBusy) return
-        importDone = false
         mainHandler.removeCallbacks(importTicker)
         b.importView.qrExpiredOverlay.visibility = View.GONE
         b.importView.importProgress.progress = 0
@@ -687,67 +2986,164 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     override fun onPageOpened() {
-        if (currentScreen != Screen.IMPORT || importBusy || importDone) return
-        b.importView.importStatus.text = "Téléphone connecté — choisis une photo"
+        if (currentScreen != Screen.IMPORT || importBusy) return
+        b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
+        b.importView.importStatus.text = "Téléphone connecté — photos, musiques ou ville météo"
     }
 
-    override fun onUploadProgress(progress: Float) {
+    override fun onUploadProgress(progress: Float, batchIndex: Int, batchTotal: Int, kind: String) {
         if (currentScreen != Screen.IMPORT) return
         val pct = (progress * 100f).toInt().coerceIn(0, 100)
-        b.importView.importStatus.text = "Réception… $pct %"
+        val label = if (kind == "audio") "Audio" else "Photo"
+        b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
+        b.importView.importStatus.text = if (batchTotal > 1) {
+            "$label $batchIndex / $batchTotal — Réception… $pct %"
+        } else {
+            "$label — Réception… $pct %"
+        }
         b.importView.importProgress.progress = pct
     }
 
-    override fun onUploadReceived(tempFile: File) {
+    override fun onUploadReceived(tempFile: File, batchIndex: Int, batchTotal: Int) {
         if (currentScreen != Screen.IMPORT) {
             tempFile.delete()
             return
         }
         importBusy = true
-        importDone = true
-        mainHandler.removeCallbacks(importTicker)
-        b.importView.importProgress.progress = 100
+        val isLastInBatch = batchIndex >= batchTotal
+        b.importView.importProgress.progress = ((batchIndex * 100) / batchTotal).coerceIn(0, 100)
         b.importView.importSpinner.visibility = View.VISIBLE
         b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
-        b.importView.importStatus.text = "Upscaling 4K (Lanczos3 + netteté)…"
-        b.importView.importMeta.text = ""
+        b.importView.importStatus.text = if (batchTotal > 1) {
+            "Photo $batchIndex / $batchTotal — Adaptation 4K…"
+        } else {
+            "Adaptation 4K (Lanczos3 + netteté)…"
+        }
 
-        val destFile = prefs.customPhotoFile(this)
+        val slideshowDir = prefs.slideshowDir(this)
+        val destFile = File(slideshowDir, "photo_${System.currentTimeMillis()}_${batchIndex}.jpg")
         executor.execute {
+            val legacy = prefs.customPhotoFile(applicationContext)
+            if (legacy.isFile && legacy.length() > 0L && slideshowDir.listFiles().isNullOrEmpty()) {
+                runCatching { legacy.copyTo(File(slideshowDir, "photo_0000_legacy.jpg"), overwrite = false) }
+            }
             val result = runCatching { Upscaler4K.processTo4K(tempFile, destFile) }
             tempFile.delete()
             mainHandler.post {
-                importBusy = false
                 result.onSuccess { res ->
                     prefs.bgMode = LauncherPrefs.BG_PHOTO
-                    loadCustomPhotoAsync(forceReload = true)
-                    b.bgImage.visibility = View.VISIBLE
-                    b.bgVeil.visibility = View.VISIBLE
-                    b.importView.importSpinner.visibility = View.GONE
-                    b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
-                    b.importView.importStatus.text = "Fond d’écran appliqué ✓"
-                    val modeText = if (res.upscaled) {
-                        "Lanczos3 + netteté"
+                    val totalSaved = slideshowController.currentPhotoCount()
+                    if (isLastInBatch) {
+                        importBusy = false
+                        applyBackground()
+                        b.importView.importSpinner.visibility = View.GONE
+                        b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
+                        b.importView.importStatus.text = "Photo(s) ajoutée(s) ($totalSaved dans le diaporama) ✓"
+                        val sec = "%.1f".format(res.durationMs / 1000.0)
+                        b.importView.importMeta.text =
+                            "${res.origW}×${res.origH} → 3840×2160 ($sec s) · Retour pour fermer"
+                        mainHandler.postDelayed(importTicker, 3500L)
                     } else {
-                        "déjà ≥ 4K, simple réduction"
+                        b.importView.importMeta.text =
+                            "Photo $batchIndex / $batchTotal prête ($totalSaved au total)…"
                     }
-                    val sec = "%.1f".format(res.durationMs / 1000.0)
-                    b.importView.importMeta.text =
-                        "${res.origW}×${res.origH} → recadré ${res.cropW}×${res.cropH} → 3840×2160 · $modeText ($sec s)"
-                    mainHandler.postDelayed({
-                        if (currentScreen == Screen.IMPORT) {
-                            closeImportToSettings()
-                        }
-                    }, 3500L)
                 }.onFailure { err ->
-                    importDone = false
+                    importBusy = false
                     b.importView.importSpinner.visibility = View.GONE
                     b.importView.importStatus.setTextColor(0xFFFCA5A5.toInt())
-                    b.importView.importStatus.text = "Image illisible (${err.message ?: "format"}) — OK pour réessayer"
+                    b.importView.importStatus.text = "Image illisible (${err.message ?: "format"})"
                 }
             }
         }
     }
+
+    override fun onAudioUploadReceived(
+        tempFile: File,
+        originalFileName: String,
+        batchIndex: Int,
+        batchTotal: Int
+    ) {
+        if (currentScreen != Screen.IMPORT) {
+            tempFile.delete()
+            return
+        }
+        importBusy = true
+        val isLastInBatch = batchIndex >= batchTotal
+        b.importView.importProgress.progress = ((batchIndex * 100) / batchTotal).coerceIn(0, 100)
+        b.importView.importSpinner.visibility = View.VISIBLE
+        b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
+        b.importView.importStatus.text = "Validation de la piste audio $batchIndex / $batchTotal…"
+
+        executor.execute {
+            val result = AmbientMusicController.importCustomAudio(
+                context = applicationContext,
+                prefs = prefs,
+                file = tempFile,
+                fallbackName = originalFileName
+            )
+            tempFile.delete()
+            mainHandler.post {
+                if (isLastInBatch) importBusy = false
+                result.onSuccess { track ->
+                    prefs.ambientMusicEnabled = true
+                    ambientMusic.refreshFromPrefs(userInitiated = true)
+                    b.importView.importSpinner.visibility = View.GONE
+                    b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
+                    b.importView.importStatus.text = "Musique ajoutée : ${track.title} ✓"
+                }.onFailure { err ->
+                    importBusy = false
+                    b.importView.importSpinner.visibility = View.GONE
+                    b.importView.importStatus.setTextColor(0xFFFCA5A5.toInt())
+                    b.importView.importStatus.text = "Audio illisible (${err.message ?: "format"})"
+                }
+            }
+        }
+    }
+
+    override fun onWeatherCityUpdated(name: String?, lat: Double?, lon: Double?) {
+        if (name == null || lat == null || lon == null) {
+            prefs.weatherCityKey = WeatherCities.KEY_OFF
+        } else {
+            prefs.setCustomWeatherCity(name, lat, lon)
+        }
+        weatherController.clearFailureBackoff()
+        lastWeatherReading = weatherController.getCachedReading()
+        renderWeather(lastWeatherReading)
+        refreshWeatherAsync(force = true)
+        if (currentScreen == Screen.IMPORT) {
+            b.importView.importSpinner.visibility = View.GONE
+            b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
+            b.importView.importStatus.text = if (name != null) {
+                "Ville météo mise à jour : $name ✓"
+            } else {
+                "Météo désactivée ✓"
+            }
+        }
+    }
+
+    override fun onConfigJsonRequested(): String =
+        ConfigBackupManager.exportToJsonString(prefs)
+
+    override fun onConfigJsonImported(rawJson: String): Result<Unit> {
+        val parsed = ConfigBackupManager.importFromJsonString(prefs, rawJson)
+        return parsed.map {
+            mainHandler.post {
+                applyAllPreferencesAfterImport()
+                if (currentScreen == Screen.IMPORT) {
+                    b.importView.importSpinner.visibility = View.GONE
+                    b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
+                    b.importView.importStatus.text = "Configuration JSON restaurée ✓"
+                }
+            }
+        }
+    }
+
+    override fun onPortalStatusRequested(): LocalUploadServer.PortalStatus =
+        LocalUploadServer.PortalStatus(
+            weatherCity = WeatherCities.resolveFromPrefs(prefs).label,
+            photoCount = prefs.slideshowPhotoFiles(this).size,
+            musicCount = ambientMusic.availableTracks().size
+        )
 
     override fun onUploadError(message: String) {
         if (currentScreen != Screen.IMPORT) return
@@ -759,17 +3155,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun closeImportToSettings() {
         stopImportServer()
         setScreen(Screen.SETTINGS)
-        val key = if (prefs.bgMode == LauncherPrefs.BG_PHOTO) "bg_${LauncherPrefs.BG_PHOTO}" else "import"
-        rebuildSettingsList(key)
+        settingsSubmenu = importReturnSubmenu
+        rebuildSettingsList(importReturnFocusKey)
     }
 
     // ---------- Navigation, états & raccourcis ----------
 
     private fun setScreen(screen: Screen) {
         currentScreen = screen
+        oledProtection.setHomeVisible(screen == Screen.HOME)
         b.drawerView.drawerRoot.visibility = if (screen == Screen.DRAWER) View.VISIBLE else View.GONE
         b.settingsView.settingsRoot.visibility = if (screen == Screen.SETTINGS) View.VISIBLE else View.GONE
         b.importView.importRoot.visibility = if (screen == Screen.IMPORT) View.VISIBLE else View.GONE
+        b.onboardingView.onboardingRoot.visibility = if (screen == Screen.ONBOARDING) View.VISIBLE else View.GONE
 
         b.homeContainer.descendantFocusability = if (screen == Screen.HOME) {
             ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -783,27 +3181,111 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         when (screen) {
             Screen.HOME -> {
-                updateHints(listOf("OK" to "Open", "▲" to "Settings"))
+                updateHints(listOf("OK" to "Ouvrir", "▲" to "Paramètres", "▼" to "Fond pur"))
                 val target = lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0)
                 target?.post { target.requestFocus() }
             }
-            Screen.DRAWER -> updateHints(listOf("OK" to "Open", "Back" to "Accueil"))
-            Screen.SETTINGS -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "HDMI", "Back" to "Fermer"))
-            Screen.IMPORT -> updateHints(listOf("OK" to "Nouveau code", "Back" to "Fermer"))
+            Screen.DRAWER -> updateHints(listOf("OK" to "Ouvrir", "Retour" to "Accueil"))
+            Screen.SETTINGS -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "Régler", "Retour" to "Fermer"))
+            Screen.IMPORT -> updateHints(listOf("OK" to "Nouveau code", "Retour" to "Fermer & arrêter"))
+            Screen.ONBOARDING -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "Régler", "Retour" to "Étape préc."))
         }
     }
 
     private fun handleBack() {
         when (currentScreen) {
+            Screen.ONBOARDING -> {
+                if (onboardingStep > 0) {
+                    onboardingStep--
+                    renderOnboardingStep(keepFocus = false)
+                } else {
+                    finishOnboarding()
+                }
+            }
             Screen.IMPORT -> closeImportToSettings()
-            Screen.SETTINGS -> setScreen(Screen.HOME)
+            Screen.SETTINGS -> {
+                when (settingsSubmenu) {
+                    SettingsSubmenu.HOME_APPS -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "home_apps_menu", forward = false)
+                    }
+                    SettingsSubmenu.HDMI_OVERRIDES -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "hdmi_overrides_menu", forward = false)
+                    }
+                    SettingsSubmenu.WEATHER_SEARCH -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+                    }
+                    SettingsSubmenu.AUDIO_PICKER -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "ambient_music_custom", forward = false)
+                    }
+                    SettingsSubmenu.HOME -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_home", forward = false)
+                    }
+                    SettingsSubmenu.APPEARANCE -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_appearance", forward = false)
+                    }
+                    SettingsSubmenu.SYSTEM -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_system", forward = false)
+                    }
+                    SettingsSubmenu.MAIN -> setScreen(Screen.HOME)
+                }
+            }
             Screen.DRAWER -> setScreen(Screen.HOME)
-            Screen.HOME -> Unit // Le launcher est la racine : Back ne fait rien
+            Screen.HOME -> if (!LauncherConfig.IS_HOME_LAUNCHER) finish()
+        }
+    }
+
+    private fun isDescendantOf(view: View?, ancestor: ViewGroup): Boolean {
+        var cur: Any? = view
+        while (cur is View) {
+            if (cur === ancestor) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::oledProtection.isInitialized && pureModeConsumedKeyCode == null) {
+            oledProtection.onUserActivity(allowWake = !oledProtection.isPureModeActive)
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Consomme les répétitions et le relâchement (ACTION_UP) de la touche ayant basculé le mode Fond pur
+        val consumedKey = pureModeConsumedKeyCode
+        if (consumedKey != null && event.keyCode == consumedKey) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                pureModeConsumedKeyCode = null
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
+                return true
+            }
+        }
+
+        if (::oledProtection.isInitialized && event.action == KeyEvent.ACTION_DOWN) {
+            val isFreshPress = event.repeatCount == 0
+            if (oledProtection.onUserActivity(allowWake = isFreshPress)) {
+                // Réveil propre depuis le mode Fond pur uniquement sur un nouvel appui (repeatCount == 0)
+                if (isFreshPress) {
+                    pureModeConsumedKeyCode = event.keyCode
+                }
+                return true
+            }
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (currentScreen == Screen.HOME) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        lastDpadDirection = -1
+                        lastDpadNavTimeMs = System.currentTimeMillis()
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        lastDpadDirection = 1
+                        lastDpadNavTimeMs = System.currentTimeMillis()
+                    }
+                }
+            }
             if (currentScreen == Screen.IMPORT) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
@@ -821,9 +3303,48 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 (lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()
                 return true
             }
+            if (currentScreen == Screen.HOME && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                val focused = currentFocus
+                val onBottomRow = if (b.consolesSection.visibility == View.VISIBLE) {
+                    isDescendantOf(focused, b.consolesRow)
+                } else {
+                    isDescendantOf(focused, b.appsRow)
+                }
+                if (onBottomRow) {
+                    // Ignore les répétitions d'appui long en bas de grille : aucun saut de focus ni clignotement
+                    if (event.repeatCount > 0) {
+                        return true
+                    }
+                    if (oledProtection.enterManualPureMode()) {
+                        pureModeConsumedKeyCode = event.keyCode
+                    }
+                    return true
+                }
+            }
             if (currentScreen == Screen.SETTINGS && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (currentFocus is EditText) {
+                    return super.dispatchKeyEvent(event)
+                }
                 val tag = currentFocus?.tag as? String
-                if (tag == null || !tag.startsWith("console_")) {
+                val consumesLeftRight = tag != null && (
+                    tag.startsWith("console_") ||
+                        tag.startsWith("hdmi_style_") ||
+                        tag.startsWith("fav_app_") ||
+                        tag == "bg_mode_cycle" ||
+                        tag == "oled_protection_toggle" ||
+                        tag == "oled_pure_delay" ||
+                        tag == "performance_mode_toggle" ||
+                        tag == "seasonal_effect_mode" ||
+                        tag == "seasonal_toggle" ||
+                        tag == "seasonal_decor" ||
+                        tag == "ambient_music_toggle" ||
+                        tag == "ambient_music_track" ||
+                        tag == "ambient_music_mode" ||
+                        tag == "ambient_music_volume" ||
+                        tag == "slideshow_interval" ||
+                        tag == "show_soundbar_toggle"
+                    )
+                if (!consumesLeftRight) {
                     handleBack()
                     return true
                 }
@@ -862,7 +3383,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 )
             }
             val descView = TextView(this).apply {
-                text = descLabel
+                text = ": $descLabel"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 setTextColor(0xFFB3B8C3.toInt())
                 typeface = fontMedium
@@ -870,12 +3391,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    marginStart = (6 * density).toInt()
+                    marginStart = (5 * density).toInt()
                 }
             }
             group.addView(keyView)
             group.addView(descView)
             bar.addView(group)
+        }
+    }
+
+    private fun formatWordmark(wordmark: String, accentColor: Int?): CharSequence {
+        if (accentColor == null) return wordmark
+        val plusIdx = wordmark.indexOf('+')
+        if (plusIdx < 0) return wordmark
+        return SpannableString(wordmark).apply {
+            setSpan(
+                ForegroundColorSpan(accentColor),
+                plusIdx,
+                plusIdx + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
         }
     }
 

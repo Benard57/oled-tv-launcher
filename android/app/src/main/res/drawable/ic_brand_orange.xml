@@ -1,12 +1,59 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Carré blanc arrondi emblématique Orange (sur fond dégradé #FF7900) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M4,4h16a2,2 0,0 1,2 2v10a2,2 0,0 1,-2 2h-6v2h3.5a0.75,0.75 0,0 1,0 1.5h-11a0.75,0.75 0,0 1,0 -1.5H10v-2H4a2,2 0,0 1,-2 -2V6a2,2 0,0 1,2 -2zM4,6v10h16V6H4zM8,17.75h8v-1.5H8v1.5z" />
+        android:pathData="M9,5 L39,5 C41.2,5 43,6.8 43,9 L43,39 C43,41.2 41.2,43 39,43 L9,43 C6.8,43 5,41.2 5,39 L5,9 C5,6.8 6.8,5 9,5 Z" />
+    <!-- Signature minimaliste "orange" en bas du carré avec marges équilibrées -->
+    <!-- o -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M7.5,12 H16.5 A1,1 0,0 1,17.5 13 A1,1 0,0 1,16.5 14 H7.5 A1,1 0,0 1,6.5 13 A1,1 0,0 1,7.5 12 Z" />
+        android:fillColor="#00000000"
+        android:pathData="M10.4,32.6 A2.0,2.0 0 1,0 10.4,36.6 A2.0,2.0 0 1,0 10.4,32.6 Z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#E05A00"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- r -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M14.6,36.6 V32.8 M14.6,34.3 C14.8,33.1 15.6,32.6 16.8,32.7"
+        android:strokeWidth="1.6"
+        android:strokeColor="#E05A00"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- a -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M20.4,32.6 A1.95,1.95 0 1,0 20.4,36.5 A1.95,1.95 0 1,0 20.4,32.6 Z M22.35,32.7 V36.6"
+        android:strokeWidth="1.6"
+        android:strokeColor="#E05A00"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- n -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24.8,36.6 V32.7 M24.8,34.2 C25.0,33.0 25.9,32.5 26.9,32.6 C27.8,32.7 28.3,33.3 28.3,34.4 V36.6"
+        android:strokeWidth="1.6"
+        android:strokeColor="#E05A00"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- g -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32.1,32.6 A1.9,1.9 0 1,0 32.1,36.4 A1.9,1.9 0 1,0 32.1,32.6 Z M34.0,32.7 V37.2 C34.0,38.6 32.9,39.2 31.3,39.0"
+        android:strokeWidth="1.6"
+        android:strokeColor="#E05A00"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- e -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36.4,34.5 H39.8 C39.8,33.2 39.0,32.5 37.9,32.5 C36.8,32.5 36.1,33.4 36.1,34.6 C36.1,35.9 37.0,36.7 38.2,36.7 C38.8,36.7 39.4,36.5 39.7,36.1"
+        android:strokeWidth="1.55"
+        android:strokeColor="#E05A00"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>
