@@ -219,4 +219,15 @@ class V2FeaturesTest {
         assertNull(resolved.lat)
         assertNull(resolved.lon)
     }
+
+    @Test
+    fun weatherRefreshPolicyUsesShortBackoffWithoutCache() {
+        assertTrue(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = false, cacheAgeMs = Long.MAX_VALUE, failureAgeMs = null))
+        assertFalse(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = false, cacheAgeMs = Long.MAX_VALUE, failureAgeMs = 5_000L))
+        assertTrue(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = false, cacheAgeMs = Long.MAX_VALUE, failureAgeMs = 20_000L))
+        assertFalse(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = true, cacheAgeMs = 10 * 60_000L, failureAgeMs = null))
+        assertTrue(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = true, cacheAgeMs = 50 * 60_000L, failureAgeMs = null))
+        assertFalse(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = true, cacheAgeMs = 50 * 60_000L, failureAgeMs = 60_000L))
+        assertTrue(WeatherRefreshPolicy.shouldFetch(force = true, hasCache = true, cacheAgeMs = 1_000L, failureAgeMs = 1_000L))
+    }
 }

@@ -142,6 +142,26 @@ object WeatherCities {
     }
 }
 
+object WeatherRefreshPolicy {
+    const val FRESH_MS = 45L * 60L * 1000L
+    const val USABLE_MS = 12L * 60L * 60L * 1000L
+    const val RETRY_BACKOFF_MS = 3L * 60L * 1000L
+    const val INITIAL_RETRY_BACKOFF_MS = 15L * 1000L
+
+    fun shouldFetch(
+        force: Boolean,
+        hasCache: Boolean,
+        cacheAgeMs: Long,
+        failureAgeMs: Long?
+    ): Boolean {
+        if (force) return true
+        if (hasCache && cacheAgeMs in 0 until FRESH_MS) return false
+        val backoff = if (hasCache) RETRY_BACKOFF_MS else INITIAL_RETRY_BACKOFF_MS
+        if (failureAgeMs != null && failureAgeMs in 0 until backoff) return false
+        return true
+    }
+}
+
 class WeatherController(
     context: Context,
     private val launcherPrefs: LauncherPrefs? = null
@@ -201,9 +221,7 @@ class WeatherController(
         private const val KEY_AT = "at"
         private const val KEY_CITY = "city_key"
 
-        private const val FRESH_MS = 45L * 60L * 1000L
-        private const val USABLE_MS = 12L * 60L * 60L * 1000L
-        private const val RETRY_BACKOFF_MS = 3L * 60L * 1000L
+        private const val USABLE_MS = WeatherRefreshPolicy.USABLE_MS
         private const val TIMEOUT_MS = 8000
     }
 
@@ -256,11 +274,16 @@ class WeatherController(
         val sig = WeatherCities.cacheSignature(preset)
         val now = System.currentTimeMillis()
         val cached = getCachedReading()
+        val cacheAgeMs = if (cached != null) now - cached.fetchedAtMs else Long.MAX_VALUE
+        val failureAgeMs = if (lastFailureAtMs > 0L) now - lastFailureAtMs else null
 
-        if (!force && cached != null && now - cached.fetchedAtMs < FRESH_MS) {
-            return cached
-        }
-        if (!force && now - lastFailureAtMs < RETRY_BACKOFF_MS) {
+        if (!WeatherRefreshPolicy.shouldFetch(
+                force = force,
+                hasCache = cached != null,
+                cacheAgeMs = cacheAgeMs,
+                failureAgeMs = failureAgeMs
+            )
+        ) {
             return cached
         }
 

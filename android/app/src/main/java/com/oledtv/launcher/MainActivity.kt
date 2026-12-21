@@ -11,6 +11,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -120,6 +124,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var settingsSubmenu = SettingsSubmenu.MAIN
     private var audioScanInProgress = false
     private var scannedAudioCandidates: List<AmbientMusicController.LocalAudioCandidate> = emptyList()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkCallbackRegistered = false
 
     private val audioDocumentPickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -261,6 +267,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         registerReceiver(clockReceiver, filter)
         hdmiController.registerChangeListener(mainHandler) { refreshHdmiOnly() }
+        registerNetworkCallback()
         updateDateText()
     }
 
@@ -271,6 +278,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         oledProtection.start()
         slideshowController.resume()
         ambientMusic.onHostResume()
+        if (lastWeatherReading == null && weatherController.isConfigured) {
+            lastWeatherReading = weatherController.getCachedReading()
+            if (lastWeatherReading != null) {
+                renderWeather(lastWeatherReading)
+            }
+        }
         refreshWeatherAsync(force = false)
         refreshAppsAndHdmi()
     }
@@ -294,6 +307,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     override fun onStop() {
         super.onStop()
         runCatching { unregisterReceiver(clockReceiver) }
+        unregisterNetworkCallback()
         hdmiController.unregisterChangeListener()
         b.seasonalOverlay.setHostActive(false)
         oledProtection.stop()
@@ -369,7 +383,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.weatherTemp.text = reading.tempText
         b.weatherDetail.text = reading.detailText(weatherController.city)
         applyWeatherPillStyle(isLightWeatherHeader)
-        if (wasHidden) {
+        if (wasHidden && !UiMotion.reducedMotion) {
             val shift = -6f * resources.displayMetrics.density
             b.weatherContainer.animate().cancel()
             b.weatherContainer.alpha = 0f
@@ -380,12 +394,48 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 .translationY(0f)
                 .setDuration(280L)
                 .setInterpolator(UiMotion.EASE_OUT)
+                .withEndAction {
+                    b.weatherContainer.alpha = 1f
+                    b.weatherContainer.translationY = 0f
+                    b.weatherContainer.visibility = View.VISIBLE
+                }
                 .start()
         } else {
+            b.weatherContainer.animate().cancel()
             b.weatherContainer.alpha = 1f
             b.weatherContainer.translationY = 0f
             b.weatherContainer.visibility = View.VISIBLE
         }
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = networkCallback ?: object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                mainHandler.post {
+                    if (!isDestroyed && weatherController.isConfigured) {
+                        weatherController.clearFailureBackoff()
+                        refreshWeatherAsync(force = false)
+                    }
+                }
+            }
+        }.also { networkCallback = it }
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(req, cb)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        val cb = networkCallback ?: return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+        networkCallbackRegistered = false
     }
 
     private fun applyWeatherPillStyle(isLightRight: Boolean) {
@@ -2017,8 +2067,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
                 b.settingsView.settingsScroll.post {
                     val pad = (24 * resources.displayMetrics.density).toInt()
-                    val top = row.root.top - pad
-                    val bottom = row.root.bottom + pad
+                    val listTop = b.settingsView.settingsList.top
+                    val top = listTop + row.root.top - pad
+                    val bottom = listTop + row.root.bottom + pad
                     val sy = b.settingsView.settingsScroll.scrollY
                     val h = b.settingsView.settingsScroll.height
                     if (top < sy) b.settingsView.settingsScroll.smoothScrollTo(0, top.coerceAtLeast(0))
@@ -2512,7 +2563,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     hideSoftKeyboard()
                     if (preset.key == WeatherCities.KEY_OFF) {
                         prefs.weatherCityKey = WeatherCities.KEY_OFF
-                    } else if (preset.key == WeatherCities.KEY_DEFAULT) {
+                    } else if (preset.key == WeatherCities.KEY_DEFAULT &&
+                        LauncherConfig.WEATHER_LAT != null &&
+                        LauncherConfig.WEATHER_LON != null
+                    ) {
                         prefs.weatherCityKey = WeatherCities.KEY_DEFAULT
                     } else {
                         prefs.setCustomWeatherCity(preset.label, preset.lat!!, preset.lon!!)

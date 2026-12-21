@@ -1,7 +1,7 @@
 {
-  "versionCode": 16,
-  "versionName": "2.3.0",
-  "changelog": "Séparation propre en 2 éditions : TV (sans aucun module OLED) et OLED (protection anti-burn-in complète), avec mises à jour OTA dédiées par édition.",
+  "versionCode": 17,
+  "versionName": "2.3.1",
+  "changelog": "Correctifs v2.3.1 : clipping strict du panneau Paramètres (aucun débordement sur le header/footer) et chargement automatique fiable de la météo au lancement.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

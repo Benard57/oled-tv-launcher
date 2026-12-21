@@ -332,6 +332,8 @@ class OledProtectionController(
         consolesSection.alpha = 1f
         btnGear.alpha = 1f
         clockBlock.alpha = 1f
+        weatherContainer.animate().cancel()
+        weatherContainer.translationY = 0f
         weatherContainer.alpha = 1f
         hintsBar.alpha = 1f
         bgVeil.alpha = 1f
