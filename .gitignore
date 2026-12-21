@@ -12,3 +12,14 @@ android/local.properties
 android/keystore.properties
 *.jks
 *.keystore
+
+# Configs & fichiers d'assistants IA (locaux uniquement)
+GEMINI.md
+AGENTS.md
+CLAUDE.md
+.gemini/
+.claude/
+.cursor/
+.agent/
+.windsurf/
+.github/copilot-instructions.md
