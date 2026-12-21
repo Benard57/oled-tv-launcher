@@ -261,7 +261,9 @@ object UiMotion {
             val baseHeight = indicator.height.takeIf { it > 0 }?.toFloat()
                 ?: (28f * indicator.resources.displayMetrics.density)
 
-            if (currentTop < 0f || currentBottom <= currentTop) {
+            if (reducedMotion || currentTop < 0f || currentBottom <= currentTop) {
+                animator?.cancel()
+                animator = null
                 currentTop = targetTop
                 currentBottom = targetBottom
                 indicator.visibility = View.VISIBLE

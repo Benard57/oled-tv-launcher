@@ -1,7 +1,7 @@
 {
   "versionCode": 17,
   "versionName": "2.3.1",
-  "changelog": "Correctifs v2.3.1 : clipping strict du panneau Paramètres (aucun débordement sur le header/footer) et chargement automatique fiable de la météo au lancement.",
+  "changelog": "Correctifs v2.3.1 : clipping strict du panneau Paramètres, chargement météo fiable au lancement, isolation stricte tv/oled, focus accueil et Mode Performance renforcés.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

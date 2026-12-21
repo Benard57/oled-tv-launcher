@@ -70,4 +70,58 @@ class OledProtectionTest {
         assertTrue(OledProtectionMath.canTogglePureMode(nowMs = 1450L, lastTransitionMs = 1000L))
         assertTrue(OledProtectionMath.canTogglePureMode(nowMs = 2000L, lastTransitionMs = 1000L))
     }
+
+    @Test
+    fun manualPureModeIsBlockedWhenOledFeaturesDisabled() {
+        assertFalse(
+            OledProtectionMath.canEnterManualPureMode(
+                oledFeaturesEnabled = false,
+                homeVisible = true,
+                alreadyPure = false,
+                isAnimating = false,
+                nowMs = 2000L,
+                lastTransitionMs = 0L
+            )
+        )
+        assertTrue(
+            OledProtectionMath.canEnterManualPureMode(
+                oledFeaturesEnabled = true,
+                homeVisible = true,
+                alreadyPure = false,
+                isAnimating = false,
+                nowMs = 2000L,
+                lastTransitionMs = 0L
+            )
+        )
+        assertFalse(
+            OledProtectionMath.canEnterManualPureMode(
+                oledFeaturesEnabled = true,
+                homeVisible = false,
+                alreadyPure = false,
+                isAnimating = false,
+                nowMs = 2000L,
+                lastTransitionMs = 0L
+            )
+        )
+        assertFalse(
+            OledProtectionMath.canEnterManualPureMode(
+                oledFeaturesEnabled = true,
+                homeVisible = true,
+                alreadyPure = true,
+                isAnimating = false,
+                nowMs = 2000L,
+                lastTransitionMs = 0L
+            )
+        )
+        assertFalse(
+            OledProtectionMath.canEnterManualPureMode(
+                oledFeaturesEnabled = true,
+                homeVisible = true,
+                alreadyPure = false,
+                isAnimating = false,
+                nowMs = 1200L,
+                lastTransitionMs = 1000L
+            )
+        )
+    }
 }

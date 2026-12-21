@@ -201,6 +201,9 @@ class V2FeaturesTest {
         }
         assertEquals(expected, restored)
         assertTrue(ConfigBackupSerializer.fromJson("not json at all").isFailure)
+        assertTrue(ConfigBackupSerializer.fromJson("").isFailure)
+        assertTrue(ConfigBackupSerializer.fromJson("[]").isFailure)
+        assertTrue(ConfigBackupSerializer.fromJson("{\"bgMode\":").isFailure)
 
         // Rétrocompatibilité v2.0.0 : sans le champ ambientMusicAutoSeasonal, défaut à true
         val legacyRestored = ConfigBackupSerializer.fromJson("""{"bgMode":"aurora"}""").getOrThrow()
@@ -228,6 +231,16 @@ class V2FeaturesTest {
         assertFalse(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = true, cacheAgeMs = 10 * 60_000L, failureAgeMs = null))
         assertTrue(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = true, cacheAgeMs = 50 * 60_000L, failureAgeMs = null))
         assertFalse(WeatherRefreshPolicy.shouldFetch(force = false, hasCache = true, cacheAgeMs = 50 * 60_000L, failureAgeMs = 60_000L))
-        assertTrue(WeatherRefreshPolicy.shouldFetch(force = true, hasCache = true, cacheAgeMs = 1_000L, failureAgeMs = 1_000L))
+        assertFalse(WeatherRefreshPolicy.shouldFetch(force = true, hasCache = true, cacheAgeMs = 1_000L, failureAgeMs = 1_000L).not())
+    }
+
+    @Test
+    fun flavorIsolationConstantsMatchVariant() {
+        if (FlavorConfig.FLAVOR_ID == "oled") {
+            assertTrue(FlavorConfig.ENABLE_OLED_FEATURES)
+        } else {
+            assertEquals("tv", FlavorConfig.FLAVOR_ID)
+            assertFalse(FlavorConfig.ENABLE_OLED_FEATURES)
+        }
     }
 }

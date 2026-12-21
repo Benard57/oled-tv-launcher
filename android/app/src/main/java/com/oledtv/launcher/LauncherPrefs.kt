@@ -52,8 +52,11 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putString("bg_mode", value).apply()
         }
 
+    val seasonalEffectsStoredEnabled: Boolean
+        get() = prefs.getBoolean("seasonal_effects_enabled", true)
+
     var seasonalEffectsEnabled: Boolean
-        get() = prefs.getBoolean("seasonal_effects_enabled", true) && !performanceMode
+        get() = seasonalEffectsStoredEnabled && !performanceMode
         set(value) {
             prefs.edit().putBoolean("seasonal_effects_enabled", value).apply()
         }

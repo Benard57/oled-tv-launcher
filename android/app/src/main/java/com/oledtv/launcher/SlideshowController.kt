@@ -156,6 +156,8 @@ class SlideshowController(
                     bgImageNext.visibility = View.GONE
                     bgImageNext.alpha = 0f
                     bgImageNext.setImageDrawable(null)
+                    recycleBitmap(transitionBitmap)
+                    transitionBitmap = null
                     val prev = currentBitmap
                     currentBitmap = bmp
                     bgImage.animate().cancel()

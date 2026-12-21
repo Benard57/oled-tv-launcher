@@ -204,7 +204,7 @@ object ConfigBackupManager {
         return LauncherConfigSnapshot(
             bgMode = prefs.bgMode,
             performanceMode = prefs.performanceMode,
-            seasonalEffectsEnabled = prefs.seasonalEffectsEnabled,
+            seasonalEffectsEnabled = prefs.seasonalEffectsStoredEnabled,
             seasonalEffectMode = prefs.seasonalEffectMode,
             seasonalDecorMode = prefs.seasonalDecorMode,
             oledProtectionEnabled = if (FlavorConfig.ENABLE_OLED_FEATURES) prefs.oledProtectionEnabled else false,

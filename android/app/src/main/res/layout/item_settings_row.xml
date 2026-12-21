@@ -80,7 +80,10 @@
             android:id="@+id/rowValue"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
             android:fontFamily="@font/manrope_semibold"
+            android:maxLines="1"
+            android:maxWidth="175dp"
             android:textColor="#E2E8F0"
             android:textSize="13sp"
             android:visibility="gone" />

@@ -562,12 +562,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun setupGear() {
         b.btnGear.setOnClickListener { openSettings(b.btnGear) }
         b.btnGear.setOnFocusChangeListener { v, hasFocus ->
-            v.animate()
-                .scaleX(if (hasFocus) 1.07f else 1f)
-                .scaleY(if (hasFocus) 1.07f else 1f)
-                .setDuration(140L)
-                .setInterpolator(UiMotion.EASE_OUT)
-                .start()
+            v.animate().cancel()
+            val targetScale = if (hasFocus) 1.07f else 1f
+            if (UiMotion.reducedMotion) {
+                v.scaleX = targetScale
+                v.scaleY = targetScale
+            } else {
+                v.animate()
+                    .scaleX(targetScale)
+                    .scaleY(targetScale)
+                    .setDuration(140L)
+                    .setInterpolator(UiMotion.EASE_OUT)
+                    .start()
+            }
             val unfocusedColor = if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
             b.btnGear.setColorFilter(if (hasFocus) Color.BLACK else unfocusedColor)
             if (hasFocus) lastFocusedHomeView = v
@@ -615,7 +622,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
 
     private fun renderHomeApps() {
-        val focusedPkg = (currentFocus?.tag as? String)
+        val hadFocusInAppsRow = isDescendantOf(currentFocus, b.appsRow)
+        val focusedTag = currentFocus?.tag as? String
+        lastFocusedAppView = null
+        if (lastFocusedHomeView != null && (isDescendantOf(lastFocusedHomeView, b.appsRow) || !lastFocusedHomeView!!.isAttachedToWindow)) {
+            lastFocusedHomeView = null
+        }
+        var matchedFocusView: View? = null
         b.appsRow.removeAllViews()
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
@@ -633,7 +646,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
                 bindHomeAppFocus(item, item.root)
                 b.appsRow.addView(item.root)
-                if (index == 0 && lastFocusedAppView == null) {
+                if (index == 0) {
+                    lastFocusedAppView = item.root
+                }
+                if (focusedTag == spec.key) {
+                    matchedFocusView = item.root
                     lastFocusedAppView = item.root
                 }
             }
@@ -701,9 +718,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
                 bindHomeAppFocus(item, item.root)
                 b.appsRow.addView(item.root)
-                if (index == 0 && (lastFocusedAppView == null || focusedPkg == null)) {
+                if (index == 0) {
                     lastFocusedAppView = item.root
-                } else if (focusedPkg == app.packageName) {
+                }
+                if (focusedTag != null && (focusedTag == app.packageName || focusedTag == spec?.key)) {
+                    matchedFocusView = item.root
                     lastFocusedAppView = item.root
                 }
             }
@@ -724,6 +743,14 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.appsRow.addView(allTile.root)
         if (b.appsRow.childCount == 1) {
             lastFocusedAppView = allTile.root
+        }
+        if (focusedTag == "all_apps_tile") {
+            matchedFocusView = allTile.root
+            lastFocusedAppView = allTile.root
+        }
+        if (currentScreen == Screen.HOME && (hadFocusInAppsRow || currentFocus == null)) {
+            val target = matchedFocusView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0)
+            target?.post { target.requestFocus() }
         }
     }
 
@@ -1171,7 +1198,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 title = "Système",
                 subtitle = "OTA v${BuildConfig.VERSION_NAME} · Sauvegarde JSON",
                 target = SettingsSubmenu.SYSTEM,
-                initialFocus = "pure_wallpaper"
+                initialFocus = "ota_check"
             )
         }
 
@@ -1691,7 +1718,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildSettingsSystemList(
-        focusKey: String? = if (FlavorConfig.ENABLE_OLED_FEATURES) "oled_protection_toggle" else "pure_wallpaper"
+        focusKey: String? = if (FlavorConfig.ENABLE_OLED_FEATURES) "oled_protection_toggle" else "ota_check"
     ) {
         if (FlavorConfig.ENABLE_OLED_FEATURES) {
             setSettingsHeader(
@@ -1760,21 +1787,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
                 list.addView(delayRow.root)
             }
-        }
 
-        val photoCount = slideshowController.currentPhotoCount()
-        val pureRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        pureRow.rowLabel.text = "Lancer le mode fond pur"
-        pureRow.rowSub.visibility = View.VISIBLE
-        pureRow.rowSub.text = "Aussi accessible via ▼ tout en bas de l’accueil"
-        pureRow.rowValue.visibility = View.VISIBLE
-        pureRow.rowValue.text = if (photoCount > 0) "Diaporama" else "Fond pur"
-        pureRow.root.setOnClickListener {
-            setScreen(Screen.HOME)
-            b.root.post { oledProtection.enterManualPureMode() }
+            val photoCount = slideshowController.currentPhotoCount()
+            val pureRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            pureRow.rowLabel.text = "Lancer le mode fond pur"
+            pureRow.rowSub.visibility = View.VISIBLE
+            pureRow.rowSub.text = "Aussi accessible via ▼ tout en bas de l’accueil"
+            pureRow.rowValue.visibility = View.VISIBLE
+            pureRow.rowValue.text = if (photoCount > 0) "Diaporama" else "Fond pur"
+            pureRow.root.setOnClickListener {
+                setScreen(Screen.HOME)
+                b.root.post { oledProtection.enterManualPureMode() }
+            }
+            bindRowFocus(pureRow, "pure_wallpaper", isAction = false)
+            list.addView(pureRow.root)
         }
-        bindRowFocus(pureRow, "pure_wallpaper", isAction = false)
-        list.addView(pureRow.root)
 
         addSettingsHeader(list, "Mises à jour & Sauvegarde")
 
@@ -2152,6 +2179,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun openTvAudioPickerSubmenu() {
         settingsSubmenu = SettingsSubmenu.AUDIO_PICKER
+        settingsFocusIndicator.reset()
         audioScanInProgress = true
         scannedAudioCandidates = emptyList()
         rebuildAudioPickerList("audio_pick_back")
@@ -2524,7 +2552,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     hideSoftKeyboard()
                     prefs.setCustomWeatherCity(city.name, city.latitude, city.longitude)
                     weatherController.clearFailureBackoff()
-                    renderWeather(null)
+                    lastWeatherReading = weatherController.getCachedReading()
+                    renderWeather(lastWeatherReading)
+                    applySeasonalOverlay()
                     refreshWeatherAsync(force = true)
                     showToast("Météo : ${city.name}")
                     navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
@@ -2572,7 +2602,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         prefs.setCustomWeatherCity(preset.label, preset.lat!!, preset.lon!!)
                     }
                     weatherController.clearFailureBackoff()
-                    renderWeather(weatherController.getCachedReading())
+                    lastWeatherReading = weatherController.getCachedReading()
+                    renderWeather(lastWeatherReading)
+                    applySeasonalOverlay()
                     refreshWeatherAsync(force = true)
                     showToast(if (preset.key == WeatherCities.KEY_OFF) "Météo désactivée" else "Météo : ${preset.label}")
                     navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
@@ -3422,8 +3454,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         when (screen) {
             Screen.HOME -> {
                 b.hintsBar.visibility = View.VISIBLE
-                updateHints(listOf("OK" to "Ouvrir", "▲" to "Paramètres", "▼" to "Fond pur"))
-                val target = lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0)
+                val homeHints = buildList {
+                    add("OK" to "Ouvrir")
+                    add("▲" to "Paramètres")
+                    if (FlavorConfig.ENABLE_OLED_FEATURES) {
+                        add("▼" to "Fond pur")
+                    }
+                }
+                updateHints(homeHints)
+                val target = listOfNotNull(lastFocusedHomeView, lastFocusedAppView, b.appsRow.getChildAt(0))
+                    .firstOrNull { it.isAttachedToWindow }
+                    ?: b.appsRow.getChildAt(0)
                 target?.post { target.requestFocus() }
             }
             Screen.DRAWER -> {
@@ -3567,7 +3608,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     if (event.repeatCount > 0) {
                         return true
                     }
-                    if (oledProtection.enterManualPureMode()) {
+                    if (FlavorConfig.ENABLE_OLED_FEATURES && oledProtection.enterManualPureMode()) {
                         pureModeConsumedKeyCode = event.keyCode
                     }
                     return true

@@ -29,6 +29,19 @@ object OledProtectionMath {
         return (nowMs - lastTransitionMs) >= cooldownMs
     }
 
+    /** Retourne true si le mode fond pur manuel peut être activé (réservé à l'édition OLED). */
+    fun canEnterManualPureMode(
+        oledFeaturesEnabled: Boolean,
+        homeVisible: Boolean,
+        alreadyPure: Boolean,
+        isAnimating: Boolean,
+        nowMs: Long,
+        lastTransitionMs: Long
+    ): Boolean {
+        if (!oledFeaturesEnabled || !homeVisible || alreadyPure || isAnimating) return false
+        return canTogglePureMode(nowMs, lastTransitionMs)
+    }
+
     const val UI_SHIFT_AMP_X_DP = 6.0f
     const val UI_SHIFT_AMP_Y_DP = 4.0f
 
@@ -276,11 +289,18 @@ class OledProtectionController(
         if (running) applyFrame()
     }
 
-    /** Active immédiatement le mode « Fond d'écran pur / Diaporama photo » (accès manuel). */
+    /** Active immédiatement le mode « Fond d'écran pur / Diaporama photo » (accès manuel, OLED uniquement). */
     fun enterManualPureMode(): Boolean {
-        if (!homeVisible || pureModeActive || manualPureMode || isAnimatingPureTransition) return false
         val now = SystemClock.uptimeMillis()
-        if (!OledProtectionMath.canTogglePureMode(now, lastPureTransitionUptimeMs)) return false
+        if (!OledProtectionMath.canEnterManualPureMode(
+                oledFeaturesEnabled = oledFeaturesEnabled,
+                homeVisible = homeVisible,
+                alreadyPure = pureModeActive || manualPureMode,
+                isAnimating = isAnimatingPureTransition,
+                nowMs = now,
+                lastTransitionMs = lastPureTransitionUptimeMs
+            )
+        ) return false
         lastPureTransitionUptimeMs = now
         manualPureMode = true
         pureModeActive = true
