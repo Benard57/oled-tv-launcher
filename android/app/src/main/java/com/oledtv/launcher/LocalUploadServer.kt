@@ -78,14 +78,23 @@ class LocalUploadServer private constructor(
     data class PortalStatus(
         val weatherCity: String,
         val photoCount: Int,
-        val musicCount: Int
+        val musicCount: Int,
+        val currentSeason: String = AmbientMusicMath.SEASON_WINTER,
+        val currentSeasonLabel: String = "Hiver",
+        val missingWinterSlots: List<String> = emptyList()
     )
 
     interface Listener {
         fun onPageOpened()
         fun onUploadProgress(progress: Float, batchIndex: Int, batchTotal: Int, kind: String)
         fun onUploadReceived(tempFile: File, batchIndex: Int, batchTotal: Int)
-        fun onAudioUploadReceived(tempFile: File, originalFileName: String, batchIndex: Int, batchTotal: Int)
+        fun onAudioUploadReceived(
+            tempFile: File,
+            originalFileName: String,
+            seasonTag: String,
+            batchIndex: Int,
+            batchTotal: Int
+        )
         fun onWeatherCityUpdated(name: String?, lat: Double?, lon: Double?)
         fun onConfigJsonRequested(): String
         fun onConfigJsonImported(rawJson: String): Result<Unit>
@@ -226,7 +235,10 @@ class LocalUploadServer private constructor(
                     mapOf(
                         "weatherCity" to st.weatherCity,
                         "photoCount" to st.photoCount,
-                        "musicCount" to st.musicCount
+                        "musicCount" to st.musicCount,
+                        "currentSeason" to st.currentSeason,
+                        "currentSeasonLabel" to st.currentSeasonLabel,
+                        "missingWinterSlots" to st.missingWinterSlots
                     ),
                     indent = 0
                 )
@@ -309,6 +321,9 @@ class LocalUploadServer private constructor(
                 "Format audio non supporté (.mp3, .ogg, .m4a, .wav, .flac, .aac)."
             )
         }
+        val seasonTag = AmbientMusicMath.normalizeSeasonTag(
+            session.headers["x-audio-season"] ?: session.parameters["season"]?.firstOrNull()
+        )
         val batchIndex = session.headers["x-file-index"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val batchTotal = session.headers["x-file-total"]?.toIntOrNull()?.coerceAtLeast(batchIndex) ?: 1
         val tmpFile = File(context.cacheDir, "incoming_audio_${System.nanoTime()}.tmp")
@@ -320,7 +335,9 @@ class LocalUploadServer private constructor(
             batchTotal = batchTotal,
             kind = "audio"
         ) {
-            mainHandler.post { listener.onAudioUploadReceived(tmpFile, fileName, batchIndex, batchTotal) }
+            mainHandler.post {
+                listener.onAudioUploadReceived(tmpFile, fileName, seasonTag, batchIndex, batchTotal)
+            }
         }
     }
 

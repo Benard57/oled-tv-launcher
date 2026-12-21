@@ -14,6 +14,7 @@ data class LauncherConfigSnapshot(
     val oledPureDelaySec: Int = LauncherPrefs.DEFAULT_OLED_PURE_DELAY_SEC,
     val slideshowIntervalSec: Int = LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC,
     val ambientMusicEnabled: Boolean = true,
+    val ambientMusicAutoSeasonal: Boolean = true,
     val ambientMusicVolumePercent: Int = AmbientMusicMath.DEFAULT_VOLUME_PERCENT,
     val ambientMusicMode: String = AmbientMusicMath.MODE_SEQUENTIAL,
     val ambientMusicTrackId: String = "",
@@ -60,6 +61,7 @@ object ConfigBackupSerializer {
         root["oledPureDelaySec"] = snapshot.oledPureDelaySec
         root["slideshowIntervalSec"] = snapshot.slideshowIntervalSec
         root["ambientMusicEnabled"] = snapshot.ambientMusicEnabled
+        root["ambientMusicAutoSeasonal"] = snapshot.ambientMusicAutoSeasonal
         root["ambientMusicVolumePercent"] = snapshot.ambientMusicVolumePercent
         root["ambientMusicMode"] = snapshot.ambientMusicMode
         root["ambientMusicTrackId"] = snapshot.ambientMusicTrackId
@@ -106,6 +108,7 @@ object ConfigBackupSerializer {
             ?: LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC
 
         val musicEnabled = (root["ambientMusicEnabled"] as? Boolean) ?: true
+        val musicAutoSeasonal = (root["ambientMusicAutoSeasonal"] as? Boolean) ?: true
         val musicVolRaw = (root["ambientMusicVolumePercent"] as? Number)?.toInt()
             ?: AmbientMusicMath.DEFAULT_VOLUME_PERCENT
         val musicVol = AmbientMusicMath.nearestStep(musicVolRaw)
@@ -156,6 +159,7 @@ object ConfigBackupSerializer {
             oledPureDelaySec = oledDelay,
             slideshowIntervalSec = slideshowInterval,
             ambientMusicEnabled = musicEnabled,
+            ambientMusicAutoSeasonal = musicAutoSeasonal,
             ambientMusicVolumePercent = musicVol,
             ambientMusicMode = musicMode,
             ambientMusicTrackId = musicTrackId,
@@ -204,6 +208,7 @@ object ConfigBackupManager {
             oledPureDelaySec = prefs.oledPureDelaySec,
             slideshowIntervalSec = prefs.slideshowIntervalSec,
             ambientMusicEnabled = prefs.ambientMusicEnabled,
+            ambientMusicAutoSeasonal = prefs.ambientMusicAutoSeasonal,
             ambientMusicVolumePercent = prefs.ambientMusicVolumePercent,
             ambientMusicMode = prefs.ambientMusicMode,
             ambientMusicTrackId = prefs.ambientMusicTrackId,
@@ -230,6 +235,7 @@ object ConfigBackupManager {
         prefs.oledPureDelaySec = snapshot.oledPureDelaySec
         prefs.slideshowIntervalSec = snapshot.slideshowIntervalSec
         prefs.ambientMusicEnabled = snapshot.ambientMusicEnabled
+        prefs.ambientMusicAutoSeasonal = snapshot.ambientMusicAutoSeasonal
         prefs.ambientMusicVolumePercent = snapshot.ambientMusicVolumePercent
         prefs.ambientMusicMode = snapshot.ambientMusicMode
         prefs.ambientMusicTrackId = snapshot.ambientMusicTrackId

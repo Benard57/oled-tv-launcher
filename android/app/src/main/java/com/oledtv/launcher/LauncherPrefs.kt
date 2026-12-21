@@ -133,6 +133,12 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putBoolean("ambient_music_enabled", value).apply()
         }
 
+    var ambientMusicAutoSeasonal: Boolean
+        get() = prefs.getBoolean("ambient_music_auto_seasonal", true)
+        set(value) {
+            prefs.edit().putBoolean("ambient_music_auto_seasonal", value).apply()
+        }
+
     var ambientMusicVolumePercent: Int
         get() = AmbientMusicMath.nearestStep(
             prefs.getInt("ambient_music_volume_percent", AmbientMusicMath.DEFAULT_VOLUME_PERCENT)
@@ -265,21 +271,39 @@ class LauncherPrefs(context: Context) {
 
     fun customAudioFile(context: Context): File = File(context.filesDir, CUSTOM_AUDIO_FILE)
 
-    fun ambientPlaylistDir(context: Context): File = File(context.filesDir, AMBIENT_PLAYLIST_DIR).apply {
-        if (!exists()) runCatching { mkdirs() }
+    fun ambientPlaylistDir(
+        context: Context,
+        seasonTag: String = AmbientMusicMath.SEASON_ALL
+    ): File {
+        val root = File(context.filesDir, AMBIENT_PLAYLIST_DIR).apply {
+            if (!exists()) runCatching { mkdirs() }
+        }
+        val normalized = AmbientMusicMath.normalizeSeasonTag(seasonTag)
+        if (normalized == AmbientMusicMath.SEASON_ALL) return root
+        return File(root, normalized).apply {
+            if (!exists()) runCatching { mkdirs() }
+        }
     }
 
     fun hasCustomAudio(context: Context): Boolean {
         val f = customAudioFile(context)
         if (f.exists() && f.length() > 0L) return true
         val dir = File(context.filesDir, AMBIENT_PLAYLIST_DIR)
-        return dir.isDirectory && dir.listFiles()?.any { it.isFile && it.length() > 0L } == true
+        if (!dir.isDirectory) return false
+        if (dir.listFiles()?.any { it.isFile && it.length() > 0L } == true) return true
+        for (season in AmbientMusicMath.SEASON_SUBDIRS) {
+            val sub = File(dir, season)
+            if (sub.isDirectory && sub.listFiles()?.any { it.isFile && it.length() > 0L } == true) {
+                return true
+            }
+        }
+        return false
     }
 
     fun clearCustomAudio(context: Context) {
         runCatching { customAudioFile(context).delete() }
         val dir = File(context.filesDir, AMBIENT_PLAYLIST_DIR)
-        runCatching { dir.listFiles()?.forEach { it.delete() } }
+        runCatching { dir.deleteRecursively() }
         customAudioDisplayName = null
     }
 

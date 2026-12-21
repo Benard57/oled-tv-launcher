@@ -120,4 +120,59 @@ class AmbientMusicTest {
             AmbientMusicMath.crossfadeTriggerDelayMs(durationMs = 82500, positionMs = 81000, crossfadeMs = 2400L)
         )
     }
+
+    @Test
+    fun seasonalTagsAndPlaylistFilteringWorkCorrectly() {
+        assertEquals(AmbientMusicMath.SEASON_WINTER, AmbientMusicMath.normalizeSeasonTag(" WINTER "))
+        assertEquals(AmbientMusicMath.SEASON_ALL, AmbientMusicMath.normalizeSeasonTag("unknown"))
+        assertEquals("spring", AmbientMusicMath.seasonTagFor(Season.SPRING))
+        assertEquals("Automne", AmbientMusicMath.seasonTagLabel(AmbientMusicMath.SEASON_AUTUMN))
+
+        assertEquals(
+            Season.SUMMER,
+            AmbientMusicMath.resolveActiveMusicSeason(LauncherPrefs.EFFECT_MODE_SUMMER, Season.WINTER)
+        )
+        assertEquals(
+            Season.WINTER,
+            AmbientMusicMath.resolveActiveMusicSeason(LauncherPrefs.EFFECT_MODE_AUTO, Season.WINTER)
+        )
+
+        assertTrue(AmbientMusicMath.trackMatchesSeason(AmbientMusicMath.SEASON_WINTER, Season.WINTER, autoSeasonalPlaylist = true))
+        assertFalse(AmbientMusicMath.trackMatchesSeason(AmbientMusicMath.SEASON_WINTER, Season.SUMMER, autoSeasonalPlaylist = true))
+        assertTrue(AmbientMusicMath.trackMatchesSeason(AmbientMusicMath.SEASON_ALL, Season.SUMMER, autoSeasonalPlaylist = true))
+        assertTrue(AmbientMusicMath.trackMatchesSeason(AmbientMusicMath.SEASON_WINTER, Season.SUMMER, autoSeasonalPlaylist = false))
+
+        assertTrue(AmbientMusicController.builtInTracksForSeason(Season.SPRING).isEmpty())
+        assertTrue(AmbientMusicController.builtInTracksForSeason(Season.SUMMER).isEmpty())
+        assertTrue(AmbientMusicController.builtInTracksForSeason(Season.AUTUMN).isEmpty())
+        assertEquals(3, AmbientMusicController.allBuiltInTracks().size)
+    }
+
+    @Test
+    fun winterSlotsMatchCanonicalTitlesAndDetectMissingOnes() {
+        assertEquals(2, AmbientMusicMath.recommendedSlotsForSeason(Season.WINTER).size)
+        assertTrue(AmbientMusicMath.recommendedSlotsForSeason(Season.SPRING).isEmpty())
+
+        assertEquals(
+            "Last Christmas",
+            AmbientMusicMath.matchSlotTitle("Wham - Last_Christmas (Remastered).mp3", AmbientMusicMath.SEASON_WINTER)
+        )
+        assertEquals(
+            "Petit Papa Noël",
+            AmbientMusicMath.matchSlotTitle("Tino_Rossi_-_petit-papa-noel.ogg", AmbientMusicMath.SEASON_WINTER)
+        )
+        assertNull(AmbientMusicMath.matchSlotTitle("Last Christmas.mp3", AmbientMusicMath.SEASON_SUMMER))
+
+        val missingAll = AmbientMusicMath.missingSlotsForSeason(
+            Season.WINTER,
+            listOf("Jingle Bells", "Douce Nuit")
+        )
+        assertEquals(listOf("Last Christmas", "Petit Papa Noël"), missingAll.map { it.title })
+
+        val missingOne = AmbientMusicMath.missingSlotsForSeason(
+            Season.WINTER,
+            listOf("Jingle Bells", "last_christmas.mp3")
+        )
+        assertEquals(listOf("Petit Papa Noël"), missingOne.map { it.title })
+    }
 }

@@ -1416,6 +1416,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setPerformanceMode(false)
             }
             applySeasonalOverlay()
+            ambientMusic.refreshFromPrefs(userInitiated = false)
             rebuildSettingsAppearanceList("seasonal_effect_mode")
         }
         effectModeRow.root.setOnClickListener { cycleEffect(1) }
@@ -1453,6 +1454,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         addSettingsHeader(list, "Musique d’ambiance")
 
+        val activeMusicSeason = ambientMusic.activeSeason()
+        val playlistTracks = ambientMusic.availableTracks(activeMusicSeason)
+
         val musicToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         musicToggleRow.rowLabel.text = "Musique d’ambiance"
         val toggleMusic = {
@@ -1464,9 +1468,30 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         bindSquishyToggleRow(musicToggleRow, "ambient_music_toggle", prefs.ambientMusicEnabled, toggleMusic)
         list.addView(musicToggleRow.root)
 
-        val playlistTracks = ambientMusic.availableTracks(currentSeason)
+        val autoSeasonalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        autoSeasonalRow.rowLabel.text = "Playlist automatique selon la saison"
+        autoSeasonalRow.rowSub.visibility = View.VISIBLE
+        autoSeasonalRow.rowSub.text = if (prefs.ambientMusicAutoSeasonal) {
+            "Saison active : ${SeasonalCatalog.label(activeMusicSeason)} (${playlistTracks.size} piste(s))"
+        } else {
+            "Toutes saisons (${playlistTracks.size} piste(s))"
+        }
+        val toggleAutoSeasonal = {
+            prefs.ambientMusicAutoSeasonal = !prefs.ambientMusicAutoSeasonal
+            pendingToggleAnimateKey = "ambient_music_auto_seasonal"
+            ambientMusic.refreshFromPrefs(userInitiated = true)
+            rebuildSettingsAppearanceList("ambient_music_auto_seasonal")
+        }
+        bindSquishyToggleRow(
+            autoSeasonalRow,
+            "ambient_music_auto_seasonal",
+            prefs.ambientMusicAutoSeasonal,
+            toggleAutoSeasonal
+        )
+        list.addView(autoSeasonalRow.root)
+
         if (playlistTracks.isNotEmpty()) {
-            val activeTrack = ambientMusic.currentTrack(currentSeason)
+            val activeTrack = ambientMusic.currentTrack(activeMusicSeason)
             val trackRow = ItemSettingsRowBinding.inflate(inflater, list, false)
             trackRow.rowLabel.text = "Piste musicale"
             trackRow.rowArrowLeft.visibility = View.VISIBLE
@@ -2077,15 +2102,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "ambient_music_custom", forward = false)
         }
 
-        val tracks = ambientMusic.availableTracks()
-        val activeTrackId = ambientMusic.currentTrack()?.id
-        addSettingsHeader(list, "Playlist active (${tracks.size})")
+        val activeSeason = ambientMusic.activeSeason()
+        val tracks = ambientMusic.availableTracks(activeSeason)
+        val activeTrackId = ambientMusic.currentTrack(activeSeason)?.id
+        val headerTitle = if (prefs.ambientMusicAutoSeasonal) {
+            "Playlist ${SeasonalCatalog.label(activeSeason)} (${tracks.size})"
+        } else {
+            "Playlist complète (${tracks.size})"
+        }
+        addSettingsHeader(list, headerTitle)
         tracks.forEachIndexed { idx, track ->
             val rowKey = "audio_track_$idx"
             val row = ItemSettingsRowBinding.inflate(inflater, list, false)
             row.rowLabel.text = track.title
             row.rowSub.visibility = View.VISIBLE
-            row.rowSub.text = if (track.isCustom) "Piste personnalisée" else "Piste saisonnière intégrée"
+            val origin = if (track.isCustom) "Piste personnalisée" else "Piste intégrée"
+            row.rowSub.text = "$origin · ${AmbientMusicMath.seasonTagLabel(track.seasonTag)}"
             row.rowCheck.visibility = if (track.id == activeTrackId) View.VISIBLE else View.GONE
             row.root.setOnClickListener {
                 prefs.ambientMusicEnabled = true
@@ -2095,6 +2127,25 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             bindRowFocus(row, rowKey, isAction = false)
             list.addView(row.root)
+        }
+
+        val missingSlots = ambientMusic.missingSlotsForActiveSeason()
+        if (missingSlots.isNotEmpty()) {
+            addSettingsHeader(list, "Slots saisonniers à importer")
+            missingSlots.forEachIndexed { idx, slot ->
+                val slotKey = "audio_slot_$idx"
+                val slotRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                slotRow.rowLabel.text = slot.title
+                slotRow.rowSub.visibility = View.VISIBLE
+                slotRow.rowSub.text = "Importer depuis le téléphone (QR) dans ${AmbientMusicMath.seasonTagLabel(slot.seasonTag)}"
+                slotRow.rowValue.visibility = View.VISIBLE
+                slotRow.rowValue.text = "QR ▶"
+                slotRow.root.setOnClickListener {
+                    openImportModal(slotRow.root, SettingsSubmenu.AUDIO_PICKER, slotKey)
+                }
+                bindRowFocus(slotRow, slotKey, isAction = false)
+                list.addView(slotRow.root)
+            }
         }
 
         if (prefs.hasCustomAudio(this)) {
@@ -2141,10 +2192,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     row.rowSub.visibility = View.VISIBLE
                     row.rowSub.text = "${cand.sourceLabel} · OK pour ajouter à la playlist"
                     row.root.setOnClickListener {
+                        val targetSeason = if (prefs.ambientMusicAutoSeasonal) {
+                            AmbientMusicMath.seasonTagFor(ambientMusic.activeSeason())
+                        } else {
+                            AmbientMusicMath.SEASON_ALL
+                        }
                         importCustomAudioAsync(
                             uri = cand.uri,
                             file = cand.file,
-                            fallbackName = cand.displayName
+                            fallbackName = cand.displayName,
+                            seasonTag = targetSeason
                         )
                     }
                     bindRowFocus(row, rowKey, isAction = false)
@@ -2182,7 +2239,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun importCustomAudioAsync(
         uri: Uri? = null,
         file: File? = null,
-        fallbackName: String? = null
+        fallbackName: String? = null,
+        seasonTag: String = AmbientMusicMath.SEASON_ALL
     ) {
         showToast("Ajout à la playlist…")
         executor.execute {
@@ -2191,7 +2249,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 prefs = prefs,
                 uri = uri,
                 file = file,
-                fallbackName = fallbackName
+                fallbackName = fallbackName,
+                seasonTag = seasonTag
             )
             mainHandler.post {
                 result.onSuccess { track ->
@@ -3060,6 +3119,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     override fun onAudioUploadReceived(
         tempFile: File,
         originalFileName: String,
+        seasonTag: String,
         batchIndex: Int,
         batchTotal: Int
     ) {
@@ -3069,17 +3129,20 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         importBusy = true
         val isLastInBatch = batchIndex >= batchTotal
+        val normalizedSeason = AmbientMusicMath.normalizeSeasonTag(seasonTag)
+        val seasonLabel = AmbientMusicMath.seasonTagLabel(normalizedSeason)
         b.importView.importProgress.progress = ((batchIndex * 100) / batchTotal).coerceIn(0, 100)
         b.importView.importSpinner.visibility = View.VISIBLE
         b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
-        b.importView.importStatus.text = "Validation de la piste audio $batchIndex / $batchTotal…"
+        b.importView.importStatus.text = "Validation de la piste audio $batchIndex / $batchTotal ($seasonLabel)…"
 
         executor.execute {
             val result = AmbientMusicController.importCustomAudio(
                 context = applicationContext,
                 prefs = prefs,
                 file = tempFile,
-                fallbackName = originalFileName
+                fallbackName = originalFileName,
+                seasonTag = normalizedSeason
             )
             tempFile.delete()
             mainHandler.post {
@@ -3089,7 +3152,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     ambientMusic.refreshFromPrefs(userInitiated = true)
                     b.importView.importSpinner.visibility = View.GONE
                     b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
-                    b.importView.importStatus.text = "Musique ajoutée : ${track.title} ✓"
+                    b.importView.importStatus.text = "Musique ajoutée ($seasonLabel) : ${track.title} ✓"
                 }.onFailure { err ->
                     importBusy = false
                     b.importView.importSpinner.visibility = View.GONE
@@ -3138,12 +3201,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    override fun onPortalStatusRequested(): LocalUploadServer.PortalStatus =
-        LocalUploadServer.PortalStatus(
+    override fun onPortalStatusRequested(): LocalUploadServer.PortalStatus {
+        val season = ambientMusic.activeSeason()
+        return LocalUploadServer.PortalStatus(
             weatherCity = WeatherCities.resolveFromPrefs(prefs).label,
             photoCount = prefs.slideshowPhotoFiles(this).size,
-            musicCount = ambientMusic.availableTracks().size
+            musicCount = ambientMusic.allTracks().size,
+            currentSeason = AmbientMusicMath.seasonTagFor(season),
+            currentSeasonLabel = SeasonalCatalog.label(season),
+            missingWinterSlots = ambientMusic.missingSlotsForSeason(Season.WINTER).map { it.title }
         )
+    }
 
     override fun onUploadError(message: String) {
         if (currentScreen != Screen.IMPORT) return
@@ -3338,6 +3406,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         tag == "seasonal_toggle" ||
                         tag == "seasonal_decor" ||
                         tag == "ambient_music_toggle" ||
+                        tag == "ambient_music_auto_seasonal" ||
                         tag == "ambient_music_track" ||
                         tag == "ambient_music_mode" ||
                         tag == "ambient_music_volume" ||

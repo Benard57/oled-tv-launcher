@@ -154,6 +154,7 @@ class V2FeaturesTest {
             oledPureDelaySec = 600,
             slideshowIntervalSec = 60,
             ambientMusicEnabled = false,
+            ambientMusicAutoSeasonal = false,
             ambientMusicVolumePercent = 35,
             ambientMusicMode = AmbientMusicMath.MODE_SHUFFLE,
             ambientMusicTrackId = "raw:silent_night",
@@ -174,6 +175,10 @@ class V2FeaturesTest {
 
         assertEquals(original, restored)
         assertTrue(ConfigBackupSerializer.fromJson("not json at all").isFailure)
+
+        // Rétrocompatibilité v2.0.0 : sans le champ ambientMusicAutoSeasonal, défaut à true
+        val legacyRestored = ConfigBackupSerializer.fromJson("""{"bgMode":"aurora"}""").getOrThrow()
+        assertTrue(legacyRestored.ambientMusicAutoSeasonal)
     }
 
     @Test

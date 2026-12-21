@@ -42,6 +42,116 @@ object AmbientMusicMath {
     const val MANUAL_CROSSFADE_DURATION_MS = 650L
     const val MIN_TRACK_DURATION_FOR_CROSSFADE_MS = 6000L
 
+    const val SEASON_ALL = "all"
+    const val SEASON_WINTER = "winter"
+    const val SEASON_SPRING = "spring"
+    const val SEASON_SUMMER = "summer"
+    const val SEASON_AUTUMN = "autumn"
+
+    val SEASON_SUBDIRS = listOf(SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN)
+    val SEASON_TAGS = listOf(SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN, SEASON_ALL)
+
+    data class SeasonalTrackSlot(
+        val id: String,
+        val title: String,
+        val seasonTag: String,
+        val matchKeywords: List<String>
+    )
+
+    val WINTER_RECOMMENDED_SLOTS = listOf(
+        SeasonalTrackSlot(
+            id = "winter:last_christmas",
+            title = "Last Christmas",
+            seasonTag = SEASON_WINTER,
+            matchKeywords = listOf("last christmas", "last_christmas", "last-christmas")
+        ),
+        SeasonalTrackSlot(
+            id = "winter:petit_papa_noel",
+            title = "Petit Papa Noël",
+            seasonTag = SEASON_WINTER,
+            matchKeywords = listOf("petit papa noel", "petit papa noël", "petit_papa_noel", "petit-papa-noel")
+        )
+    )
+
+    fun recommendedSlotsForSeason(season: Season): List<SeasonalTrackSlot> = when (season) {
+        Season.WINTER -> WINTER_RECOMMENDED_SLOTS
+        Season.SPRING, Season.SUMMER, Season.AUTUMN, Season.NONE -> emptyList()
+    }
+
+    fun normalizeSeasonTag(raw: String?): String {
+        val clean = raw?.trim()?.lowercase().orEmpty()
+        return if (clean in SEASON_TAGS) clean else SEASON_ALL
+    }
+
+    fun seasonTagFor(season: Season): String = when (season) {
+        Season.WINTER -> SEASON_WINTER
+        Season.SPRING -> SEASON_SPRING
+        Season.SUMMER -> SEASON_SUMMER
+        Season.AUTUMN -> SEASON_AUTUMN
+        Season.NONE -> SEASON_ALL
+    }
+
+    fun seasonTagLabel(tag: String): String = when (normalizeSeasonTag(tag)) {
+        SEASON_WINTER -> "Hiver"
+        SEASON_SPRING -> "Printemps"
+        SEASON_SUMMER -> "Été"
+        SEASON_AUTUMN -> "Automne"
+        else -> "Toutes saisons"
+    }
+
+    fun resolveActiveMusicSeason(effectMode: String, calendarSeason: Season): Season = when (effectMode) {
+        LauncherPrefs.EFFECT_MODE_WINTER -> Season.WINTER
+        LauncherPrefs.EFFECT_MODE_SPRING -> Season.SPRING
+        LauncherPrefs.EFFECT_MODE_SUMMER -> Season.SUMMER
+        LauncherPrefs.EFFECT_MODE_AUTUMN -> Season.AUTUMN
+        else -> calendarSeason
+    }
+
+    fun trackMatchesSeason(
+        trackSeasonTag: String,
+        activeSeason: Season,
+        autoSeasonalPlaylist: Boolean
+    ): Boolean {
+        if (!autoSeasonalPlaylist) return true
+        val normalized = normalizeSeasonTag(trackSeasonTag)
+        if (normalized == SEASON_ALL) return true
+        return normalized == seasonTagFor(activeSeason)
+    }
+
+    private fun normalizeSearchText(raw: String): String = raw.lowercase()
+        .replace('ë', 'e')
+        .replace('é', 'e')
+        .replace('è', 'e')
+        .replace('ê', 'e')
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    fun matchSlotTitle(fileNameOrTitle: String, seasonTag: String): String? {
+        val normalizedSeason = normalizeSeasonTag(seasonTag)
+        if (normalizedSeason != SEASON_WINTER && normalizedSeason != SEASON_ALL) return null
+        val haystack = normalizeSearchText(fileNameOrTitle.substringBeforeLast('.'))
+        return WINTER_RECOMMENDED_SLOTS.firstOrNull { slot ->
+            slot.matchKeywords.any { kw -> haystack.contains(normalizeSearchText(kw)) }
+        }?.title
+    }
+
+    fun missingSlotsForSeason(
+        season: Season,
+        trackTitlesAndFileNames: List<String>
+    ): List<SeasonalTrackSlot> {
+        val slots = recommendedSlotsForSeason(season)
+        if (slots.isEmpty()) return emptyList()
+        val normalizedHaystacks = trackTitlesAndFileNames.map { normalizeSearchText(it) }
+        return slots.filter { slot ->
+            slot.matchKeywords.none { kw ->
+                val nkw = normalizeSearchText(kw)
+                normalizedHaystacks.any { it.contains(nkw) }
+            }
+        }
+    }
+
     val MODES = listOf(MODE_SEQUENTIAL, MODE_SHUFFLE, MODE_SINGLE)
 
     private val SUPPORTED_EXTENSIONS = setOf("ogg", "mp3", "m4a", "wav", "flac", "aac", "opus")
@@ -134,6 +244,12 @@ object AmbientMusicMath {
         return hasCustomAudio || season == Season.WINTER
     }
 
+    fun shouldPlay(
+        enabled: Boolean,
+        hostActive: Boolean,
+        availableTrackCount: Int
+    ): Boolean = enabled && hostActive && availableTrackCount > 0
+
     /**
      * Calcule la courbe de fondu enchaîné à puissance constante (equal-power) pour une progression [0f..1f].
      * Retourne Pair(multiplicateurSortant, multiplicateurEntrant).
@@ -197,7 +313,8 @@ class AmbientMusicController(
         val title: String,
         val isCustom: Boolean,
         val rawResId: Int? = null,
-        val file: File? = null
+        val file: File? = null,
+        val seasonTag: String = AmbientMusicMath.SEASON_ALL
     )
 
     data class LocalAudioCandidate(
@@ -218,23 +335,36 @@ class AmbientMusicController(
                     id = "raw:jingle_bells",
                     title = "Jingle Bells",
                     isCustom = false,
-                    rawResId = R.raw.ambient_christmas
+                    rawResId = R.raw.ambient_christmas,
+                    seasonTag = AmbientMusicMath.SEASON_WINTER
                 ),
                 PlaylistTrack(
                     id = "raw:silent_night",
                     title = "Douce Nuit",
                     isCustom = false,
-                    rawResId = R.raw.ambient_silent_night
+                    rawResId = R.raw.ambient_silent_night,
+                    seasonTag = AmbientMusicMath.SEASON_WINTER
                 ),
                 PlaylistTrack(
                     id = "raw:we_wish_you",
                     title = "We Wish You a Merry Christmas",
                     isCustom = false,
-                    rawResId = R.raw.ambient_we_wish_you
+                    rawResId = R.raw.ambient_we_wish_you,
+                    seasonTag = AmbientMusicMath.SEASON_WINTER
                 )
             )
-            Season.NONE, Season.SPRING, Season.SUMMER, Season.AUTUMN -> emptyList()
+            // Saisons prêtes à accueillir des pistes dédiées (importées ou futures ressources légères .ogg)
+            Season.SPRING -> emptyList()
+            Season.SUMMER -> emptyList()
+            Season.AUTUMN -> emptyList()
+            Season.NONE -> emptyList()
         }
+
+        fun allBuiltInTracks(): List<PlaylistTrack> =
+            builtInTracksForSeason(Season.WINTER) +
+                builtInTracksForSeason(Season.SPRING) +
+                builtInTracksForSeason(Season.SUMMER) +
+                builtInTracksForSeason(Season.AUTUMN)
 
         fun hasRealDocumentPicker(context: Context): Boolean {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -358,7 +488,8 @@ class AmbientMusicController(
             prefs: LauncherPrefs,
             uri: Uri? = null,
             file: File? = null,
-            fallbackName: String? = null
+            fallbackName: String? = null,
+            seasonTag: String = AmbientMusicMath.SEASON_ALL
         ): Result<PlaylistTrack> = runCatching {
             val resolvedName = fallbackName
                 ?: file?.name
@@ -404,7 +535,8 @@ class AmbientMusicController(
 
                 validateAudioFile(tmpFile)
 
-                val playlistDir = prefs.ambientPlaylistDir(context)
+                val normalizedSeason = AmbientMusicMath.normalizeSeasonTag(seasonTag)
+                val playlistDir = prefs.ambientPlaylistDir(context, normalizedSeason)
                 val dest = File(playlistDir, "$cleanBase.$safeExt")
                 if (dest.exists()) dest.delete()
                 if (!tmpFile.renameTo(dest)) {
@@ -412,13 +544,20 @@ class AmbientMusicController(
                     tmpFile.delete()
                 }
                 prefs.customAudioDisplayName = resolvedName
-                val trackId = "playlist:${dest.name}"
+                val trackId = if (normalizedSeason == AmbientMusicMath.SEASON_ALL) {
+                    "playlist:${dest.name}"
+                } else {
+                    "playlist:$normalizedSeason:${dest.name}"
+                }
                 prefs.ambientMusicTrackId = trackId
+                val formattedTitle = AmbientMusicMath.matchSlotTitle(dest.name, normalizedSeason)
+                    ?: AmbientMusicMath.formatTrackTitleFromFileName(dest.name)
                 PlaylistTrack(
                     id = trackId,
-                    title = AmbientMusicMath.formatTrackTitleFromFileName(dest.name),
+                    title = formattedTitle,
                     isCustom = true,
-                    file = dest
+                    file = dest,
+                    seasonTag = normalizedSeason
                 )
             } catch (t: Throwable) {
                 tmpFile.delete()
@@ -477,34 +616,61 @@ class AmbientMusicController(
 
     var onTrackChangedListener: ((PlaylistTrack?) -> Unit)? = null
 
+    fun activeSeason(): Season =
+        AmbientMusicMath.resolveActiveMusicSeason(prefs.seasonalEffectMode, SeasonalCatalog.currentSeason())
+
     /**
-     * Retourne la playlist complète disponible :
+     * Retourne la playlist filtrée selon la saison active (si [autoSeasonal] est actif) :
      * 1. Pistes saisonnières intégrées (en hiver : Jingle Bells, Douce Nuit, We Wish You…)
-     * 2. Pistes importées dans filesDir/ambient_playlist/ (+ éventuel fichier legacy)
+     * 2. Pistes importées dans filesDir/ambient_playlist/ (racine = toutes saisons, sous-dossiers = par saison)
      * 3. Fichiers audio déposés directement dans le dossier Music de l'app (adb push / USB)
      */
-    fun availableTracks(season: Season = SeasonalCatalog.currentSeason()): List<PlaylistTrack> {
+    fun availableTracks(
+        season: Season = activeSeason(),
+        autoSeasonal: Boolean = prefs.ambientMusicAutoSeasonal
+    ): List<PlaylistTrack> {
         val list = ArrayList<PlaylistTrack>()
-        list.addAll(builtInTracksForSeason(season))
+        if (autoSeasonal) {
+            list.addAll(builtInTracksForSeason(season))
+        } else {
+            list.addAll(allBuiltInTracks())
+        }
 
         val seenFiles = HashSet<String>()
         val playlistDir = File(context.filesDir, LauncherPrefs.AMBIENT_PLAYLIST_DIR)
-        if (playlistDir.isDirectory) {
-            playlistDir.listFiles()
+        fun scanPlaylistFolder(dir: File, tag: String) {
+            if (!dir.isDirectory) return
+            dir.listFiles()
                 ?.filter { it.isFile && it.length() > 0L && AmbientMusicMath.isSupportedAudioFileName(it.name) }
                 ?.sortedBy { it.name.lowercase() }
                 ?.forEach { f ->
-                    seenFiles.add(f.name.lowercase())
-                    list.add(
-                        PlaylistTrack(
-                            id = "playlist:${f.name}",
-                            title = AmbientMusicMath.formatTrackTitleFromFileName(f.name),
-                            isCustom = true,
-                            file = f
+                    if (!AmbientMusicMath.trackMatchesSeason(tag, season, autoSeasonal)) return@forEach
+                    val dedupKey = "$tag:${f.name.lowercase()}"
+                    if (seenFiles.add(dedupKey)) {
+                        val id = if (tag == AmbientMusicMath.SEASON_ALL) {
+                            "playlist:${f.name}"
+                        } else {
+                            "playlist:$tag:${f.name}"
+                        }
+                        val title = AmbientMusicMath.matchSlotTitle(f.name, tag)
+                            ?: AmbientMusicMath.formatTrackTitleFromFileName(f.name)
+                        list.add(
+                            PlaylistTrack(
+                                id = id,
+                                title = title,
+                                isCustom = true,
+                                file = f,
+                                seasonTag = tag
+                            )
                         )
-                    )
+                    }
                 }
         }
+
+        for (seasonSubdir in AmbientMusicMath.SEASON_SUBDIRS) {
+            scanPlaylistFolder(File(playlistDir, seasonSubdir), seasonSubdir)
+        }
+        scanPlaylistFolder(playlistDir, AmbientMusicMath.SEASON_ALL)
 
         // Compatibilité avec le fichier unique v1.3/v1.4-init si présent
         val legacy = prefs.customAudioFile(context)
@@ -516,32 +682,58 @@ class AmbientMusicController(
                         ?.let { AmbientMusicMath.formatTrackTitleFromFileName(it) }
                         ?: "Musique personnalisée",
                     isCustom = true,
-                    file = legacy
+                    file = legacy,
+                    seasonTag = AmbientMusicMath.SEASON_ALL
                 )
             )
         }
 
-        // Détection automatique des pistes déposées dans /sdcard/Android/data/<pkg>/files/Music
-        appMusicDirectory(context)?.listFiles()
-            ?.filter { it.isFile && it.length() > 0L && AmbientMusicMath.isSupportedAudioFileName(it.name) }
-            ?.sortedBy { it.name.lowercase() }
-            ?.forEach { f ->
-                if (seenFiles.add(f.name.lowercase())) {
-                    list.add(
-                        PlaylistTrack(
-                            id = "ext:${f.name}",
-                            title = AmbientMusicMath.formatTrackTitleFromFileName(f.name),
-                            isCustom = true,
-                            file = f
-                        )
-                    )
-                }
+        // Détection automatique des pistes déposées dans /sdcard/Android/data/<pkg>/files/Music (+ sous-dossiers saisonniers)
+        appMusicDirectory(context)?.let { extRoot ->
+            fun scanExtFolder(dir: File, tag: String) {
+                if (!dir.isDirectory) return
+                dir.listFiles()
+                    ?.filter { it.isFile && it.length() > 0L && AmbientMusicMath.isSupportedAudioFileName(it.name) }
+                    ?.sortedBy { it.name.lowercase() }
+                    ?.forEach { f ->
+                        if (!AmbientMusicMath.trackMatchesSeason(tag, season, autoSeasonal)) return@forEach
+                        val dedupKey = "$tag:${f.name.lowercase()}"
+                        if (seenFiles.add(dedupKey)) {
+                            val title = AmbientMusicMath.matchSlotTitle(f.name, tag)
+                                ?: AmbientMusicMath.formatTrackTitleFromFileName(f.name)
+                            list.add(
+                                PlaylistTrack(
+                                    id = if (tag == AmbientMusicMath.SEASON_ALL) "ext:${f.name}" else "ext:$tag:${f.name}",
+                                    title = title,
+                                    isCustom = true,
+                                    file = f,
+                                    seasonTag = tag
+                                )
+                            )
+                        }
+                    }
             }
+            for (seasonSubdir in AmbientMusicMath.SEASON_SUBDIRS) {
+                scanExtFolder(File(extRoot, seasonSubdir), seasonSubdir)
+            }
+            scanExtFolder(extRoot, AmbientMusicMath.SEASON_ALL)
+        }
 
         return list
     }
 
-    fun currentTrack(season: Season = SeasonalCatalog.currentSeason()): PlaylistTrack? {
+    fun allTracks(): List<PlaylistTrack> =
+        availableTracks(season = activeSeason(), autoSeasonal = false)
+
+    fun missingSlotsForSeason(season: Season): List<AmbientMusicMath.SeasonalTrackSlot> {
+        val names = allTracks().flatMap { listOfNotNull(it.title, it.file?.name) }
+        return AmbientMusicMath.missingSlotsForSeason(season, names)
+    }
+
+    fun missingSlotsForActiveSeason(): List<AmbientMusicMath.SeasonalTrackSlot> =
+        missingSlotsForSeason(activeSeason())
+
+    fun currentTrack(season: Season = activeSeason()): PlaylistTrack? {
         val tracks = availableTracks(season)
         if (tracks.isEmpty()) return null
         val savedId = prefs.ambientMusicTrackId
@@ -601,8 +793,9 @@ class AmbientMusicController(
     }
 
     fun activeTrackSubtitle(): String {
-        val tracks = availableTracks()
-        val cur = currentTrack() ?: return SeasonalCatalog.ambientAudioLabel(SeasonalCatalog.currentSeason())
+        val season = activeSeason()
+        val tracks = availableTracks(season)
+        val cur = currentTrack(season) ?: return SeasonalCatalog.ambientAudioLabel(season)
         val modeLabel = AmbientMusicMath.modeLabel(prefs.ambientMusicMode)
         return if (tracks.size > 1) {
             "${cur.title} · $modeLabel (${tracks.size} pistes)"
@@ -618,10 +811,9 @@ class AmbientMusicController(
     }
 
     private fun syncPlayback(userInitiated: Boolean) {
-        val season = SeasonalCatalog.currentSeason()
+        val season = activeSeason()
         val tracks = availableTracks(season)
-        val hasCustom = tracks.any { it.isCustom }
-        if (!AmbientMusicMath.shouldPlay(prefs.ambientMusicEnabled, hostActive, hasCustom, season) || tracks.isEmpty()) {
+        if (!AmbientMusicMath.shouldPlay(prefs.ambientMusicEnabled, hostActive, tracks.size)) {
             releasePlayer(savePosition = false)
             return
         }
