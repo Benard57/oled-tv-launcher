@@ -36,7 +36,7 @@ class LauncherPrefs(context: Context) {
             EFFECT_MODE_OFF
         )
 
-        val SLIDESHOW_INTERVALS_SEC = intArrayOf(15, 30, 60, 300)
+        val SLIDESHOW_INTERVALS_SEC = intArrayOf(5, 10, 15, 30, 60, 300)
         const val DEFAULT_SLIDESHOW_INTERVAL_SEC = 30
         val OLED_PURE_DELAYS_SEC = intArrayOf(120, 300, 600, 900, 0)
         const val DEFAULT_OLED_PURE_DELAY_SEC = 300

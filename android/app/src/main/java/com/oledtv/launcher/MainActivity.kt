@@ -93,9 +93,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var lastFocusedHomeView: View? = null
 
     private lateinit var settingsFocusIndicator: UiMotion.SlidingIndicatorController
+    private var settingsScrollAnimator: android.animation.ObjectAnimator? = null
+    private var pendingSettingsScrollRunnable: Runnable? = null
     private var lastDpadNavTimeMs = 0L
     private var lastDpadDirection = 0
-    private var pendingToggleAnimateKey: String? = null
 
     private var weatherSearchQuery = ""
     private var weatherSearchInProgress = false
@@ -492,13 +493,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun onPureWallpaperModeChanged(active: Boolean) {
         if (active) {
-            // En veille OLED (5 min) ou mode Fond pur manuel : lance le diaporama si des photos existent
+            if (prefs.bgMode == LauncherPrefs.BG_PHOTO && slideshowController.isRunning()) {
+                return
+            }
             if (prefs.hasCustomPhoto(this)) {
+                oledProtection.setPhotoMode(true)
+                oledProtection.setBackgroundAnimated(false)
                 b.bgImage.visibility = View.VISIBLE
-                oledProtection.setBackgroundAnimated(true)
                 slideshowController.start(resetIndex = false)
             }
         } else {
+            if (prefs.bgMode == LauncherPrefs.BG_PHOTO && slideshowController.isRunning()) {
+                return
+            }
             applyBackground()
         }
     }
@@ -513,6 +520,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         when (mode) {
             LauncherPrefs.BG_BLACK -> {
                 slideshowController.stop(clearViews = false)
+                oledProtection.setPhotoMode(false)
                 b.bgImage.setImageDrawable(null)
                 b.bgImage.visibility = View.GONE
                 b.bgVeil.visibility = View.GONE
@@ -521,6 +529,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             LauncherPrefs.BG_STARS -> {
                 slideshowController.stop(clearViews = false)
+                oledProtection.setPhotoMode(false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
                 applyHeaderReadability(false)
@@ -528,13 +537,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setBackgroundAnimated(true)
             }
             LauncherPrefs.BG_PHOTO -> {
+                oledProtection.setPhotoMode(true)
+                oledProtection.setBackgroundAnimated(false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
-                oledProtection.setBackgroundAnimated(true)
                 slideshowController.start(resetIndex = false)
             }
             else -> {
                 slideshowController.stop(clearViews = false)
+                oledProtection.setPhotoMode(false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
                 applyHeaderReadability(false)
@@ -799,17 +810,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun bindHomeAppFocus(item: ItemAppTileBinding, root: View) {
         root.setOnFocusChangeListener { v, hasFocus ->
-            val velocity = if (hasFocus) {
-                UiMotion.dpadVelocityFactor(System.currentTimeMillis() - lastDpadNavTimeMs)
-            } else {
-                0f
-            }
             UiMotion.animateTileFocus(
                 tileBox = item.tileBox,
-                hasFocus = hasFocus,
-                direction = lastDpadDirection,
-                velocity = velocity,
-                density = resources.displayMetrics.density
+                hasFocus = hasFocus
             )
             item.tileLabel.setTextColor(if (hasFocus) 0xFFF4F5F7.toInt() else 0x8CF4F5F7.toInt())
             if (hasFocus) {
@@ -861,17 +864,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
             }
             item.root.setOnFocusChangeListener { v, hasFocus ->
-                val velocity = if (hasFocus) {
-                    UiMotion.dpadVelocityFactor(System.currentTimeMillis() - lastDpadNavTimeMs)
-                } else {
-                    0f
-                }
                 UiMotion.animateTileFocus(
                     tileBox = item.tileBox,
-                    hasFocus = hasFocus,
-                    direction = lastDpadDirection,
-                    velocity = velocity,
-                    density = resources.displayMetrics.density
+                    hasFocus = hasFocus
                 )
                 if (hasFocus) {
                     lastFocusedHomeView = v
@@ -1013,6 +1008,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     // ---------- Panneau Paramètres (catégories courtes & fluides) ----------
 
     private fun openSettings(anchor: View? = b.btnGear) {
+        cancelSettingsScrollMotion()
+        b.settingsView.settingsScroll.scrollTo(0, 0)
         settingsSubmenu = SettingsSubmenu.MAIN
         setScreen(Screen.SETTINGS)
         settingsFocusIndicator.reset()
@@ -1031,11 +1028,55 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         } else {
             0.22f
         }
+        cancelSettingsScrollMotion()
+        b.settingsView.settingsScroll.scrollTo(0, 0)
         hideSoftKeyboard()
         settingsSubmenu = target
         settingsFocusIndicator.reset()
         rebuildSettingsList(focusKey)
         UiMotion.animateSubmenuTransition(b.settingsView.settingsList, pivotRatio, forward)
+    }
+
+    private fun cancelSettingsScrollMotion() {
+        pendingSettingsScrollRunnable?.let { b.settingsView.settingsScroll.removeCallbacks(it) }
+        pendingSettingsScrollRunnable = null
+        settingsScrollAnimator?.cancel()
+        settingsScrollAnimator = null
+    }
+
+    private fun scrollSettingsToRow(rowView: View, animate: Boolean = true) {
+        val scroll = b.settingsView.settingsScroll
+        pendingSettingsScrollRunnable?.let { scroll.removeCallbacks(it) }
+        val r = Runnable {
+            pendingSettingsScrollRunnable = null
+            val h = scroll.height
+            val child = scroll.getChildAt(0) ?: return@Runnable
+            if (h <= 0) return@Runnable
+            val maxScrollY = (child.height - h).coerceAtLeast(0)
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            val listTop = b.settingsView.settingsList.top
+            val top = listTop + rowView.top - pad
+            val bottom = listTop + rowView.bottom + pad
+            val sy = scroll.scrollY
+            val targetY = when {
+                top < sy -> top.coerceIn(0, maxScrollY)
+                bottom > sy + h -> (bottom - h).coerceIn(0, maxScrollY)
+                else -> sy
+            }
+            if (targetY == sy) return@Runnable
+            settingsScrollAnimator?.cancel()
+            if (!animate || UiMotion.reducedMotion) {
+                scroll.scrollTo(0, targetY)
+            } else {
+                settingsScrollAnimator = android.animation.ObjectAnimator.ofInt(scroll, "scrollY", sy, targetY).apply {
+                    duration = 120L
+                    interpolator = UiMotion.DECELERATE
+                    start()
+                }
+            }
+        }
+        pendingSettingsScrollRunnable = r
+        scroll.post(r)
     }
 
     private fun hideSoftKeyboard() {
@@ -1263,47 +1304,52 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         soundbarRow.rowSub.text = "Masquer ou afficher les appareils Audio System / Samsung"
         val toggleSoundbar = {
             prefs.showSoundbarTile = !prefs.showSoundbarTile
-            pendingToggleAnimateKey = "show_soundbar_toggle"
+            updateSquishyToggleInPlace(soundbarRow, prefs.showSoundbarTile, animate = true)
             renderConsoles()
-            rebuildSettingsHomeList("show_soundbar_toggle")
         }
-        bindSquishyToggleRow(soundbarRow, "show_soundbar_toggle", prefs.showSoundbarTile, toggleSoundbar)
+        bindSquishyToggleRow(soundbarRow, "show_soundbar_toggle", { prefs.showSoundbarTile }, toggleSoundbar)
         list.addView(soundbarRow.root)
         val portStatesCount = LauncherConfig.MAX_HDMI_PORTS + 1
         for (console in LauncherConfig.DEFAULT_CONSOLES) {
             val rowKey = "console_${console.id}"
-            val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
-            val state = if (port > 0) hdmiStates[port] else null
-            val cecName = state?.cecDeviceName
-            val manualKey = prefs.getHdmiStyleOverride(console.id)
-            val (resolvedStyle, resolvedName) = if (LauncherConfig.DYNAMIC_CEC_LABELS) {
-                HdmiCecStyleResolver.resolveWithOverride(cecName, manualKey)
-            } else {
-                null to null
-            }
             val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            row.rowPreview.visibility = View.VISIBLE
-            row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
-            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
             val cp = (3 * density).toInt()
+            row.rowPreview.visibility = View.VISIBLE
+            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
             row.rowPreview.setPadding(cp, cp, cp, cp)
-            row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
             row.rowLabel.text = console.label
-            if (LauncherConfig.DYNAMIC_CEC_LABELS && !resolvedName.isNullOrBlank()) {
-                row.rowSub.visibility = View.VISIBLE
-                row.rowSub.text = resolvedName
-            }
             row.rowArrowLeft.visibility = View.VISIBLE
             row.rowValue.visibility = View.VISIBLE
             row.rowArrowRight.visibility = View.VISIBLE
-            row.rowValue.text = if (port > 0) "HDMI $port" else "Masquée"
+
+            val refreshConsoleRow = {
+                val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+                val state = if (port > 0) hdmiStates[port] else null
+                val cecName = state?.cecDeviceName
+                val manualKey = prefs.getHdmiStyleOverride(console.id)
+                val (resolvedStyle, resolvedName) = if (LauncherConfig.DYNAMIC_CEC_LABELS) {
+                    HdmiCecStyleResolver.resolveWithOverride(cecName, manualKey)
+                } else {
+                    null to null
+                }
+                row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
+                row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
+                if (LauncherConfig.DYNAMIC_CEC_LABELS && !resolvedName.isNullOrBlank()) {
+                    row.rowSub.visibility = View.VISIBLE
+                    row.rowSub.text = resolvedName
+                } else {
+                    row.rowSub.visibility = View.GONE
+                }
+                row.rowValue.text = if (port > 0) "HDMI $port" else "Masquée"
+            }
+            refreshConsoleRow()
 
             val cycle = { delta: Int ->
                 val cur = prefs.getHdmiPort(console.id, console.defaultHdmi)
                 val next = (cur + delta + portStatesCount) % portStatesCount
                 prefs.setHdmiPort(console.id, next)
+                refreshConsoleRow()
                 renderConsoles()
-                rebuildSettingsHomeList(rowKey)
             }
             row.root.setOnClickListener { cycle(1) }
             row.root.setOnKeyListener { _, keyCode, event ->
@@ -1342,6 +1388,44 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         focusSettingsRowByTag(list, focusKey)
     }
 
+    private fun updateBgPreview(preview: ImageView, mode: String) {
+        when (mode) {
+            LauncherPrefs.BG_BLACK -> {
+                preview.setImageDrawable(null)
+                preview.setBackgroundColor(Color.BLACK)
+            }
+            LauncherPrefs.BG_STARS -> {
+                preview.setBackgroundColor(Color.TRANSPARENT)
+                preview.setImageResource(R.drawable.bg_milky_way)
+            }
+            LauncherPrefs.BG_PHOTO -> {
+                preview.setBackgroundColor(0xFF252730.toInt())
+                val firstFile = prefs.slideshowPhotoFiles(this).firstOrNull()
+                if (firstFile != null) {
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = 16
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                    val bmp = runCatching { BitmapFactory.decodeFile(firstFile.absolutePath, opts) }.getOrNull()
+                    preview.setImageBitmap(bmp)
+                } else {
+                    preview.setImageDrawable(null)
+                }
+            }
+            else -> {
+                preview.setBackgroundColor(Color.TRANSPARENT)
+                val cached = auroraBitmap
+                if (cached != null) preview.setImageBitmap(cached)
+                else preview.setImageDrawable(
+                    GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(0xFF18348C.toInt(), 0xFF4E1C8C.toInt(), 0xFF05050B.toInt())
+                    )
+                )
+            }
+        }
+    }
+
     private fun rebuildSettingsAppearanceList(focusKey: String? = "bg_mode_cycle") {
         setSettingsHeader(
             breadcrumb = "Paramètres  ›  Apparence & Effets",
@@ -1366,46 +1450,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 add(LauncherPrefs.BG_PHOTO to if (photoCount > 1) "Diaporama ($photoCount)" else "Photo importée")
             }
         }
-        val curBgIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
         val bgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         bgRow.rowLabel.text = "Fond d’écran"
         bgRow.rowPreview.visibility = View.VISIBLE
-        when (prefs.bgMode) {
-            LauncherPrefs.BG_BLACK -> bgRow.rowPreview.setBackgroundColor(Color.BLACK)
-            LauncherPrefs.BG_STARS -> bgRow.rowPreview.setImageResource(R.drawable.bg_milky_way)
-            LauncherPrefs.BG_PHOTO -> {
-                bgRow.rowPreview.setBackgroundColor(0xFF252730.toInt())
-                val firstFile = prefs.slideshowPhotoFiles(this).firstOrNull()
-                if (firstFile != null) {
-                    val opts = BitmapFactory.Options().apply {
-                        inSampleSize = 16
-                        inPreferredConfig = Bitmap.Config.RGB_565
-                    }
-                    runCatching { BitmapFactory.decodeFile(firstFile.absolutePath, opts) }
-                        .getOrNull()
-                        ?.let { bgRow.rowPreview.setImageBitmap(it) }
-                }
-            }
-            else -> {
-                val cached = auroraBitmap
-                if (cached != null) bgRow.rowPreview.setImageBitmap(cached)
-                else bgRow.rowPreview.setImageDrawable(
-                    GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(0xFF18348C.toInt(), 0xFF4E1C8C.toInt(), 0xFF05050B.toInt())
-                    )
-                )
-            }
-        }
         bgRow.rowArrowLeft.visibility = View.VISIBLE
         bgRow.rowValue.visibility = View.VISIBLE
         bgRow.rowArrowRight.visibility = View.VISIBLE
-        bgRow.rowValue.text = bgOptions[curBgIdx].second
+        val refreshBgRow = {
+            val curIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
+            updateBgPreview(bgRow.rowPreview, prefs.bgMode)
+            bgRow.rowValue.text = bgOptions[curIdx].second
+        }
+        refreshBgRow()
         val cycleBg = { delta: Int ->
-            val nextIdx = ((curBgIdx + delta) % bgOptions.size + bgOptions.size) % bgOptions.size
+            val curIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
+            val nextIdx = ((curIdx + delta) % bgOptions.size + bgOptions.size) % bgOptions.size
             prefs.bgMode = bgOptions[nextIdx].first
+            refreshBgRow()
             applyBackground()
-            rebuildSettingsAppearanceList("bg_mode_cycle")
         }
         bgRow.root.setOnClickListener { cycleBg(1) }
         bgRow.root.setOnKeyListener { _, keyCode, event ->
@@ -1429,14 +1491,20 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             intervalRow.rowArrowLeft.visibility = View.VISIBLE
             intervalRow.rowValue.visibility = View.VISIBLE
             intervalRow.rowArrowRight.visibility = View.VISIBLE
-            intervalRow.rowValue.text = SlideshowMath.formatInterval(prefs.slideshowIntervalSec)
+            val refreshIntervalRow = {
+                val cur = prefs.slideshowIntervalSec
+                intervalRow.rowValue.text = SlideshowMath.formatInterval(cur)
+                val (canLeft, canRight) = SlideshowMath.arrowBounds(SlideshowMath.INTERVALS_SEC, cur)
+                updateBoundedArrows(intervalRow, canLeft, canRight)
+            }
+            refreshIntervalRow()
             val adjustInterval = { delta: Int, wrap: Boolean ->
                 val next = SlideshowMath.stepInterval(prefs.slideshowIntervalSec, delta, wrap)
                 if (next != prefs.slideshowIntervalSec) {
                     prefs.slideshowIntervalSec = next
                     slideshowController.onIntervalChanged()
                 }
-                rebuildSettingsAppearanceList("slideshow_interval")
+                refreshIntervalRow()
             }
             intervalRow.root.setOnClickListener { adjustInterval(1, true) }
             intervalRow.root.setOnKeyListener { _, keyCode, event ->
@@ -1499,31 +1567,39 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
 
         addSettingsHeader(list, "Effets & Performance")
-        val currentSeason = SeasonalCatalog.currentSeason()
 
         val perfRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        val effectModeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+
+        val refreshEffectModeSub = {
+            effectModeRow.rowSub.text = if (prefs.performanceMode) {
+                "En pause (Mode Performance actif)"
+            } else {
+                "4 saisons (Hiver, Printemps, Été, Automne) ou Météo live"
+            }
+        }
+
         perfRow.rowLabel.text = "Mode Performance (sans effets)"
         perfRow.rowSub.visibility = View.VISIBLE
         perfRow.rowSub.text = "Coupe effets saisonniers, météo live et animations lourdes"
         val togglePerf = {
             prefs.performanceMode = !prefs.performanceMode
-            pendingToggleAnimateKey = "performance_mode_toggle"
             UiMotion.reducedMotion = prefs.performanceMode
             oledProtection.setPerformanceMode(prefs.performanceMode)
             applySeasonalOverlay()
-            rebuildSettingsAppearanceList("performance_mode_toggle")
+            updateSquishyToggleInPlace(perfRow, prefs.performanceMode, animate = true)
+            refreshEffectModeSub()
         }
-        bindSquishyToggleRow(perfRow, "performance_mode_toggle", prefs.performanceMode, togglePerf)
+        bindSquishyToggleRow(perfRow, "performance_mode_toggle", { prefs.performanceMode }, togglePerf)
         list.addView(perfRow.root)
 
-        val effectModeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        var autoSeasonalRowRef: ItemSettingsRowBinding? = null
+        var trackRowRef: ItemSettingsRowBinding? = null
+        var customAudioRowRef: ItemSettingsRowBinding? = null
+
         effectModeRow.rowLabel.text = "Effets saisonniers & météo"
         effectModeRow.rowSub.visibility = View.VISIBLE
-        effectModeRow.rowSub.text = if (prefs.performanceMode) {
-            "En pause (Mode Performance actif)"
-        } else {
-            "4 saisons (Hiver, Printemps, Été, Automne) ou Météo live"
-        }
+        refreshEffectModeSub()
         effectModeRow.rowArrowLeft.visibility = View.VISIBLE
         effectModeRow.rowValue.visibility = View.VISIBLE
         effectModeRow.rowArrowRight.visibility = View.VISIBLE
@@ -1535,10 +1611,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 prefs.performanceMode = false
                 UiMotion.reducedMotion = false
                 oledProtection.setPerformanceMode(false)
+                updateSquishyToggleInPlace(perfRow, false, animate = true)
             }
+            effectModeRow.rowValue.text = SeasonalCatalog.effectModeLabel(next)
+            refreshEffectModeSub()
             applySeasonalOverlay()
             ambientMusic.refreshFromPrefs(userInitiated = false)
-            rebuildSettingsAppearanceList("seasonal_effect_mode")
+            val season = ambientMusic.activeSeason()
+            val tracks = ambientMusic.availableTracks(season)
+            autoSeasonalRowRef?.rowSub?.text = if (prefs.ambientMusicAutoSeasonal) {
+                "Saison active : ${SeasonalCatalog.label(season)} (${tracks.size} piste(s))"
+            } else {
+                "Toutes saisons (${tracks.size} piste(s))"
+            }
+            trackRowRef?.rowValue?.text = ambientMusic.currentTrack(season)?.title ?: "—"
+            val customCnt = tracks.count { it.isCustom }
+            customAudioRowRef?.rowSub?.text = if (customCnt > 0) {
+                "$customCnt piste(s) perso ajoutée(s)"
+            } else {
+                "Importer des .mp3 / .ogg depuis le stockage TV"
+            }
         }
         effectModeRow.root.setOnClickListener { cycleEffect(1) }
         effectModeRow.root.setOnKeyListener { _, keyCode, event ->
@@ -1566,11 +1658,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             } else {
                 LauncherPrefs.DECOR_GARLAND
             }
-            pendingToggleAnimateKey = "seasonal_decor"
+            updateSquishyToggleInPlace(decorRow, prefs.isGarlandEnabled, animate = true)
             applySeasonalOverlay()
-            rebuildSettingsAppearanceList("seasonal_decor")
         }
-        bindSquishyToggleRow(decorRow, "seasonal_decor", prefs.isGarlandEnabled, toggleDecor)
+        bindSquishyToggleRow(decorRow, "seasonal_decor", { prefs.isGarlandEnabled }, toggleDecor)
         list.addView(decorRow.root)
 
         addSettingsHeader(list, "Musique d’ambiance")
@@ -1582,31 +1673,49 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         musicToggleRow.rowLabel.text = "Musique d’ambiance"
         val toggleMusic = {
             prefs.ambientMusicEnabled = !prefs.ambientMusicEnabled
-            pendingToggleAnimateKey = "ambient_music_toggle"
+            updateSquishyToggleInPlace(musicToggleRow, prefs.ambientMusicEnabled, animate = true)
             ambientMusic.refreshFromPrefs(userInitiated = true)
-            rebuildSettingsAppearanceList("ambient_music_toggle")
         }
-        bindSquishyToggleRow(musicToggleRow, "ambient_music_toggle", prefs.ambientMusicEnabled, toggleMusic)
+        bindSquishyToggleRow(musicToggleRow, "ambient_music_toggle", { prefs.ambientMusicEnabled }, toggleMusic)
         list.addView(musicToggleRow.root)
 
         val autoSeasonalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        autoSeasonalRowRef = autoSeasonalRow
         autoSeasonalRow.rowLabel.text = "Playlist automatique selon la saison"
         autoSeasonalRow.rowSub.visibility = View.VISIBLE
-        autoSeasonalRow.rowSub.text = if (prefs.ambientMusicAutoSeasonal) {
-            "Saison active : ${SeasonalCatalog.label(activeMusicSeason)} (${playlistTracks.size} piste(s))"
-        } else {
-            "Toutes saisons (${playlistTracks.size} piste(s))"
+        val refreshAutoSeasonalSub = {
+            val s = ambientMusic.activeSeason()
+            val tracks = ambientMusic.availableTracks(s)
+            autoSeasonalRow.rowSub.text = if (prefs.ambientMusicAutoSeasonal) {
+                "Saison active : ${SeasonalCatalog.label(s)} (${tracks.size} piste(s))"
+            } else {
+                "Toutes saisons (${tracks.size} piste(s))"
+            }
+            tracks
         }
+        refreshAutoSeasonalSub()
         val toggleAutoSeasonal = {
+            val hadTracks = playlistTracks.isNotEmpty()
             prefs.ambientMusicAutoSeasonal = !prefs.ambientMusicAutoSeasonal
-            pendingToggleAnimateKey = "ambient_music_auto_seasonal"
             ambientMusic.refreshFromPrefs(userInitiated = true)
-            rebuildSettingsAppearanceList("ambient_music_auto_seasonal")
+            val newTracks = refreshAutoSeasonalSub()
+            if (hadTracks == newTracks.isNotEmpty()) {
+                updateSquishyToggleInPlace(autoSeasonalRow, prefs.ambientMusicAutoSeasonal, animate = true)
+                trackRowRef?.rowValue?.text = ambientMusic.currentTrack(ambientMusic.activeSeason())?.title ?: "—"
+                val customCnt = newTracks.count { it.isCustom }
+                customAudioRowRef?.rowSub?.text = if (customCnt > 0) {
+                    "$customCnt piste(s) perso ajoutée(s)"
+                } else {
+                    "Importer des .mp3 / .ogg depuis le stockage TV"
+                }
+            } else {
+                rebuildSettingsAppearanceList("ambient_music_auto_seasonal")
+            }
         }
         bindSquishyToggleRow(
             autoSeasonalRow,
             "ambient_music_auto_seasonal",
-            prefs.ambientMusicAutoSeasonal,
+            { prefs.ambientMusicAutoSeasonal },
             toggleAutoSeasonal
         )
         list.addView(autoSeasonalRow.root)
@@ -1614,15 +1723,20 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         if (playlistTracks.isNotEmpty()) {
             val activeTrack = ambientMusic.currentTrack(activeMusicSeason)
             val trackRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            trackRowRef = trackRow
             trackRow.rowLabel.text = "Piste musicale"
             trackRow.rowArrowLeft.visibility = View.VISIBLE
             trackRow.rowValue.visibility = View.VISIBLE
             trackRow.rowArrowRight.visibility = View.VISIBLE
             trackRow.rowValue.text = activeTrack?.title ?: "—"
             val switchTrack = { delta: Int ->
+                val wasEnabled = prefs.ambientMusicEnabled
                 prefs.ambientMusicEnabled = true
                 ambientMusic.selectTrackByDelta(delta)
-                rebuildSettingsAppearanceList("ambient_music_track")
+                trackRow.rowValue.text = ambientMusic.currentTrack(ambientMusic.activeSeason())?.title ?: "—"
+                if (!wasEnabled) {
+                    updateSquishyToggleInPlace(musicToggleRow, true, animate = true)
+                }
             }
             trackRow.root.setOnClickListener { switchTrack(1) }
             trackRow.root.setOnKeyListener { _, keyCode, event ->
@@ -1647,9 +1761,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             modeRow.rowArrowRight.visibility = View.VISIBLE
             modeRow.rowValue.text = AmbientMusicMath.modeLabel(prefs.ambientMusicMode)
             val cycleMode = { delta: Int ->
-                prefs.ambientMusicMode = AmbientMusicMath.cycleMode(prefs.ambientMusicMode, delta)
+                val nextMode = AmbientMusicMath.cycleMode(prefs.ambientMusicMode, delta)
+                prefs.ambientMusicMode = nextMode
                 ambientMusic.refreshFromPrefs(userInitiated = true)
-                rebuildSettingsAppearanceList("ambient_music_mode")
+                modeRow.rowValue.text = AmbientMusicMath.modeLabel(nextMode)
             }
             modeRow.root.setOnClickListener { cycleMode(1) }
             modeRow.root.setOnKeyListener { _, keyCode, event ->
@@ -1673,7 +1788,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         musicVolRow.rowArrowLeft.visibility = View.VISIBLE
         musicVolRow.rowValue.visibility = View.VISIBLE
         musicVolRow.rowArrowRight.visibility = View.VISIBLE
-        musicVolRow.rowValue.text = "${prefs.ambientMusicVolumePercent} %"
+        val refreshMusicVolRow = {
+            val cur = prefs.ambientMusicVolumePercent
+            musicVolRow.rowValue.text = "$cur %"
+            val (canLeft, canRight) = SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, cur)
+            updateBoundedArrows(musicVolRow, canLeft, canRight)
+        }
+        refreshMusicVolRow()
         val adjustMusicVolume = { delta: Int, wrap: Boolean ->
             val next = AmbientMusicMath.stepVolume(prefs.ambientMusicVolumePercent, delta, wrap)
             if (next != prefs.ambientMusicVolumePercent) {
@@ -1681,7 +1802,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 ambientMusic.applyVolumeNow()
                 ambientMusic.refreshFromPrefs(userInitiated = true)
             }
-            rebuildSettingsAppearanceList("ambient_music_volume")
+            refreshMusicVolRow()
         }
         musicVolRow.root.setOnClickListener { adjustMusicVolume(1, true) }
         musicVolRow.root.setOnKeyListener { _, keyCode, event ->
@@ -1700,6 +1821,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         list.addView(musicVolRow.root)
 
         val customAudioRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        customAudioRowRef = customAudioRow
         val customTracksCount = playlistTracks.count { it.isCustom }
         customAudioRow.rowLabel.text = "Ajouter des musiques (TV)"
         customAudioRow.rowSub.visibility = View.VISIBLE
@@ -1742,51 +1864,56 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
 
         if (FlavorConfig.ENABLE_OLED_FEATURES) {
-            // Toggle Protection OLED (désactivable sur TV LED classique pour zéro overhead)
             val oledToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            val delayRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+
             oledToggleRow.rowLabel.text = "Protection OLED"
             oledToggleRow.rowSub.visibility = View.VISIBLE
             oledToggleRow.rowSub.text = "Pixel shift + veille anti-burn-in (uniquement sur dalle OLED)"
             val toggleOled = {
                 prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
-                pendingToggleAnimateKey = "oled_protection_toggle"
                 oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
-                rebuildSettingsSystemList("oled_protection_toggle")
+                updateSquishyToggleInPlace(oledToggleRow, prefs.oledProtectionEnabled, animate = true)
+                delayRow.root.visibility = if (prefs.oledProtectionEnabled) View.VISIBLE else View.GONE
             }
-            bindSquishyToggleRow(oledToggleRow, "oled_protection_toggle", prefs.oledProtectionEnabled, toggleOled)
+            bindSquishyToggleRow(oledToggleRow, "oled_protection_toggle", { prefs.oledProtectionEnabled }, toggleOled)
             list.addView(oledToggleRow.root)
 
-            if (prefs.oledProtectionEnabled) {
-                val delayRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                delayRow.rowLabel.text = "Veille OLED (fond pur)"
-                delayRow.rowSub.visibility = View.VISIBLE
-                delayRow.rowSub.text = "Masque l’UI après inactivité (anti-burn-in)"
-                delayRow.rowArrowLeft.visibility = View.VISIBLE
-                delayRow.rowValue.visibility = View.VISIBLE
-                delayRow.rowArrowRight.visibility = View.VISIBLE
-                delayRow.rowValue.text = OledProtectionMath.formatDelay(prefs.oledPureDelaySec)
-                val adjustDelay = { delta: Int, wrap: Boolean ->
-                    val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap)
-                    prefs.oledPureDelaySec = next
-                    oledProtection.setAutoPureDelaySeconds(next)
-                    rebuildSettingsSystemList("oled_pure_delay")
-                }
-                delayRow.root.setOnClickListener { adjustDelay(1, true) }
-                delayRow.root.setOnKeyListener { _, keyCode, event ->
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                            adjustDelay(-1, false)
-                            return@setOnKeyListener true
-                        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                            adjustDelay(1, false)
-                            return@setOnKeyListener true
-                        }
-                    }
-                    false
-                }
-                bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
-                list.addView(delayRow.root)
+            delayRow.rowLabel.text = "Veille OLED (fond pur)"
+            delayRow.rowSub.visibility = View.VISIBLE
+            delayRow.rowSub.text = "Masque l’UI après inactivité (anti-burn-in)"
+            delayRow.rowArrowLeft.visibility = View.VISIBLE
+            delayRow.rowValue.visibility = View.VISIBLE
+            delayRow.rowArrowRight.visibility = View.VISIBLE
+            val refreshDelayRow = {
+                val cur = prefs.oledPureDelaySec
+                delayRow.rowValue.text = OledProtectionMath.formatDelay(cur)
+                val (canLeft, canRight) = SlideshowMath.arrowBounds(LauncherPrefs.OLED_PURE_DELAYS_SEC, cur)
+                updateBoundedArrows(delayRow, canLeft, canRight)
             }
+            refreshDelayRow()
+            val adjustDelay = { delta: Int, wrap: Boolean ->
+                val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap)
+                prefs.oledPureDelaySec = next
+                oledProtection.setAutoPureDelaySeconds(next)
+                refreshDelayRow()
+            }
+            delayRow.root.setOnClickListener { adjustDelay(1, true) }
+            delayRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        adjustDelay(-1, false)
+                        return@setOnKeyListener true
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        adjustDelay(1, false)
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+            bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
+            delayRow.root.visibility = if (prefs.oledProtectionEnabled) View.VISIBLE else View.GONE
+            list.addView(delayRow.root)
 
             val photoCount = slideshowController.currentPhotoCount()
             val pureRow = ItemSettingsRowBinding.inflate(inflater, list, false)
@@ -2038,24 +2165,40 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    private fun bindSquishyToggleRow(
+    private fun updateBoundedArrows(row: ItemSettingsRowBinding, canLeft: Boolean, canRight: Boolean) {
+        row.rowArrowLeft.alpha = if (canLeft) 1f else 0.25f
+        row.rowArrowRight.alpha = if (canRight) 1f else 0.25f
+    }
+
+    private fun updateSquishyToggleInPlace(
         row: ItemSettingsRowBinding,
-        key: String,
         checked: Boolean,
-        onToggle: () -> Unit
+        animate: Boolean = true
     ) {
-        val density = resources.displayMetrics.density
-        row.rowSwitchTrack.visibility = View.VISIBLE
-        val shouldAnimate = pendingToggleAnimateKey == key
-        if (shouldAnimate) {
-            pendingToggleAnimateKey = null
-        }
         UiMotion.bindSquishyToggle(
             track = row.rowSwitchTrack,
             thumb = row.rowSwitchThumb,
             checked = checked,
+            focused = row.root.isFocused,
+            animate = animate,
+            density = resources.displayMetrics.density
+        )
+    }
+
+    private fun bindSquishyToggleRow(
+        row: ItemSettingsRowBinding,
+        key: String,
+        checkedProvider: () -> Boolean,
+        onToggle: () -> Unit
+    ) {
+        val density = resources.displayMetrics.density
+        row.rowSwitchTrack.visibility = View.VISIBLE
+        UiMotion.bindSquishyToggle(
+            track = row.rowSwitchTrack,
+            thumb = row.rowSwitchThumb,
+            checked = checkedProvider(),
             focused = false,
-            animate = shouldAnimate,
+            animate = false,
             density = density
         )
         row.root.setOnClickListener { onToggle() }
@@ -2068,14 +2211,14 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             false
         }
-        bindRowFocus(row, key, isAction = false, toggleChecked = checked)
+        bindRowFocus(row, key, isAction = false, toggleStateProvider = checkedProvider)
     }
 
     private fun bindRowFocus(
         row: ItemSettingsRowBinding,
         key: String,
         isAction: Boolean,
-        toggleChecked: Boolean? = null
+        toggleStateProvider: (() -> Boolean)? = null
     ) {
         val hasValue = row.rowValue.visibility == View.VISIBLE ||
             row.rowArrowLeft.visibility == View.VISIBLE ||
@@ -2092,29 +2235,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         settingsFocusIndicator.moveTo(row.root)
                     }
                 }
-                b.settingsView.settingsScroll.post {
-                    val pad = (24 * resources.displayMetrics.density).toInt()
-                    val listTop = b.settingsView.settingsList.top
-                    val top = listTop + row.root.top - pad
-                    val bottom = listTop + row.root.bottom + pad
-                    val sy = b.settingsView.settingsScroll.scrollY
-                    val h = b.settingsView.settingsScroll.height
-                    if (top < sy) b.settingsView.settingsScroll.smoothScrollTo(0, top.coerceAtLeast(0))
-                    else if (bottom > sy + h) b.settingsView.settingsScroll.smoothScrollTo(0, bottom - h)
-                }
+                scrollSettingsToRow(row.root, animate = true)
             }
-            if (!UiMotion.reducedMotion) {
-                row.root.animate().cancel()
-                row.root.animate()
-                    .scaleX(if (hasFocus) 1.02f else 1f)
-                    .scaleY(if (hasFocus) 1.02f else 1f)
-                    .setDuration(130L)
-                    .setInterpolator(UiMotion.EASE_OUT)
-                    .start()
-            } else {
-                row.root.scaleX = 1f
-                row.root.scaleY = 1f
-            }
+            row.root.scaleX = 1f
+            row.root.scaleY = 1f
             row.rowLabel.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFF1F5F9.toInt())
             row.rowSub.setTextColor(if (hasFocus) 0x9E0B0E14.toInt() else 0x8CF1F5F9.toInt())
             row.rowValue.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFE2E8F0.toInt())
@@ -2126,11 +2250,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     if (hasFocus) R.drawable.bg_value_pill_focused else R.drawable.bg_value_pill_unfocused
                 )
             }
-            if (toggleChecked != null) {
+            if (toggleStateProvider != null) {
                 UiMotion.bindSquishyToggle(
                     track = row.rowSwitchTrack,
                     thumb = row.rowSwitchThumb,
-                    checked = toggleChecked,
+                    checked = toggleStateProvider(),
                     focused = hasFocus,
                     animate = false,
                     density = resources.displayMetrics.density
@@ -2215,32 +2339,35 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         addSettingsHeader(list, "Type d’appareil par port HDMI")
         for (console in LauncherConfig.DEFAULT_CONSOLES) {
-            val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
             val rowKey = "hdmi_style_${console.id}"
-            val manualKey = prefs.getHdmiStyleOverride(console.id)
-            val state = if (port > 0) hdmiStates[port] else null
-            val (resolvedStyle, resolvedName) = HdmiCecStyleResolver.resolveWithOverride(state?.cecDeviceName, manualKey)
-
             val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            row.rowPreview.visibility = View.VISIBLE
-            row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
-            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
             val cp = (3 * density).toInt()
+            row.rowPreview.visibility = View.VISIBLE
+            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
             row.rowPreview.setPadding(cp, cp, cp, cp)
-            row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
-            row.rowLabel.text = if (port > 0) "HDMI $port" else "${console.label} (masquée)"
             row.rowSub.visibility = View.VISIBLE
-            row.rowSub.text = resolvedName?.let { "Affiché : $it" } ?: "Détection automatique CEC"
             row.rowArrowLeft.visibility = View.VISIBLE
             row.rowValue.visibility = View.VISIBLE
             row.rowArrowRight.visibility = View.VISIBLE
-            row.rowValue.text = HdmiCecStyleResolver.presetLabel(manualKey)
+
+            val refreshHdmiOverrideRow = {
+                val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+                val manualKey = prefs.getHdmiStyleOverride(console.id)
+                val state = if (port > 0) hdmiStates[port] else null
+                val (resolvedStyle, resolvedName) = HdmiCecStyleResolver.resolveWithOverride(state?.cecDeviceName, manualKey)
+                row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
+                row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
+                row.rowLabel.text = if (port > 0) "HDMI $port" else "${console.label} (masquée)"
+                row.rowSub.text = resolvedName?.let { "Affiché : $it" } ?: "Détection automatique CEC"
+                row.rowValue.text = HdmiCecStyleResolver.presetLabel(manualKey)
+            }
+            refreshHdmiOverrideRow()
 
             val cycleStyle = { delta: Int ->
                 val next = HdmiCecStyleResolver.cyclePresetKey(prefs.getHdmiStyleOverride(console.id), delta)
                 prefs.setHdmiStyleOverride(console.id, next)
+                refreshHdmiOverrideRow()
                 renderConsoles()
-                rebuildHdmiOverridesList(rowKey)
             }
             row.root.setOnClickListener { cycleStyle(1) }
             row.root.setOnKeyListener { _, keyCode, event ->
@@ -3434,6 +3561,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     // ---------- Navigation, états & raccourcis ----------
 
     private fun setScreen(screen: Screen) {
+        if (screen != Screen.SETTINGS) {
+            cancelSettingsScrollMotion()
+        }
         currentScreen = screen
         oledProtection.setHomeVisible(screen == Screen.HOME)
         b.drawerView.drawerRoot.visibility = if (screen == Screen.DRAWER) View.VISIBLE else View.GONE

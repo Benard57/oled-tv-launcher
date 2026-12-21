@@ -83,8 +83,7 @@ class AppDrawerAdapter(
 
             b.root.setOnClickListener { onAppClick(app) }
             b.root.setOnFocusChangeListener { _, hasFocus ->
-                val scale = if (hasFocus) 1.05f else 1.0f
-                b.tileBox.animate().scaleX(scale).scaleY(scale).setDuration(100).start()
+                UiMotion.animateTileFocus(b.tileBox, hasFocus)
                 b.tileLabel.setTextColor(if (hasFocus) 0xFFF4F5F7.toInt() else 0x8CF4F5F7.toInt())
                 b.tileBox.isSelected = hasFocus
             }

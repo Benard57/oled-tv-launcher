@@ -22,7 +22,8 @@ object SlideshowMath {
     }
 
     fun stepInterval(currentSec: Int, delta: Int, wrap: Boolean): Int {
-        val idx = INTERVALS_SEC.indexOf(currentSec).let { if (it < 0) 1 else it }
+        val defaultIdx = INTERVALS_SEC.indexOf(LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC).coerceAtLeast(0)
+        val idx = INTERVALS_SEC.indexOf(currentSec).let { if (it < 0) defaultIdx else it }
         val nextIdx = if (wrap) {
             ((idx + delta) % INTERVALS_SEC.size + INTERVALS_SEC.size) % INTERVALS_SEC.size
         } else {
@@ -30,11 +31,35 @@ object SlideshowMath {
         }
         return INTERVALS_SEC[nextIdx]
     }
+
+    fun canDecrement(currentSec: Int): Boolean = INTERVALS_SEC.indexOf(currentSec) > 0
+
+    fun canIncrement(currentSec: Int): Boolean =
+        INTERVALS_SEC.indexOf(currentSec).let { it in 0 until INTERVALS_SEC.lastIndex }
+
+    fun arrowBounds(values: IntArray, currentValue: Int): Pair<Boolean, Boolean> {
+        val idx = values.indexOf(currentValue)
+        if (idx < 0) return false to false
+        return (idx > 0) to (idx < values.lastIndex)
+    }
+
+    fun calculateInSampleSize(srcWidth: Int, srcHeight: Int, reqWidth: Int, reqHeight: Int): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || reqWidth <= 0 || reqHeight <= 0) return 1
+        var inSampleSize = 1
+        while ((srcWidth / (inSampleSize * 2)) >= reqWidth &&
+            (srcHeight / (inSampleSize * 2)) >= reqHeight
+        ) {
+            inSampleSize *= 2
+        }
+        return inSampleSize
+    }
+
+    fun shouldUseHighBitDepth(oledFeaturesEnabled: Boolean): Boolean = oledFeaturesEnabled
 }
 
 /**
  * Gère l'affichage multi-images avec transition en fondu enchaîné doux (1,2 s) sur bgImage / bgImageNext.
- * Décodage hors thread UI (RGB_565 + inSampleSize = 2) pour rester sous ~4 Mo / image.
+ * Décodage hors thread UI adapté à la résolution de l'écran (ARGB_8888 sur OLED, RGB_565 sur TV).
  */
 class SlideshowController(
     private val context: Context,
@@ -84,12 +109,23 @@ class SlideshowController(
             stop(clearViews = false)
             return false
         }
+        if (active && !resetIndex && latest == photos && currentBitmap != null && !currentBitmap!!.isRecycled) {
+            bgImage.visibility = View.VISIBLE
+            bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
+            bgImage.scaleX = 1f
+            bgImage.scaleY = 1f
+            bgImage.translationX = 0f
+            bgImage.translationY = 0f
+            scheduleNext()
+            return true
+        }
         photos = latest
         if (resetIndex || currentIndex >= photos.size) {
             currentIndex = 0
         }
         active = true
         bgImage.visibility = View.VISIBLE
+        bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
         showPhotoAt(currentIndex, crossfade = false)
         scheduleNext()
         return true
@@ -141,8 +177,11 @@ class SlideshowController(
     private fun showPhotoAt(index: Int, crossfade: Boolean) {
         val file = photos.getOrNull(index) ?: return
         val gen = ++loadGeneration
+        val dm = context.resources.displayMetrics
+        val reqW = maxOf(bgImage.width, dm.widthPixels).coerceAtLeast(1)
+        val reqH = maxOf(bgImage.height, dm.heightPixels).coerceAtLeast(1)
         executor.execute {
-            val bmp = decodeScaled(file) ?: return@execute
+            val bmp = decodeScaled(file, reqW, reqH) ?: return@execute
             val headerLum = WallpaperReadability.sampleHeaderLuminance(bmp)
             mainHandler.post {
                 if (!active || gen != loadGeneration) {
@@ -161,21 +200,20 @@ class SlideshowController(
                     val prev = currentBitmap
                     currentBitmap = bmp
                     bgImage.animate().cancel()
+                    bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
+                    bgImage.scaleX = 1f
+                    bgImage.scaleY = 1f
+                    bgImage.translationX = 0f
+                    bgImage.translationY = 0f
                     bgImage.setImageBitmap(bmp)
                     if (UiMotion.reducedMotion) {
                         bgImage.alpha = 1f
-                        bgImage.scaleX = 1f
-                        bgImage.scaleY = 1f
                     } else {
                         bgImage.alpha = 0f
-                        bgImage.scaleX = 1.015f
-                        bgImage.scaleY = 1.015f
                         bgImage.animate()
                             .alpha(1f)
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .setDuration(420L)
-                            .setInterpolator(android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f))
+                            .setDuration(320L)
+                            .setInterpolator(UiMotion.EASE_OUT)
                             .start()
                     }
                     if (prev != null && prev !== bmp) recycleBitmap(prev)
@@ -183,27 +221,31 @@ class SlideshowController(
                     bgImageNext.animate().cancel()
                     recycleBitmap(transitionBitmap)
                     transitionBitmap = bmp
+                    bgImageNext.scaleType = ImageView.ScaleType.CENTER_CROP
+                    bgImageNext.scaleX = 1f
+                    bgImageNext.scaleY = 1f
+                    bgImageNext.translationX = 0f
+                    bgImageNext.translationY = 0f
                     bgImageNext.setImageBitmap(bmp)
                     bgImageNext.alpha = 0f
-                    bgImageNext.scaleX = 1.018f
-                    bgImageNext.scaleY = 1.018f
                     bgImageNext.visibility = View.VISIBLE
                     bgImageNext.animate()
                         .alpha(1f)
-                        .scaleX(1f)
-                        .scaleY(1f)
                         .setDuration(CROSSFADE_MS)
-                        .setInterpolator(android.view.animation.PathInterpolator(0.25f, 0.9f, 0.3f, 1f))
+                        .setInterpolator(UiMotion.EASE_OUT)
                         .withEndAction {
                             if (!active || gen != loadGeneration) return@withEndAction
                             val prev = currentBitmap
                             currentBitmap = bmp
                             transitionBitmap = null
+                            bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
+                            bgImage.scaleX = 1f
+                            bgImage.scaleY = 1f
+                            bgImage.translationX = 0f
+                            bgImage.translationY = 0f
                             bgImage.setImageBitmap(bmp)
                             bgImageNext.visibility = View.GONE
                             bgImageNext.alpha = 0f
-                            bgImageNext.scaleX = 1f
-                            bgImageNext.scaleY = 1f
                             bgImageNext.setImageDrawable(null)
                             if (prev != null && prev !== bmp) recycleBitmap(prev)
                         }
@@ -213,13 +255,33 @@ class SlideshowController(
         }
     }
 
-    private fun decodeScaled(file: File): Bitmap? {
+    private fun decodeScaled(file: File, reqW: Int, reqH: Int): Bitmap? {
         if (!file.exists()) return null
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.RGB_565
-            inSampleSize = 2 // 1920x1080 sur dalle UI TV (~4 Mo au lieu de ~16 Mo)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val sampleSize = SlideshowMath.calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
+        val preferredConfig = if (SlideshowMath.shouldUseHighBitDepth(FlavorConfig.ENABLE_OLED_FEATURES)) {
+            Bitmap.Config.ARGB_8888
+        } else {
+            Bitmap.Config.RGB_565
         }
-        return runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = preferredConfig
+            inSampleSize = sampleSize
+        }
+        return try {
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (_: OutOfMemoryError) {
+            val fallbackOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+                inSampleSize = (sampleSize * 2).coerceAtLeast(2)
+            }
+            runCatching { BitmapFactory.decodeFile(file.absolutePath, fallbackOpts) }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun recycleBitmap(bmp: Bitmap?) {

@@ -127,6 +127,13 @@ object OledProtectionMath {
         )
     }
 
+    /**
+     * Retourne true si la respiration/dérive (bgScale/bgShift) doit s'appliquer au fond.
+     * Jamais sur les photos importées/diaporama afin de figer strictement scale/bounds en CENTER_CROP.
+     */
+    fun shouldApplyBackgroundTransform(bgAnimated: Boolean, isPhotoMode: Boolean): Boolean =
+        bgAnimated && !isPhotoMode
+
     private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
         if (edge1 <= edge0) return if (x >= edge1) 1f else 0f
         val u = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
@@ -161,6 +168,7 @@ class OledProtectionController(
     private var hostStarted = false
     private var homeVisible = true
     private var bgAnimated = true
+    private var isPhotoMode = false
     private var protectionEnabled = oledFeaturesEnabled
     private var performanceMode = false
     private var startUptimeMs = 0L
@@ -193,15 +201,17 @@ class OledProtectionController(
             ambientBreathing.visibility = View.GONE
             oledDimVeil.visibility = View.GONE
         }
-        ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection)
-        if (!activeProtection) {
-            homeContainer.translationX = 0f
-            homeContainer.translationY = 0f
-            hintsBar.translationX = 0f
-            hintsBar.translationY = 0f
+        ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection && !isPhotoMode)
+        if (!activeProtection || isPhotoMode) {
+            if (!activeProtection) {
+                homeContainer.translationX = 0f
+                homeContainer.translationY = 0f
+                hintsBar.translationX = 0f
+                hintsBar.translationY = 0f
+            }
             resetTransform(bgImage)
             resetTransform(bgImageNext)
-            if (pureModeActive && !manualPureMode) {
+            if (!activeProtection && pureModeActive && !manualPureMode) {
                 exitPureModeSmoothly()
             }
         }
@@ -242,7 +252,11 @@ class OledProtectionController(
             ambientBreathing.visibility = View.GONE
             oledDimVeil.visibility = View.GONE
         }
-        ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection)
+        ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection && !isPhotoMode)
+        if (isPhotoMode) {
+            resetTransform(bgImage)
+            resetTransform(bgImageNext)
+        }
         if (activeProtection) {
             if (!running) {
                 running = true
@@ -278,9 +292,22 @@ class OledProtectionController(
         if (running) applyFrame()
     }
 
+    fun setPhotoMode(photoMode: Boolean) {
+        if (isPhotoMode == photoMode) return
+        isPhotoMode = photoMode
+        if (photoMode) {
+            ambientBreathing.setBreathingEnabled(false)
+            resetTransform(bgImage)
+            resetTransform(bgImageNext)
+        } else {
+            val activeProtection = oledFeaturesEnabled && protectionEnabled && !performanceMode
+            ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection)
+        }
+    }
+
     fun setBackgroundAnimated(enabled: Boolean) {
         bgAnimated = enabled
-        val effective = enabled && oledFeaturesEnabled && protectionEnabled && !performanceMode
+        val effective = enabled && oledFeaturesEnabled && protectionEnabled && !performanceMode && !isPhotoMode
         ambientBreathing.setBreathingEnabled(effective)
         if (!effective) {
             resetTransform(bgImage)
@@ -431,8 +458,8 @@ class OledProtectionController(
         hintsBar.translationX = uiTx
         hintsBar.translationY = uiTy
 
-        // 2. Respiration / dérive subtile du fond (et du diaporama photo en mode pur)
-        if (bgAnimated || state.isPureMode) {
+        // 2. Respiration / dérive subtile du fond (jamais sur les photos importées / diaporama)
+        if (OledProtectionMath.shouldApplyBackgroundTransform(bgAnimated, isPhotoMode)) {
             val tx = state.bgShiftXDp * density
             val ty = state.bgShiftYDp * density
             bgImage.scaleX = state.bgScale
@@ -443,9 +470,10 @@ class OledProtectionController(
             bgImageNext.scaleY = state.bgScale
             bgImageNext.translationX = tx
             bgImageNext.translationY = ty
-            if (bgAnimated) {
-                ambientBreathing.updatePhase(elapsedSec)
-            }
+            ambientBreathing.updatePhase(elapsedSec)
+        } else {
+            resetTransform(bgImage)
+            resetTransform(bgImageNext)
         }
 
         // 3. Transition automatique à 5 minutes d'inactivité vers le mode Fond pur / Diaporama

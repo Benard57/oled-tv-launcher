@@ -47,11 +47,48 @@
     .err { color: #fca5a5; }
     button.primary { width: 100%; padding: 14px; border: 0; border-radius: 14px; font: 600 16px inherit;
         background: #f4f5f7; color: #05050b; cursor: pointer; }
-    button.primary:disabled { opacity: .35; }
+    button.primary:disabled { opacity: .35; cursor: default; }
+    .send-slot { height: 52px; display: flex; align-items: center; justify-content: center; width: 100%; }
+    button.send-btn {
+        position: relative; width: 100%; height: 50px; padding: 0 16px; border: 0; border-radius: 14px;
+        overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        background-color: #f4f5f7; color: #05050b; font: 600 16px inherit; cursor: pointer;
+        transition: height 280ms cubic-bezier(0.23, 1, 0.32, 1),
+                    border-radius 280ms cubic-bezier(0.23, 1, 0.32, 1),
+                    background-color 240ms cubic-bezier(0.23, 1, 0.32, 1),
+                    color 200ms cubic-bezier(0.23, 1, 0.32, 1),
+                    transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
+                    opacity 180ms ease;
+    }
+    button.send-btn:active:not(:disabled) { transform: scale(0.97); }
+    button.send-btn.is-uploading:disabled, button.send-btn.is-done:disabled { opacity: 1; }
+    button.send-btn .send-progress {
+        position: absolute; inset: 0;
+        background: linear-gradient(90deg, #16a34a, #22c55e, #4ade80);
+        transform-origin: left center; transform: scaleX(0); opacity: 0;
+        transition: transform 140ms linear, opacity 180ms ease;
+    }
+    button.send-btn .send-label {
+        position: relative; z-index: 1; white-space: nowrap;
+        transition: opacity 180ms ease, transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    button.send-btn.is-uploading {
+        height: 12px; border-radius: 999px; background-color: rgba(255,255,255,.14); pointer-events: none;
+    }
+    button.send-btn.is-uploading .send-label { opacity: 0; transform: scale(0.92); }
+    button.send-btn.is-uploading .send-progress { opacity: 1; }
+    button.send-btn.is-done {
+        height: 50px; border-radius: 14px; background-color: #22c55e; color: #052e16; pointer-events: none;
+    }
+    button.send-btn.is-done .send-progress { opacity: 0; }
+    button.send-btn.is-done .send-label { opacity: 1; transform: scale(1); }
+    @media (prefers-reduced-motion: reduce) {
+        button.send-btn, button.send-btn .send-progress, button.send-btn .send-label {
+            transition-duration: 0.01ms !important;
+        }
+    }
     button.ghost { width: 100%; padding: 11px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 12px;
         background: rgba(255,255,255,.06); color: #f4f5f7; font: 600 14px inherit; cursor: pointer; }
-    .bar { height: 6px; margin-top: 12px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; visibility: hidden; }
-    .bar div { height: 100%; width: 0; background: linear-gradient(90deg, #6366f1, #a855f7); transition: width .15s; }
     .search-row { display: flex; gap: 8px; }
     input[type="text"] { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.16);
         background: rgba(0,0,0,.35); color: #f4f5f7; font: 15px inherit; outline: none; }
@@ -99,8 +136,12 @@
             <input id="photo-file" type="file" accept="image/*" multiple hidden>
         </label>
         <div class="info" id="photo-info">Les photos sont adaptées en 4K et ajoutées au diaporama.</div>
-        <button class="primary" id="photo-send" disabled type="button">Envoyer sur la TV</button>
-        <div class="bar" id="photo-bar"><div id="photo-fill"></div></div>
+        <div class="send-slot">
+            <button class="primary send-btn" id="photo-send" disabled type="button">
+                <span class="send-progress" id="photo-fill" aria-hidden="true"></span>
+                <span class="send-label" id="photo-send-label">Envoyer sur la TV</span>
+            </button>
+        </div>
     </section>
 
     <!-- Onglet Musique -->
@@ -125,8 +166,12 @@
             <input id="audio-file" type="file" accept="audio/*,.mp3,.ogg,.m4a,.wav,.flac,.aac,.opus" multiple hidden>
         </label>
         <div class="info" id="audio-info">Les pistes sont ajoutées à la playlist d'ambiance du launcher.</div>
-        <button class="primary" id="audio-send" disabled type="button">Envoyer la musique</button>
-        <div class="bar" id="audio-bar"><div id="audio-fill"></div></div>
+        <div class="send-slot">
+            <button class="primary send-btn" id="audio-send" disabled type="button">
+                <span class="send-progress" id="audio-fill" aria-hidden="true"></span>
+                <span class="send-label" id="audio-send-label">Envoyer la musique</span>
+            </button>
+        </div>
     </section>
 
     <!-- Onglet Météo -->
@@ -226,6 +271,60 @@
     updateSeasonChips();
     refreshStatus();
 
+    function createMorphButton(btn, labelEl, fillEl) {
+        var doneTimer = null;
+        var resetTimer = null;
+
+        function cancelPendingReset() {
+            if (doneTimer) { clearTimeout(doneTimer); doneTimer = null; }
+            if (resetTimer) { clearTimeout(resetTimer); resetTimer = null; }
+        }
+
+        return {
+            setLabel: function (text) {
+                labelEl.textContent = text;
+            },
+            cancelPendingReset: cancelPendingReset,
+            startUpload: function () {
+                cancelPendingReset();
+                btn.disabled = true;
+                btn.classList.remove('is-done');
+                fillEl.style.transform = 'scaleX(0)';
+                void btn.offsetWidth;
+                btn.classList.add('is-uploading');
+            },
+            setProgress: function (ratio) {
+                var clamped = Math.max(0, Math.min(1, ratio));
+                fillEl.style.transform = 'scaleX(' + clamped.toFixed(4) + ')';
+            },
+            complete: function (idleText, onAfterReset) {
+                cancelPendingReset();
+                fillEl.style.transform = 'scaleX(1)';
+                doneTimer = setTimeout(function () {
+                    doneTimer = null;
+                    btn.classList.remove('is-uploading');
+                    labelEl.textContent = 'Envoyé ✓';
+                    btn.classList.add('is-done');
+                    resetTimer = setTimeout(function () {
+                        resetTimer = null;
+                        btn.classList.remove('is-done');
+                        fillEl.style.transform = 'scaleX(0)';
+                        labelEl.textContent = idleText;
+                        btn.disabled = false;
+                        if (onAfterReset) onAfterReset();
+                    }, 2500);
+                }, 180);
+            },
+            fail: function (retryText) {
+                cancelPendingReset();
+                btn.classList.remove('is-uploading', 'is-done');
+                fillEl.style.transform = 'scaleX(0)';
+                labelEl.textContent = retryText;
+                btn.disabled = false;
+            }
+        };
+    }
+
     // --- Photos ---
     var photoFiles = [];
     var photoInput = document.getElementById('photo-file');
@@ -233,12 +332,18 @@
     var photoPill = document.getElementById('photo-pill');
     var photoInfo = document.getElementById('photo-info');
     var photoSend = document.getElementById('photo-send');
-    var photoBar = document.getElementById('photo-bar');
-    var photoFill = document.getElementById('photo-fill');
+    var photoMorph = createMorphButton(
+        photoSend,
+        document.getElementById('photo-send-label'),
+        document.getElementById('photo-fill')
+    );
 
     photoInput.addEventListener('change', function () {
         photoFiles = photoInput.files ? Array.prototype.slice.call(photoInput.files) : [];
         if (!photoFiles.length) return;
+        photoMorph.cancelPendingReset();
+        photoSend.classList.remove('is-uploading', 'is-done');
+        document.getElementById('photo-fill').style.transform = 'scaleX(0)';
         photoPick.style.backgroundImage = 'url(' + URL.createObjectURL(photoFiles[0]) + ')';
         photoPick.classList.add('has');
         photoPill.textContent = photoFiles.length > 1 ? (photoFiles.length + ' photos') : '1 photo';
@@ -246,40 +351,47 @@
         photoInfo.innerHTML = '<b>' + (photoFiles.length === 1 ? esc(photoFiles[0].name) : photoFiles.length + ' photos') +
             '</b> · ' + mb + ' · <span class="hint4k">adaptation 4K</span>';
         photoSend.disabled = false;
-        photoSend.textContent = photoFiles.length > 1 ? ('Envoyer ' + photoFiles.length + ' photos') : 'Envoyer sur la TV';
+        photoMorph.setLabel(photoFiles.length > 1 ? ('Envoyer ' + photoFiles.length + ' photos') : 'Envoyer sur la TV');
     });
 
     photoSend.addEventListener('click', function () {
         if (!photoFiles.length) return;
-        photoSend.disabled = true;
-        photoBar.style.visibility = 'visible';
+        photoMorph.startUpload();
         sendPhoto(0);
     });
 
     function sendPhoto(idx) {
         if (idx >= photoFiles.length) {
             photoInfo.innerHTML = '<span class="ok-msg">✓ ' + photoFiles.length + ' photo(s) envoyée(s) sur la TV !</span>';
-            photoSend.textContent = 'Envoyer d’autres photos';
-            photoSend.disabled = false;
-            photoFill.style.width = '100%';
+            photoMorph.complete('Envoyer d’autres photos');
             setTimeout(refreshStatus, 1200);
             return;
         }
         var f = photoFiles[idx], total = photoFiles.length;
-        photoSend.textContent = total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total + '…') : 'Envoi…';
+        photoInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… 0 %';
         var xhr = new XMLHttpRequest();
         xhr.open('POST', base + '/upload');
         xhr.setRequestHeader('Content-Type', f.type || 'image/jpeg');
         xhr.setRequestHeader('X-Photo-Index', String(idx + 1));
         xhr.setRequestHeader('X-Photo-Total', String(total));
         xhr.upload.onprogress = function (e) {
-            if (e.lengthComputable) photoFill.style.width = Math.round(((idx + e.loaded / e.total) / total) * 100) + '%';
+            if (e.lengthComputable) {
+                var ratio = (idx + e.loaded / e.total) / total;
+                photoMorph.setProgress(ratio);
+                photoInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… ' + Math.round(ratio * 100) + ' %';
+            }
         };
         xhr.onload = function () {
             if (xhr.status === 200) sendPhoto(idx + 1);
-            else { photoInfo.innerHTML = '<span class="err">' + esc(xhr.responseText || ('Erreur ' + xhr.status)) + '</span>'; photoSend.disabled = false; photoSend.textContent = 'Réessayer'; }
+            else {
+                photoInfo.innerHTML = '<span class="err">' + esc(xhr.responseText || ('Erreur ' + xhr.status)) + '</span>';
+                photoMorph.fail('Réessayer');
+            }
         };
-        xhr.onerror = function () { photoInfo.innerHTML = '<span class="err">Connexion perdue.</span>'; photoSend.disabled = false; photoSend.textContent = 'Réessayer'; };
+        xhr.onerror = function () {
+            photoInfo.innerHTML = '<span class="err">Connexion perdue.</span>';
+            photoMorph.fail('Réessayer');
+        };
         xhr.send(f);
     }
 
@@ -291,25 +403,30 @@
     var audioPill = document.getElementById('audio-pill');
     var audioInfo = document.getElementById('audio-info');
     var audioSend = document.getElementById('audio-send');
-    var audioBar = document.getElementById('audio-bar');
-    var audioFill = document.getElementById('audio-fill');
+    var audioMorph = createMorphButton(
+        audioSend,
+        document.getElementById('audio-send-label'),
+        document.getElementById('audio-fill')
+    );
 
     audioInput.addEventListener('change', function () {
         audioFiles = audioInput.files ? Array.prototype.slice.call(audioInput.files) : [];
         if (!audioFiles.length) return;
+        audioMorph.cancelPendingReset();
+        audioSend.classList.remove('is-uploading', 'is-done');
+        document.getElementById('audio-fill').style.transform = 'scaleX(0)';
         audioPick.classList.add('audio-has');
         audioLabel.textContent = audioFiles.length === 1 ? audioFiles[0].name : (audioFiles.length + ' fichiers audio sélectionnés');
         audioPill.textContent = audioFiles.length + ' piste(s)';
         var mb = (audioFiles.reduce(function (a, f) { return a + f.size; }, 0) / 1048576).toFixed(1) + ' Mo';
         audioInfo.innerHTML = '<b>' + audioFiles.length + ' piste(s)</b> · ' + mb;
         audioSend.disabled = false;
-        audioSend.textContent = audioFiles.length > 1 ? ('Envoyer ' + audioFiles.length + ' pistes') : 'Envoyer la musique';
+        audioMorph.setLabel(audioFiles.length > 1 ? ('Envoyer ' + audioFiles.length + ' pistes') : 'Envoyer la musique');
     });
 
     audioSend.addEventListener('click', function () {
         if (!audioFiles.length) return;
-        audioSend.disabled = true;
-        audioBar.style.visibility = 'visible';
+        audioMorph.startUpload();
         sendAudio(0);
     });
 
@@ -317,14 +434,12 @@
         if (idx >= audioFiles.length) {
             var targetLabel = seasonLabels[selectedAudioSeason] || 'Toutes saisons';
             audioInfo.innerHTML = '<span class="ok-msg">✓ ' + audioFiles.length + ' piste(s) ajoutée(s) à la playlist ' + esc(targetLabel) + ' !</span>';
-            audioSend.textContent = 'Envoyer d’autres pistes';
-            audioSend.disabled = false;
-            audioFill.style.width = '100%';
+            audioMorph.complete('Envoyer d’autres pistes');
             setTimeout(refreshStatus, 1000);
             return;
         }
         var f = audioFiles[idx], total = audioFiles.length;
-        audioSend.textContent = total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total + '…') : 'Envoi…';
+        audioInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… 0 %';
         var xhr = new XMLHttpRequest();
         xhr.open('POST', base + '/upload-audio');
         xhr.setRequestHeader('Content-Type', f.type || 'audio/mpeg');
@@ -333,13 +448,23 @@
         xhr.setRequestHeader('X-File-Index', String(idx + 1));
         xhr.setRequestHeader('X-File-Total', String(total));
         xhr.upload.onprogress = function (e) {
-            if (e.lengthComputable) audioFill.style.width = Math.round(((idx + e.loaded / e.total) / total) * 100) + '%';
+            if (e.lengthComputable) {
+                var ratio = (idx + e.loaded / e.total) / total;
+                audioMorph.setProgress(ratio);
+                audioInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… ' + Math.round(ratio * 100) + ' %';
+            }
         };
         xhr.onload = function () {
             if (xhr.status === 200) sendAudio(idx + 1);
-            else { audioInfo.innerHTML = '<span class="err">' + esc(xhr.responseText || ('Erreur ' + xhr.status)) + '</span>'; audioSend.disabled = false; audioSend.textContent = 'Réessayer'; }
+            else {
+                audioInfo.innerHTML = '<span class="err">' + esc(xhr.responseText || ('Erreur ' + xhr.status)) + '</span>';
+                audioMorph.fail('Réessayer');
+            }
         };
-        xhr.onerror = function () { audioInfo.innerHTML = '<span class="err">Connexion perdue.</span>'; audioSend.disabled = false; audioSend.textContent = 'Réessayer'; };
+        xhr.onerror = function () {
+            audioInfo.innerHTML = '<span class="err">Connexion perdue.</span>';
+            audioMorph.fail('Réessayer');
+        };
         xhr.send(f);
     }
 

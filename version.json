@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "2.3.1",
-  "changelog": "Correctifs v2.3.1 : clipping strict du panneau Paramètres, chargement météo fiable au lancement, isolation stricte tv/oled, focus accueil et Mode Performance renforcés.",
+  "versionCode": 18,
+  "versionName": "2.4.0",
+  "changelog": "Polissage v2.4.0 : focus tuiles et scroll Paramètres ultra-fluides, réglages in-place sans flash (paliers 5 s à 5 min + flèches bornées), fix redimensionnement photo en mode Fond pur OLED, décodage photo dynamique (ARGB_8888 sur OLED) et bouton Envoyer animé sur le portail QR mobile.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

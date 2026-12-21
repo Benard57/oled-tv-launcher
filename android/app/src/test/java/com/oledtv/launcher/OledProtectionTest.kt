@@ -52,14 +52,56 @@ class OledProtectionTest {
 
     @Test
     fun slideshowIntervalFormattingAndStepping() {
+        assertEquals("5 s", SlideshowMath.formatInterval(5))
+        assertEquals("10 s", SlideshowMath.formatInterval(10))
         assertEquals("15 s", SlideshowMath.formatInterval(15))
         assertEquals("30 s", SlideshowMath.formatInterval(30))
         assertEquals("1 min", SlideshowMath.formatInterval(60))
         assertEquals("5 min", SlideshowMath.formatInterval(300))
 
-        assertEquals(15, SlideshowMath.stepInterval(15, -1, wrap = false))
+        assertEquals(5, SlideshowMath.stepInterval(5, -1, wrap = false))
+        assertEquals(10, SlideshowMath.stepInterval(5, 1, wrap = false))
+        assertEquals(15, SlideshowMath.stepInterval(10, 1, wrap = false))
         assertEquals(60, SlideshowMath.stepInterval(30, 1, wrap = false))
-        assertEquals(15, SlideshowMath.stepInterval(300, 1, wrap = true))
+        assertEquals(300, SlideshowMath.stepInterval(300, 1, wrap = false))
+        assertEquals(5, SlideshowMath.stepInterval(300, 1, wrap = true))
+        assertEquals(300, SlideshowMath.stepInterval(5, -1, wrap = true))
+
+        assertFalse(SlideshowMath.canDecrement(5))
+        assertTrue(SlideshowMath.canIncrement(5))
+        assertTrue(SlideshowMath.canDecrement(30))
+        assertTrue(SlideshowMath.canIncrement(30))
+        assertTrue(SlideshowMath.canDecrement(300))
+        assertFalse(SlideshowMath.canIncrement(300))
+
+        assertEquals(false to true, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 10))
+        assertEquals(true to true, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 20))
+        assertEquals(true to false, SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, 50))
+        assertEquals(false to true, SlideshowMath.arrowBounds(LauncherPrefs.OLED_PURE_DELAYS_SEC, 120))
+        assertEquals(true to false, SlideshowMath.arrowBounds(LauncherPrefs.OLED_PURE_DELAYS_SEC, 0))
+    }
+
+    @Test
+    fun dynamicInSampleSizeNeverDownscalesBelowScreen() {
+        assertEquals(1, SlideshowMath.calculateInSampleSize(3840, 2160, 3840, 2160))
+        assertEquals(2, SlideshowMath.calculateInSampleSize(3840, 2160, 1920, 1080))
+        assertEquals(1, SlideshowMath.calculateInSampleSize(1920, 1080, 1920, 1080))
+        assertEquals(1, SlideshowMath.calculateInSampleSize(1920, 1080, 3840, 2160))
+        assertEquals(1, SlideshowMath.calculateInSampleSize(2560, 1440, 1920, 1080))
+        assertEquals(2, SlideshowMath.calculateInSampleSize(7680, 4320, 3840, 2160))
+        assertEquals(4, SlideshowMath.calculateInSampleSize(7680, 4320, 1920, 1080))
+        assertEquals(1, SlideshowMath.calculateInSampleSize(0, 0, 1920, 1080))
+
+        assertTrue(SlideshowMath.shouldUseHighBitDepth(true))
+        assertFalse(SlideshowMath.shouldUseHighBitDepth(false))
+    }
+
+    @Test
+    fun photoModeDisablesBackgroundTransformForPureModeStability() {
+        assertTrue(OledProtectionMath.shouldApplyBackgroundTransform(bgAnimated = true, isPhotoMode = false))
+        assertFalse(OledProtectionMath.shouldApplyBackgroundTransform(bgAnimated = true, isPhotoMode = true))
+        assertFalse(OledProtectionMath.shouldApplyBackgroundTransform(bgAnimated = false, isPhotoMode = false))
+        assertFalse(OledProtectionMath.shouldApplyBackgroundTransform(bgAnimated = false, isPhotoMode = true))
     }
 
     @Test

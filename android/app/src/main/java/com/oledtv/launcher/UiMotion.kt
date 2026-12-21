@@ -3,13 +3,17 @@ package com.oledtv.launcher
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.util.AttributeSet
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
+import android.widget.ScrollView
 import kotlin.math.abs
-import kotlin.math.pow
 
 /**
  * Micro-interactions composite-only (translation, scale, rotation, alpha) calibrées pour Android TV :
@@ -26,6 +30,8 @@ object UiMotion {
 
     val EASE_OUT = PathInterpolator(0.23f, 1f, 0.32f, 1f)
     val EASE_IN_OUT = PathInterpolator(0.77f, 0f, 0.175f, 1f)
+    val FAST_OUT_SLOW_IN = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+    val DECELERATE = DecelerateInterpolator(1.6f)
     val SPRING_SOFT = OvershootInterpolator(1.6f)
     val SPRING_SQUISH = OvershootInterpolator(2.1f)
 
@@ -132,48 +138,32 @@ object UiMotion {
     }
 
     /**
-     * Applique un focus magnétique avec légère inclinaison dynamique en fonction de la vitesse D-pad.
+     * Applique un focus propre sans overshoot ni secouement, accéléré GPU via withLayer().
      */
     fun animateTileFocus(
         tileBox: View,
         hasFocus: Boolean,
-        direction: Int,
-        velocity: Float,
-        density: Float
+        direction: Int = 0,
+        velocity: Float = 0f,
+        density: Float = 1f
     ) {
         tileBox.animate().cancel()
+        tileBox.rotation = 0f
+        tileBox.translationX = 0f
+        tileBox.translationY = 0f
+        val targetScale = if (hasFocus) 1.04f else 1f
         if (reducedMotion) {
-            val scale = if (hasFocus) 1.045f else 1f
-            tileBox.scaleX = scale
-            tileBox.scaleY = scale
-            tileBox.rotation = 0f
-            tileBox.translationX = 0f
+            tileBox.scaleX = targetScale
+            tileBox.scaleY = targetScale
             return
         }
-        if (hasFocus) {
-            val (tiltDeg, shiftDp) = computeMagneticTilt(direction, velocity)
-            if (abs(tiltDeg) > 0.05f) {
-                tileBox.rotation = tiltDeg
-                tileBox.translationX = shiftDp * density
-            }
-            tileBox.animate()
-                .scaleX(1.055f)
-                .scaleY(1.055f)
-                .rotation(0f)
-                .translationX(0f)
-                .setDuration(if (velocity > 0.1f) 210L else 140L)
-                .setInterpolator(if (velocity > 0.1f) SPRING_SOFT else EASE_OUT)
-                .start()
-        } else {
-            tileBox.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .rotation(0f)
-                .translationX(0f)
-                .setDuration(130L)
-                .setInterpolator(EASE_OUT)
-                .start()
-        }
+        tileBox.animate()
+            .scaleX(targetScale)
+            .scaleY(targetScale)
+            .setDuration(if (hasFocus) 140L else 120L)
+            .setInterpolator(FAST_OUT_SLOW_IN)
+            .withLayer()
+            .start()
     }
 
     /**
@@ -204,15 +194,21 @@ object UiMotion {
             focused -> 0x330B0E14
             else -> 0x26FFFFFF
         }
-        track.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = trackH * 0.5f
-            setColor(trackColor)
-            setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
-        }
-        thumb.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.WHITE)
+        val trackDrawable = ((track.background as? GradientDrawable)?.mutate() as? GradientDrawable)
+            ?: GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = trackH * 0.5f
+                track.background = this
+            }
+        trackDrawable.setColor(trackColor)
+        trackDrawable.setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+        track.invalidate()
+
+        if (thumb.background !is GradientDrawable) {
+            thumb.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
         }
 
         thumb.animate().cancel()
@@ -238,17 +234,14 @@ object UiMotion {
     }
 
     /**
-     * Anime l'indicateur vertical glissant dans les réglages avec étirement organique :
-     * le bord avant part en premier, le bord arrière rattrape.
+     * Anime l'indicateur vertical glissant dans les réglages avec une transition décélérée propre.
      */
     class SlidingIndicatorController(private val indicator: View) {
         private var currentTop = -1f
         private var currentBottom = -1f
-        private var animator: ValueAnimator? = null
 
         fun reset() {
-            animator?.cancel()
-            animator = null
+            indicator.animate().cancel()
             currentTop = -1f
             currentBottom = -1f
             indicator.visibility = View.INVISIBLE
@@ -260,54 +253,49 @@ object UiMotion {
             val targetBottom = (targetView.bottom - inset).coerceAtLeast(targetTop + 12f)
             val baseHeight = indicator.height.takeIf { it > 0 }?.toFloat()
                 ?: (28f * indicator.resources.displayMetrics.density)
+            val targetH = (targetBottom - targetTop).coerceAtLeast(6f)
+            val targetScaleY = targetH / baseHeight
+
+            indicator.animate().cancel()
+            indicator.pivotY = 0f
 
             if (reducedMotion || currentTop < 0f || currentBottom <= currentTop) {
-                animator?.cancel()
-                animator = null
                 currentTop = targetTop
                 currentBottom = targetBottom
                 indicator.visibility = View.VISIBLE
                 indicator.alpha = 1f
-                applyBounds(currentTop, currentBottom, baseHeight)
+                indicator.translationY = targetTop
+                indicator.scaleY = targetScaleY
                 return
             }
 
-            val startTop = currentTop
-            val startBottom = currentBottom
-            val movingDown = targetTop >= startTop
-            animator?.cancel()
+            currentTop = targetTop
+            currentBottom = targetBottom
             indicator.visibility = View.VISIBLE
-            animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 210L
-                addUpdateListener { anim ->
-                    val p = anim.animatedValue as Float
-                    // Bord avant rapide (p^0.52), bord arrière élastique qui rattrape (p^1.38)
-                    val lead = p.pow(0.52f)
-                    val trail = p.pow(1.38f)
-                    val topP = if (movingDown) trail else lead
-                    val bottomP = if (movingDown) lead else trail
-                    val curT = startTop + (targetTop - startTop) * topP
-                    val curB = startBottom + (targetBottom - startBottom) * bottomP
-                    currentTop = curT
-                    currentBottom = curB
-                    applyBounds(curT, curB, baseHeight)
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        currentTop = targetTop
-                        currentBottom = targetBottom
-                        applyBounds(targetTop, targetBottom, baseHeight)
-                    }
-                })
-                start()
-            }
-        }
-
-        private fun applyBounds(top: Float, bottom: Float, baseHeight: Float) {
-            val h = (bottom - top).coerceAtLeast(6f)
-            indicator.pivotY = 0f
-            indicator.translationY = top
-            indicator.scaleY = h / baseHeight
+            indicator.alpha = 1f
+            indicator.animate()
+                .translationY(targetTop)
+                .scaleY(targetScaleY)
+                .setDuration(140L)
+                .setInterpolator(DECELERATE)
+                .withLayer()
+                .start()
         }
     }
+}
+
+/**
+ * ScrollView dédié aux paramètres : désactive le scroll automatique concurrent du système
+ * lors des changements de focus D-pad afin d'éviter toute saccade.
+ */
+class SmoothSettingsScrollView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : ScrollView(context, attrs, defStyleAttr) {
+    init {
+        isSmoothScrollingEnabled = false
+    }
+
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect?): Int = 0
 }
