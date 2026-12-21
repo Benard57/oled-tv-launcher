@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "2.4.0",
-  "changelog": "Polissage v2.4.0 : focus tuiles et scroll Paramètres ultra-fluides, réglages in-place sans flash (paliers 5 s à 5 min + flèches bornées), fix redimensionnement photo en mode Fond pur OLED, décodage photo dynamique (ARGB_8888 sur OLED) et bouton Envoyer animé sur le portail QR mobile.",
+  "versionCode": 19,
+  "versionName": "2.4.1",
+  "changelog": "Compatibilité Android 8.0+ (minSdk 26, ex: Philips 55POS901F) et correctif du scroll Paramètres sans saccade ni ghosting (scroll direct sans ObjectAnimator, verrouillage de SlidingIndicatorController pendant le scroll et pause légère de SeasonalOverlayView lorsque les réglages sont ouverts).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

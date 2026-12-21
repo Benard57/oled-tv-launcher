@@ -93,8 +93,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var lastFocusedHomeView: View? = null
 
     private lateinit var settingsFocusIndicator: UiMotion.SlidingIndicatorController
-    private var settingsScrollAnimator: android.animation.ObjectAnimator? = null
     private var pendingSettingsScrollRunnable: Runnable? = null
+    private var unlockSettingsIndicatorRunnable: Runnable? = null
+    private var activityResumed = false
     private var lastDpadNavTimeMs = 0L
     private var lastDpadDirection = 0
 
@@ -274,8 +275,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         applySeasonalOverlay()
-        b.seasonalOverlay.setHostActive(true)
+        updateSeasonalOverlayActive()
         oledProtection.start()
         slideshowController.resume()
         ambientMusic.onHostResume()
@@ -298,8 +300,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     override fun onPause() {
         super.onPause()
+        activityResumed = false
         pureModeConsumedKeyCode = null
-        b.seasonalOverlay.setHostActive(false)
+        updateSeasonalOverlayActive()
         oledProtection.stop()
         slideshowController.pause()
         ambientMusic.onHostPause()
@@ -307,10 +310,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     override fun onStop() {
         super.onStop()
+        activityResumed = false
         runCatching { unregisterReceiver(clockReceiver) }
         unregisterNetworkCallback()
         hdmiController.unregisterChangeListener()
-        b.seasonalOverlay.setHostActive(false)
+        updateSeasonalOverlayActive()
         oledProtection.stop()
         slideshowController.pause()
         ambientMusic.onHostStop()
@@ -344,6 +348,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         if (::ambientMusic.isInitialized) {
             ambientMusic.refreshFromPrefs(userInitiated = false)
         }
+    }
+
+    private fun updateSeasonalOverlayActive() {
+        b.seasonalOverlay.setHostActive(activityResumed && currentScreen != Screen.SETTINGS)
     }
 
     private fun applySeasonalOverlay() {
@@ -1038,20 +1046,25 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun cancelSettingsScrollMotion() {
-        pendingSettingsScrollRunnable?.let { b.settingsView.settingsScroll.removeCallbacks(it) }
+        val scroll = b.settingsView.settingsScroll
+        pendingSettingsScrollRunnable?.let { scroll.removeCallbacks(it) }
         pendingSettingsScrollRunnable = null
-        settingsScrollAnimator?.cancel()
-        settingsScrollAnimator = null
+        unlockSettingsIndicatorRunnable?.let { mainHandler.removeCallbacks(it) }
+        unlockSettingsIndicatorRunnable = null
+        settingsFocusIndicator.setScrollLocked(false)
     }
 
-    private fun scrollSettingsToRow(rowView: View, animate: Boolean = true) {
+    private fun scrollSettingsToRow(rowView: View) {
         val scroll = b.settingsView.settingsScroll
         pendingSettingsScrollRunnable?.let { scroll.removeCallbacks(it) }
         val r = Runnable {
             pendingSettingsScrollRunnable = null
             val h = scroll.height
-            val child = scroll.getChildAt(0) ?: return@Runnable
-            if (h <= 0) return@Runnable
+            val child = scroll.getChildAt(0)
+            if (h <= 0 || child == null) {
+                if (rowView.isFocused) settingsFocusIndicator.moveTo(rowView)
+                return@Runnable
+            }
             val maxScrollY = (child.height - h).coerceAtLeast(0)
             val pad = (24 * resources.displayMetrics.density).toInt()
             val listTop = b.settingsView.settingsList.top
@@ -1063,16 +1076,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 bottom > sy + h -> (bottom - h).coerceIn(0, maxScrollY)
                 else -> sy
             }
-            if (targetY == sy) return@Runnable
-            settingsScrollAnimator?.cancel()
-            if (!animate || UiMotion.reducedMotion) {
+            if (targetY != sy) {
+                settingsFocusIndicator.setScrollLocked(true)
                 scroll.scrollTo(0, targetY)
-            } else {
-                settingsScrollAnimator = android.animation.ObjectAnimator.ofInt(scroll, "scrollY", sy, targetY).apply {
-                    duration = 120L
-                    interpolator = UiMotion.DECELERATE
-                    start()
+                if (rowView.isFocused) {
+                    settingsFocusIndicator.moveTo(rowView, instant = true)
                 }
+                unlockSettingsIndicatorRunnable?.let { mainHandler.removeCallbacks(it) }
+                val unlock = Runnable {
+                    unlockSettingsIndicatorRunnable = null
+                    settingsFocusIndicator.setScrollLocked(false)
+                }
+                unlockSettingsIndicatorRunnable = unlock
+                mainHandler.postDelayed(unlock, 180L)
+            } else if (rowView.isFocused) {
+                settingsFocusIndicator.moveTo(rowView)
             }
         }
         pendingSettingsScrollRunnable = r
@@ -2230,12 +2248,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         row.root.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
                 currentSettingsFocusKey = key
-                b.settingsView.settingsList.post {
-                    if (row.root.isFocused) {
-                        settingsFocusIndicator.moveTo(row.root)
-                    }
-                }
-                scrollSettingsToRow(row.root, animate = true)
+                scrollSettingsToRow(row.root)
             }
             row.root.scaleX = 1f
             row.root.scaleY = 1f
@@ -3566,6 +3579,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         currentScreen = screen
         oledProtection.setHomeVisible(screen == Screen.HOME)
+        updateSeasonalOverlayActive()
         b.drawerView.drawerRoot.visibility = if (screen == Screen.DRAWER) View.VISIBLE else View.GONE
         b.settingsView.settingsRoot.visibility = if (screen == Screen.SETTINGS) View.VISIBLE else View.GONE
         b.importView.importRoot.visibility = if (screen == Screen.IMPORT) View.VISIBLE else View.GONE

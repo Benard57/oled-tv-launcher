@@ -239,15 +239,25 @@ object UiMotion {
     class SlidingIndicatorController(private val indicator: View) {
         private var currentTop = -1f
         private var currentBottom = -1f
+        var scrollLocked: Boolean = false
+            private set
+
+        fun setScrollLocked(locked: Boolean) {
+            scrollLocked = locked
+            if (locked) {
+                indicator.animate().cancel()
+            }
+        }
 
         fun reset() {
             indicator.animate().cancel()
+            scrollLocked = false
             currentTop = -1f
             currentBottom = -1f
             indicator.visibility = View.INVISIBLE
         }
 
-        fun moveTo(targetView: View) {
+        fun moveTo(targetView: View, instant: Boolean = false) {
             val inset = 6f * indicator.resources.displayMetrics.density
             val targetTop = targetView.top + inset
             val targetBottom = (targetView.bottom - inset).coerceAtLeast(targetTop + 12f)
@@ -259,7 +269,7 @@ object UiMotion {
             indicator.animate().cancel()
             indicator.pivotY = 0f
 
-            if (reducedMotion || currentTop < 0f || currentBottom <= currentTop) {
+            if (reducedMotion || scrollLocked || instant || currentTop < 0f || currentBottom <= currentTop) {
                 currentTop = targetTop
                 currentBottom = targetBottom
                 indicator.visibility = View.VISIBLE
