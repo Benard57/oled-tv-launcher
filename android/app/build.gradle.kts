@@ -20,8 +20,8 @@ android {
         applicationId = "com.oledtv.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "2.4.1"
+        versionCode = 20
+        versionName = "2.4.2"
     }
 
     flavorDimensions += "edition"

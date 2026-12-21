@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "2.4.1",
-  "changelog": "Compatibilité Android 8.0+ (minSdk 26, ex: Philips 55POS901F) et correctif du scroll Paramètres sans saccade ni ghosting (scroll direct sans ObjectAnimator, verrouillage de SlidingIndicatorController pendant le scroll et pause légère de SeasonalOverlayView lorsque les réglages sont ouverts).",
+  "versionCode": 20,
+  "versionName": "2.4.2",
+  "changelog": "Réactivation des animations météo et saisonnières (pluie, flocons) lorsque l'onglet Paramètres est ouvert, tout en conservant le scroll fluide sans saccade ni ghosting de la v2.4.1.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

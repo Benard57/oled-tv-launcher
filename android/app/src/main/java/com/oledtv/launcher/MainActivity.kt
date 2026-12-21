@@ -351,7 +351,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun updateSeasonalOverlayActive() {
-        b.seasonalOverlay.setHostActive(activityResumed && currentScreen != Screen.SETTINGS)
+        b.seasonalOverlay.setHostActive(activityResumed)
     }
 
     private fun applySeasonalOverlay() {
