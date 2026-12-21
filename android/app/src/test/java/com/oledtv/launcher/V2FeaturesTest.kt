@@ -176,6 +176,7 @@ class V2FeaturesTest {
             ambientMusicVolumePercent = 35,
             ambientMusicMode = AmbientMusicMath.MODE_SHUFFLE,
             ambientMusicTrackId = "raw:silent_night",
+            audioSource = LauncherPrefs.AUDIO_SOURCE_SPOTIFY,
             weatherCityKey = WeatherCities.KEY_CUSTOM,
             weatherCustomCityName = "Strasbourg",
             weatherCustomLat = 48.5734,
@@ -188,7 +189,9 @@ class V2FeaturesTest {
             onboardingCompleted = true
         )
 
-        val json = ConfigBackupSerializer.toJson(original, appVersion = "2.0.0", exportedAtMs = 1700000000000L)
+        val json = ConfigBackupSerializer.toJson(original, appVersion = "2.5.0", exportedAtMs = 1700000000000L)
+        assertFalse(json.contains("spotifyAccessToken"))
+        assertFalse(json.contains("spotifyRefreshToken"))
         val restored = ConfigBackupSerializer.fromJson(json).getOrThrow()
 
         val expected = if (FlavorConfig.ENABLE_OLED_FEATURES) {
@@ -205,9 +208,10 @@ class V2FeaturesTest {
         assertTrue(ConfigBackupSerializer.fromJson("[]").isFailure)
         assertTrue(ConfigBackupSerializer.fromJson("{\"bgMode\":").isFailure)
 
-        // Rétrocompatibilité v2.0.0 : sans le champ ambientMusicAutoSeasonal, défaut à true
+        // Rétrocompatibilité v2.0.0 : sans les champs récents, défauts sûrs (autoSeasonal=true, audioSource=local)
         val legacyRestored = ConfigBackupSerializer.fromJson("""{"bgMode":"aurora"}""").getOrThrow()
         assertTrue(legacyRestored.ambientMusicAutoSeasonal)
+        assertEquals(LauncherPrefs.AUDIO_SOURCE_LOCAL, legacyRestored.audioSource)
     }
 
     @Test

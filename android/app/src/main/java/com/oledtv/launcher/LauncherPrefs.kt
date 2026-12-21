@@ -15,6 +15,9 @@ class LauncherPrefs(context: Context) {
         const val SLIDESHOW_DIR = "slideshow_photos"
         const val AMBIENT_PLAYLIST_DIR = "ambient_playlist"
 
+        const val AUDIO_SOURCE_LOCAL = "local"
+        const val AUDIO_SOURCE_SPOTIFY = "spotify"
+
         const val DECOR_GARLAND = "garland"
         const val DECOR_OFF = "off"
 
@@ -164,6 +167,61 @@ class LauncherPrefs(context: Context) {
         set(value) {
             prefs.edit().putString("ambient_music_mode", AmbientMusicMath.normalizeMode(value)).apply()
         }
+
+    var audioSource: String
+        get() = SpotifyAuthMath.normalizeAudioSource(prefs.getString("audio_source", AUDIO_SOURCE_LOCAL))
+        set(value) {
+            prefs.edit().putString("audio_source", SpotifyAuthMath.normalizeAudioSource(value)).apply()
+        }
+
+    var spotifyClientId: String
+        get() = prefs.getString("spotify_client_id", "")?.trim().orEmpty()
+        set(value) {
+            val clean = value.trim()
+            if (clean.isEmpty()) {
+                prefs.edit().remove("spotify_client_id").apply()
+            } else {
+                prefs.edit().putString("spotify_client_id", clean).apply()
+            }
+        }
+
+    var spotifyAccessToken: String
+        get() = prefs.getString("spotify_access_token", "") ?: ""
+        set(value) {
+            if (value.isBlank()) prefs.edit().remove("spotify_access_token").apply()
+            else prefs.edit().putString("spotify_access_token", value).apply()
+        }
+
+    var spotifyRefreshToken: String
+        get() = prefs.getString("spotify_refresh_token", "") ?: ""
+        set(value) {
+            if (value.isBlank()) prefs.edit().remove("spotify_refresh_token").apply()
+            else prefs.edit().putString("spotify_refresh_token", value).apply()
+        }
+
+    var spotifyTokenExpiresAtMs: Long
+        get() = prefs.getLong("spotify_token_expires_at", 0L)
+        set(value) {
+            prefs.edit().putLong("spotify_token_expires_at", value).apply()
+        }
+
+    fun saveSpotifyTokens(accessToken: String, refreshToken: String?, expiresAtMs: Long) {
+        val ed = prefs.edit()
+            .putString("spotify_access_token", accessToken)
+            .putLong("spotify_token_expires_at", expiresAtMs)
+        if (!refreshToken.isNullOrBlank()) {
+            ed.putString("spotify_refresh_token", refreshToken)
+        }
+        ed.apply()
+    }
+
+    fun clearSpotifyTokens() {
+        prefs.edit()
+            .remove("spotify_access_token")
+            .remove("spotify_refresh_token")
+            .remove("spotify_token_expires_at")
+            .apply()
+    }
 
     var customAudioDisplayName: String?
         get() = prefs.getString("custom_ambient_audio_name", null)?.takeIf { it.isNotBlank() }

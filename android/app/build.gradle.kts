@@ -12,6 +12,18 @@ val keystoreProps = Properties().apply {
     }
 }
 
+val localPropsFile = rootProject.file("local.properties")
+val localProps = Properties().apply {
+    if (localPropsFile.exists()) {
+        localPropsFile.inputStream().use { load(it) }
+    }
+}
+val spotifyClientId: String = (
+    localProps.getProperty("SPOTIFY_CLIENT_ID")
+        ?: System.getenv("SPOTIFY_CLIENT_ID")
+        ?: ""
+    ).trim().replace("\"", "")
+
 android {
     namespace = "com.oledtv.launcher"
     compileSdk = 35
@@ -20,8 +32,9 @@ android {
         applicationId = "com.oledtv.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20
-        versionName = "2.4.2"
+        versionCode = 21
+        versionName = "2.5.0"
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyClientId\"")
     }
 
     flavorDimensions += "edition"

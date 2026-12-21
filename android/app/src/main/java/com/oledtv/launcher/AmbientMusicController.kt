@@ -651,14 +651,36 @@ class AmbientMusicController(
     private var autoStartRetryAttempt = 0
     private var fadeInStep = 0
     private var fadeInTargetPlayer: MediaPlayer? = null
+    private var suppressedBySpotify = false
     private val rng = Random(System.nanoTime())
+
+    private fun isLocalPlaybackSuppressed(): Boolean =
+        SpotifyAuthMath.shouldSuppressLocalMusic(prefs.audioSource, suppressedBySpotify)
+
+    fun setSuppressedBySpotify(suppressed: Boolean) {
+        if (suppressedBySpotify == suppressed) {
+            if (isLocalPlaybackSuppressed()) {
+                cancelAutoStartRetry()
+                pausePlayback()
+            }
+            return
+        }
+        suppressedBySpotify = suppressed
+        if (isLocalPlaybackSuppressed()) {
+            cancelAutoStartRetry()
+            releasePreparingPlayer()
+            pausePlayback()
+        } else {
+            syncPlayback(userInitiated = false)
+        }
+    }
 
     private val crossfadeRunnable = Runnable {
         beginAutomaticCrossfade()
     }
 
     private val autoStartRetryRunnable = Runnable {
-        if (hostActive && prefs.ambientMusicEnabled) {
+        if (hostActive && prefs.ambientMusicEnabled && !isLocalPlaybackSuppressed()) {
             syncPlayback(userInitiated = false)
         }
     }
@@ -828,7 +850,7 @@ class AmbientMusicController(
     }
 
     fun startIfEligible() {
-        if (!hostActive || !prefs.ambientMusicEnabled) return
+        if (!hostActive || !prefs.ambientMusicEnabled || isLocalPlaybackSuppressed()) return
         val isPlaying = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
         if (!isPlaying && preparingPlayer == null) {
             syncPlayback(userInitiated = false)
@@ -899,6 +921,12 @@ class AmbientMusicController(
     }
 
     private fun syncPlayback(userInitiated: Boolean) {
+        if (isLocalPlaybackSuppressed()) {
+            cancelAutoStartRetry()
+            releasePreparingPlayer()
+            pausePlayback()
+            return
+        }
         val season = activeSeason()
         val tracks = availableTracks(season)
         if (!AmbientMusicMath.shouldPlay(prefs.ambientMusicEnabled, hostActive, tracks.size)) {
@@ -1061,7 +1089,7 @@ class AmbientMusicController(
             preparingPlayer = mp
             preparingSourceKey = sourceKey
             mp.setOnPreparedListener { prepared ->
-                if (!hostActive || !prefs.ambientMusicEnabled || preparingPlayer !== prepared) {
+                if (!hostActive || !prefs.ambientMusicEnabled || isLocalPlaybackSuppressed() || preparingPlayer !== prepared) {
                     if (preparingPlayer === prepared) {
                         preparingPlayer = null
                         preparingSourceKey = null
@@ -1102,7 +1130,7 @@ class AmbientMusicController(
         mp.setOnCompletionListener { completed ->
             // Ignore la fin d'une piste sortante déjà remplacée par un crossfade ou en boucle native
             if (completed !== mediaPlayer || shouldLoopSingle) return@setOnCompletionListener
-            if (!hostActive || !prefs.ambientMusicEnabled) return@setOnCompletionListener
+            if (!hostActive || !prefs.ambientMusicEnabled || isLocalPlaybackSuppressed()) return@setOnCompletionListener
             val latestTracks = availableTracks()
             if (latestTracks.isEmpty()) return@setOnCompletionListener
             val curId = prefs.ambientMusicTrackId
@@ -1134,7 +1162,7 @@ class AmbientMusicController(
     }
 
     private fun beginAutomaticCrossfade() {
-        if (!hostActive || !prefs.ambientMusicEnabled) return
+        if (!hostActive || !prefs.ambientMusicEnabled || isLocalPlaybackSuppressed()) return
         val currentMp = mediaPlayer ?: return
         if (!runCatching { currentMp.isPlaying }.getOrDefault(false)) return
         val tracks = availableTracks()

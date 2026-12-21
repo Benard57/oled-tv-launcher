@@ -23,16 +23,24 @@ object LocalServerRoutes {
         WEATHER_SEARCH,
         WEATHER_SET,
         CONFIG_EXPORT,
-        CONFIG_IMPORT
+        CONFIG_IMPORT,
+        SPOTIFY_START,
+        SPOTIFY_CONFIG,
+        SPOTIFY_DISCONNECT,
+        SPOTIFY_CALLBACK
     }
 
     data class ParsedRoute(val token: String, val action: Action)
 
     private val ROUTE_REGEX = Regex(
-        "^/u/([0-9a-f]{32})(?:/(upload|upload-audio|state|weather/search|weather|config/export|config/import))?/?$"
+        "^/u/([0-9a-f]{32})(?:/(upload|upload-audio|state|weather/search|weather|config/export|config/import|spotify/start|spotify/config|spotify/disconnect))?/?$"
     )
+    private val SPOTIFY_CALLBACK_REGEX = Regex("^/spotify/callback/?$")
 
     fun parse(uri: String): ParsedRoute? {
+        if (SPOTIFY_CALLBACK_REGEX.matches(uri)) {
+            return ParsedRoute("", Action.SPOTIFY_CALLBACK)
+        }
         val m = ROUTE_REGEX.matchEntire(uri) ?: return null
         val token = m.groupValues[1]
         val action = when (m.groupValues[2]) {
@@ -44,9 +52,25 @@ object LocalServerRoutes {
             "weather" -> Action.WEATHER_SET
             "config/export" -> Action.CONFIG_EXPORT
             "config/import" -> Action.CONFIG_IMPORT
+            "spotify/start" -> Action.SPOTIFY_START
+            "spotify/config" -> Action.SPOTIFY_CONFIG
+            "spotify/disconnect" -> Action.SPOTIFY_DISCONNECT
             else -> return null
         }
         return ParsedRoute(token, action)
+    }
+
+    fun escapeHtml(raw: String): String = buildString(raw.length + 8) {
+        for (ch in raw) {
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(ch)
+            }
+        }
     }
 
     fun sanitizeUploadedFileName(raw: String?, fallback: String): String {
@@ -81,7 +105,11 @@ class LocalUploadServer private constructor(
         val musicCount: Int,
         val currentSeason: String = AmbientMusicMath.SEASON_WINTER,
         val currentSeasonLabel: String = "Hiver",
-        val missingWinterSlots: List<String> = emptyList()
+        val missingWinterSlots: List<String> = emptyList(),
+        val spotifyConnected: Boolean = false,
+        val spotifyClientId: String = "",
+        val spotifyHasClientId: Boolean = false,
+        val audioSource: String = LauncherPrefs.AUDIO_SOURCE_LOCAL
     )
 
     interface Listener {
@@ -99,6 +127,10 @@ class LocalUploadServer private constructor(
         fun onConfigJsonRequested(): String
         fun onConfigJsonImported(rawJson: String): Result<Unit>
         fun onPortalStatusRequested(): PortalStatus
+        fun onSpotifyClientIdUpdated(clientId: String)
+        fun onSpotifyAuthStartRequested(hostIp: String, port: Int): Result<String>
+        fun onSpotifyCallbackReceived(code: String?, state: String?): Result<Unit>
+        fun onSpotifyDisconnectRequested()
         fun onUploadError(message: String)
     }
 
@@ -199,6 +231,19 @@ class LocalUploadServer private constructor(
         val parsed = LocalServerRoutes.parse(session.uri)
             ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Introuvable")
 
+        if (parsed.action == LocalServerRoutes.Action.SPOTIFY_CALLBACK) {
+            if (session.method != Method.GET) return methodNotAllowed()
+            if (isExpired() || state == State.EXPIRED) {
+                return newFixedLengthResponse(
+                    Response.Status.GONE,
+                    "text/html; charset=utf-8",
+                    expiredPageHtml("Ce QR code a expiré.")
+                )
+            }
+            touchSession()
+            return handleSpotifyCallback(session)
+        }
+
         val usable = parsed.token == token && !isExpired() && state != State.EXPIRED
         if (!usable) {
             return if (session.method == Method.GET && parsed.action == LocalServerRoutes.Action.INDEX) {
@@ -231,6 +276,8 @@ class LocalUploadServer private constructor(
             LocalServerRoutes.Action.STATE -> {
                 if (session.method != Method.GET) return methodNotAllowed()
                 val st = listener.onPortalStatusRequested()
+                val hostIp = resolveHostIp(session)
+                val callbackUrl = SpotifyAuthMath.buildCallbackUri(hostIp, listeningPort)
                 val json = MiniJson.encode(
                     mapOf(
                         "weatherCity" to st.weatherCity,
@@ -238,7 +285,12 @@ class LocalUploadServer private constructor(
                         "musicCount" to st.musicCount,
                         "currentSeason" to st.currentSeason,
                         "currentSeasonLabel" to st.currentSeasonLabel,
-                        "missingWinterSlots" to st.missingWinterSlots
+                        "missingWinterSlots" to st.missingWinterSlots,
+                        "spotifyConnected" to st.spotifyConnected,
+                        "spotifyClientId" to st.spotifyClientId,
+                        "spotifyHasClientId" to st.spotifyHasClientId,
+                        "spotifyCallbackUrl" to callbackUrl,
+                        "audioSource" to st.audioSource
                     ),
                     indent = 0
                 )
@@ -278,6 +330,24 @@ class LocalUploadServer private constructor(
                 if (session.method != Method.POST) return methodNotAllowed()
                 handleConfigImport(session)
             }
+
+            LocalServerRoutes.Action.SPOTIFY_START -> {
+                if (session.method != Method.GET) return methodNotAllowed()
+                handleSpotifyStart(session)
+            }
+
+            LocalServerRoutes.Action.SPOTIFY_CONFIG -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                handleSpotifyConfig(session)
+            }
+
+            LocalServerRoutes.Action.SPOTIFY_DISCONNECT -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                listener.onSpotifyDisconnectRequested()
+                jsonResponse(Response.Status.OK, """{"ok":true}""")
+            }
+
+            LocalServerRoutes.Action.SPOTIFY_CALLBACK -> methodNotAllowed()
         }
     }
 
@@ -492,8 +562,125 @@ class LocalUploadServer private constructor(
     private fun methodNotAllowed(): Response =
         newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "Method not allowed")
 
+    private fun resolveHostIp(session: IHTTPSession): String {
+        val headerHost = session.headers["host"]?.substringBefore(':')?.trim().orEmpty()
+        if (Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(headerHost)) {
+            return headerHost
+        }
+        return findLocalIpAddress() ?: "127.0.0.1"
+    }
+
+    private fun handleSpotifyConfig(session: IHTTPSession): Response {
+        val body = readLimitedBody(session, 4096L)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Corps invalide")
+        val obj = MiniJson.parseObject(body)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "JSON invalide")
+        val clientId = (obj["clientId"] as? String)?.trim().orEmpty()
+        if (clientId.isNotEmpty() && !SpotifyAuthMath.isValidClientId(clientId)) {
+            return newFixedLengthResponse(
+                Response.Status.BAD_REQUEST,
+                "text/plain; charset=utf-8",
+                "Client ID Spotify invalide (attendu : 16 à 64 caractères alphanumériques)."
+            )
+        }
+        listener.onSpotifyClientIdUpdated(clientId)
+        return jsonResponse(Response.Status.OK, """{"ok":true}""")
+    }
+
+    private fun handleSpotifyStart(session: IHTTPSession): Response {
+        val hostIp = resolveHostIp(session)
+        val authRes = listener.onSpotifyAuthStartRequested(hostIp, listeningPort)
+        return authRes.fold(
+            onSuccess = { authorizeUrl ->
+                newFixedLengthResponse(Response.Status.REDIRECT, MIME_PLAINTEXT, "Redirection vers Spotify…").apply {
+                    addHeader("Location", authorizeUrl)
+                    addHeader("Cache-Control", "no-store")
+                }
+            },
+            onFailure = { err ->
+                newFixedLengthResponse(
+                    Response.Status.BAD_REQUEST,
+                    "text/html; charset=utf-8",
+                    spotifyResultPageHtml(
+                        success = false,
+                        title = "Configuration Spotify incomplète",
+                        detail = err.message ?: "Renseigne d’abord un Spotify Client ID valide.",
+                        portalUrl = "/u/$token?tab=spotify"
+                    )
+                ).apply { addHeader("Cache-Control", "no-store") }
+            }
+        )
+    }
+
+    private fun handleSpotifyCallback(session: IHTTPSession): Response {
+        val errParam = session.parameters["error"]?.firstOrNull()?.trim()
+        val portalUrl = if (token.isNotEmpty()) "/u/$token?tab=spotify" else "/"
+        if (!errParam.isNullOrEmpty()) {
+            val detail = if (errParam == "access_denied") {
+                "Connexion annulée depuis Spotify."
+            } else {
+                "Spotify a renvoyé une erreur : $errParam"
+            }
+            return newFixedLengthResponse(
+                Response.Status.OK,
+                "text/html; charset=utf-8",
+                spotifyResultPageHtml(false, "Connexion Spotify annulée", detail, portalUrl)
+            ).apply { addHeader("Cache-Control", "no-store") }
+        }
+        val code = session.parameters["code"]?.firstOrNull()
+        val stateParam = session.parameters["state"]?.firstOrNull()
+        val result = listener.onSpotifyCallbackReceived(code, stateParam)
+        return result.fold(
+            onSuccess = {
+                newFixedLengthResponse(
+                    Response.Status.OK,
+                    "text/html; charset=utf-8",
+                    spotifyResultPageHtml(
+                        success = true,
+                        title = "Spotify connecté sur la TV !",
+                        detail = "Le mini-contrôleur Spotify est prêt en haut de l’écran d’accueil. Tu peux fermer cette page.",
+                        portalUrl = portalUrl
+                    )
+                ).apply { addHeader("Cache-Control", "no-store") }
+            },
+            onFailure = { err ->
+                newFixedLengthResponse(
+                    Response.Status.BAD_REQUEST,
+                    "text/html; charset=utf-8",
+                    spotifyResultPageHtml(
+                        success = false,
+                        title = "Échec de connexion Spotify",
+                        detail = err.message ?: "Impossible d’échanger le code d’autorisation.",
+                        portalUrl = portalUrl
+                    )
+                ).apply { addHeader("Cache-Control", "no-store") }
+            }
+        )
+    }
+
+    private fun spotifyResultPageHtml(
+        success: Boolean,
+        title: String,
+        detail: String,
+        portalUrl: String
+    ): String {
+        val icon = if (success) "✓" else "!"
+        val accent = if (success) "#1ED760" else "#FCA5A5"
+        val safeTitle = LocalServerRoutes.escapeHtml(title)
+        val safeDetail = LocalServerRoutes.escapeHtml(detail)
+        val safeBack = LocalServerRoutes.escapeHtml(portalUrl)
+        return """<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">""" +
+            """<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#05050b;color:#f4f5f7;font:16px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:24px">""" +
+            """<div style="max-width:420px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:28px 22px">""" +
+            """<div style="width:54px;height:54px;margin:0 auto 14px;border-radius:50%;background:${accent}22;color:$accent;font-size:28px;font-weight:700;display:flex;align-items:center;justify-content:center">$icon</div>""" +
+            """<h1 style="margin:0 0 8px;font-size:22px">$safeTitle</h1>""" +
+            """<p style="margin:0 0 20px;color:rgba(244,245,247,.72);font-size:14.5px">$safeDetail</p>""" +
+            """<a href="$safeBack" style="display:inline-block;padding:12px 20px;border-radius:12px;background:#f4f5f7;color:#05050b;text-decoration:none;font-weight:600;font-size:14.5px">Retour au portail TV</a>""" +
+            """</div></body></html>"""
+    }
+
     private fun expiredPageHtml(msg: String): String =
         """<!DOCTYPE html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">""" +
             """<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#05050b;color:#f4f5f7;font:17px -apple-system,Segoe UI,Roboto,sans-serif;text-align:center;padding:24px">""" +
-            """<div><div style="font-size:44px;margin-bottom:12px">⌛</div><b>$msg</b><p style="color:#999">Ouvre à nouveau « Importer / Configurer depuis le téléphone » sur la TV pour obtenir un nouveau QR code.</p></div></body></html>"""
+            """<div><div style="font-size:44px;margin-bottom:12px">⌛</div><b>${LocalServerRoutes.escapeHtml(msg)}</b><p style="color:#999">Ouvre à nouveau « Importer / Configurer depuis le téléphone » sur la TV pour obtenir un nouveau QR code.</p></div></body></html>"""
 }

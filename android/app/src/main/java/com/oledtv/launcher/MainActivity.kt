@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private lateinit var weatherController: WeatherController
     private lateinit var oledProtection: OledProtectionController
     private lateinit var ambientMusic: AmbientMusicController
+    private lateinit var spotifyController: SpotifyController
     private lateinit var slideshowController: SlideshowController
     private lateinit var drawerAdapter: AppDrawerAdapter
 
@@ -104,7 +105,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var weatherSearchError = false
     private var weatherSearchResults: List<WeatherGeocoder.CityMatch> = emptyList()
 
-    // Assistant de premier démarrage (Onboarding 3 étapes)
+    // Assistant de premier démarrage (Onboarding 4 étapes)
     private var onboardingStep = 0
     private var onboardingWeatherQuery = ""
     private var onboardingWeatherBusy = false
@@ -120,8 +121,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private var uploadServer: LocalUploadServer? = null
     private var importBusy = false
+    private var importReturnScreen = Screen.SETTINGS
     private var importReturnSubmenu = SettingsSubmenu.APPEARANCE
     private var importReturnFocusKey = "import"
+    private var importInitialTab: String? = null
     private var currentSettingsFocusKey: String? = null
     private var settingsSubmenu = SettingsSubmenu.MAIN
     private var audioScanInProgress = false
@@ -188,6 +191,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         hdmiController = HdmiController(this)
         weatherController = WeatherController(this, prefs)
         ambientMusic = AmbientMusicController(this, prefs)
+        spotifyController = SpotifyController(this, prefs).apply {
+            onPlaybackUpdated = { state -> onSpotifyPlaybackUpdated(state) }
+            onAuthChanged = { connected -> onSpotifyAuthChanged(connected) }
+        }
         slideshowController = SlideshowController(
             context = this,
             prefs = prefs,
@@ -234,6 +241,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         oledProtection.setAutoPureDelaySeconds(prefs.oledPureDelaySec)
 
         setupGear()
+        setupSpotifyMiniController()
         setupDrawer()
         setupOnboardingButtons()
         updateDateText()
@@ -241,6 +249,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         renderWeather(lastWeatherReading)
         applyBackground()
         applySeasonalOverlay()
+        syncAudioConflictAndSpotifyUi()
         renderHomeApps()
         renderConsoles()
 
@@ -280,6 +289,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         updateSeasonalOverlayActive()
         oledProtection.start()
         slideshowController.resume()
+        syncAudioConflictAndSpotifyUi()
+        spotifyController.onHostResume()
         ambientMusic.onHostResume()
         if (lastWeatherReading == null && weatherController.isConfigured) {
             lastWeatherReading = weatherController.getCachedReading()
@@ -305,6 +316,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         updateSeasonalOverlayActive()
         oledProtection.stop()
         slideshowController.pause()
+        spotifyController.onHostPause()
         ambientMusic.onHostPause()
     }
 
@@ -317,6 +329,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         updateSeasonalOverlayActive()
         oledProtection.stop()
         slideshowController.pause()
+        spotifyController.onHostStop()
         ambientMusic.onHostStop()
         stopImportServer()
     }
@@ -326,6 +339,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         mainHandler.removeCallbacksAndMessages(null)
         if (::slideshowController.isInitialized) {
             slideshowController.release()
+        }
+        if (::spotifyController.isInitialized) {
+            spotifyController.onHostDestroy()
         }
         if (::ambientMusic.isInitialized) {
             ambientMusic.onHostDestroy()
@@ -490,6 +506,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.clockDate.setShadowLayer(10f, 0f, 1f, shadowLeft)
 
         applyWeatherPillStyle(isLightRight)
+        applySpotifyPillStyle(isLightLeft)
 
         val gearUnfocused = if (isLightRight) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
         if (!b.btnGear.isFocused) {
@@ -573,6 +590,173 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                 }
             }
+        }
+    }
+
+    // ---------- Mini-contrôleur Spotify & gestion des conflits audio ----------
+
+    private fun setupSpotifyMiniController() {
+        fun bindSpotifyIconButton(btn: android.widget.ImageButton, keepBrandGreen: Boolean) {
+            btn.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().cancel()
+                val targetScale = if (hasFocus) 1.09f else 1f
+                if (UiMotion.reducedMotion) {
+                    v.scaleX = targetScale
+                    v.scaleY = targetScale
+                } else {
+                    v.animate()
+                        .scaleX(targetScale)
+                        .scaleY(targetScale)
+                        .setDuration(130L)
+                        .setInterpolator(UiMotion.EASE_OUT)
+                        .start()
+                }
+                if (keepBrandGreen) {
+                    if (hasFocus) btn.setColorFilter(0xFF0A3D1D.toInt()) else btn.clearColorFilter()
+                } else {
+                    val unfocusedTint = if (isLightHeader) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
+                    btn.setColorFilter(if (hasFocus) Color.BLACK else unfocusedTint)
+                }
+                if (hasFocus) lastFocusedHomeView = v
+            }
+        }
+
+        bindSpotifyIconButton(b.btnSpotifyOpen, keepBrandGreen = true)
+        bindSpotifyIconButton(b.btnSpotifyPlayPause, keepBrandGreen = false)
+        bindSpotifyIconButton(b.btnSpotifyNext, keepBrandGreen = false)
+
+        b.btnSpotifyOpen.setOnClickListener {
+            if (!spotifyController.isConnected) {
+                openImportModal(
+                    anchor = b.btnSpotifyOpen,
+                    returnScreen = Screen.HOME,
+                    initialTab = "spotify"
+                )
+                return@setOnClickListener
+            }
+            ambientMusic.setSuppressedBySpotify(true)
+            if (!spotifyController.launchSpotifyTvApp()) {
+                showToast("Spotify TV n’est pas installé sur cet appareil")
+            }
+        }
+
+        b.btnSpotifyPlayPause.setOnClickListener {
+            if (!spotifyController.isConnected) return@setOnClickListener
+            val willPlay = !spotifyController.lastPlaybackState.isPlaying
+            if (willPlay) {
+                ambientMusic.setSuppressedBySpotify(true)
+            }
+            spotifyController.togglePlayPauseAsync { res ->
+                res.onFailure { err ->
+                    showToast(err.message ?: "Impossible de piloter Spotify")
+                }
+            }
+        }
+
+        b.btnSpotifyNext.setOnClickListener {
+            if (!spotifyController.isConnected) return@setOnClickListener
+            spotifyController.skipNextAsync { res ->
+                res.onFailure { err ->
+                    showToast(err.message ?: "Impossible de passer au titre suivant")
+                }
+            }
+        }
+    }
+
+    private fun applySpotifyPillStyle(isLight: Boolean) {
+        if (!::b.isInitialized) return
+        val density = resources.displayMetrics.density
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
+        val pillBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 18f * density
+            if (isLight) {
+                setColor(Color.argb(206, 255, 255, 255))
+                setStroke(strokePx, Color.argb(72, 17, 17, 17))
+            } else {
+                setColor(Color.argb(176, 10, 14, 18))
+                setStroke(strokePx, Color.argb(66, 30, 215, 96))
+            }
+        }
+        b.spotifyMiniBar.background = pillBg
+
+        val primaryColor = if (isLight) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
+        val secondaryColor = if (isLight) 0xD91E1E1E.toInt() else 0xBDF4F5F7.toInt()
+        val shadowColor = if (isLight) 0x33FFFFFF.toInt() else 0x73000000.toInt()
+
+        b.spotifyTrackTitle.setTextColor(primaryColor)
+        b.spotifyTrackTitle.setShadowLayer(4f, 0f, 1f, shadowColor)
+        b.spotifyTrackArtist.setTextColor(secondaryColor)
+        b.spotifyTrackArtist.setShadowLayer(3f, 0f, 1f, shadowColor)
+
+        if (!b.btnSpotifyPlayPause.isFocused) {
+            b.btnSpotifyPlayPause.setColorFilter(primaryColor)
+        }
+        if (!b.btnSpotifyNext.isFocused) {
+            b.btnSpotifyNext.setColorFilter(primaryColor)
+        }
+    }
+
+    private fun renderSpotifyMiniController() {
+        if (!::spotifyController.isInitialized) return
+        val showBar = prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY || spotifyController.isSpotifyPlaying()
+        if (!showBar) {
+            if (isDescendantOf(lastFocusedHomeView, b.spotifyMiniBar)) {
+                lastFocusedHomeView = null
+            }
+            b.spotifyMiniBar.visibility = View.GONE
+            return
+        }
+        b.spotifyMiniBar.visibility = View.VISIBLE
+        applySpotifyPillStyle(isLightHeader)
+
+        if (!spotifyController.isConnected) {
+            b.spotifyTrackTitle.text = "Spotify"
+            b.spotifyTrackArtist.text = "OK pour connecter (QR)"
+            b.btnSpotifyPlayPause.visibility = View.GONE
+            b.btnSpotifyNext.visibility = View.GONE
+            b.btnSpotifyOpen.nextFocusRightId = R.id.btnGear
+        } else {
+            val st = spotifyController.lastPlaybackState
+            b.spotifyTrackTitle.text = st.trackTitle ?: "Spotify"
+            b.spotifyTrackArtist.text = SpotifyApiParser.formatCompactSubtitle(st)
+            b.btnSpotifyPlayPause.visibility = View.VISIBLE
+            b.btnSpotifyNext.visibility = View.VISIBLE
+            b.btnSpotifyOpen.nextFocusRightId = R.id.btnSpotifyPlayPause
+            b.btnSpotifyPlayPause.setImageResource(
+                if (st.isPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play
+            )
+        }
+    }
+
+    private fun syncAudioConflictAndSpotifyUi() {
+        if (!::ambientMusic.isInitialized || !::spotifyController.isInitialized) return
+        val suppressLocal = SpotifyAuthMath.shouldSuppressLocalMusic(
+            audioSource = prefs.audioSource,
+            spotifyIsPlaying = spotifyController.isSpotifyPlaying()
+        )
+        ambientMusic.setSuppressedBySpotify(suppressLocal)
+        spotifyController.syncPolling()
+        renderSpotifyMiniController()
+    }
+
+    private fun onSpotifyPlaybackUpdated(state: SpotifyPlaybackState) {
+        val suppressLocal = SpotifyAuthMath.shouldSuppressLocalMusic(
+            audioSource = prefs.audioSource,
+            spotifyIsPlaying = state.isPlaying
+        )
+        ambientMusic.setSuppressedBySpotify(suppressLocal)
+        renderSpotifyMiniController()
+    }
+
+    private fun onSpotifyAuthChanged(connected: Boolean) {
+        syncAudioConflictAndSpotifyUi()
+        if (currentScreen == Screen.SETTINGS) {
+            if (settingsSubmenu == SettingsSubmenu.APPEARANCE || settingsSubmenu == SettingsSubmenu.MAIN) {
+                rebuildSettingsList(currentSettingsFocusKey)
+            }
+        } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 2) {
+            renderOnboardingStep(keepFocus = true, focusTag = if (connected) "onb_spotify_qr" else "onb_audio_spotify")
         }
     }
 
@@ -1207,10 +1391,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         } else {
             SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
         }
+        val audioSummary = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
+            if (spotifyController.isConnected) "Spotify ✓" else "Spotify"
+        } else {
+            "Musique"
+        }
         addCategoryRow(
             key = "cat_appearance",
             title = "Apparence & Effets",
-            subtitle = "$bgLabel · $effectsSummary · Musique",
+            subtitle = "$bgLabel · $effectsSummary · $audioSummary",
             target = SettingsSubmenu.APPEARANCE,
             initialFocus = "bg_mode_cycle"
         )
@@ -1225,7 +1414,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         phoneRow.rowPreview.setImageResource(R.drawable.ic_phone_upload)
         phoneRow.rowLabel.text = "Importer / Configurer depuis le téléphone"
         phoneRow.rowSub.visibility = View.VISIBLE
-        phoneRow.rowSub.text = "QR Code · Photos, musiques, météo & sauvegarde"
+        phoneRow.rowSub.text = "QR Code · Photos, musiques, Spotify & météo"
         phoneRow.rowValue.visibility = View.VISIBLE
         phoneRow.rowValue.text = "QR ▶"
         phoneRow.root.setOnClickListener {
@@ -1684,11 +1873,84 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         addSettingsHeader(list, "Musique d’ambiance")
 
+        val audioSourceRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        audioSourceRow.rowLabel.text = "Source audio"
+        audioSourceRow.rowSub.visibility = View.VISIBLE
+        audioSourceRow.rowSub.text = "Musiques locales (défaut) ou mini-contrôleur Spotify"
+        audioSourceRow.rowArrowLeft.visibility = View.VISIBLE
+        audioSourceRow.rowValue.visibility = View.VISIBLE
+        audioSourceRow.rowArrowRight.visibility = View.VISIBLE
+        audioSourceRow.rowValue.text = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
+            "Spotify"
+        } else {
+            "Musiques locales"
+        }
+        val toggleAudioSource = {
+            prefs.audioSource = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
+                LauncherPrefs.AUDIO_SOURCE_LOCAL
+            } else {
+                LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+            }
+            syncAudioConflictAndSpotifyUi()
+            rebuildSettingsAppearanceList("ambient_audio_source")
+        }
+        audioSourceRow.root.setOnClickListener { toggleAudioSource() }
+        audioSourceRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+            ) {
+                toggleAudioSource()
+                return@setOnKeyListener true
+            }
+            false
+        }
+        bindRowFocus(audioSourceRow, "ambient_audio_source", isAction = false)
+        list.addView(audioSourceRow.root)
+
+        val spotifyAccountRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        spotifyAccountRow.rowPreview.visibility = View.VISIBLE
+        spotifyAccountRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+        val spPad = (3 * density).toInt()
+        spotifyAccountRow.rowPreview.setPadding(spPad, spPad, spPad, spPad)
+        spotifyAccountRow.rowPreview.setBackgroundColor(0x331ED760)
+        spotifyAccountRow.rowPreview.setImageResource(R.drawable.ic_brand_spotify)
+        val spotifyConnected = spotifyController.isConnected
+        spotifyAccountRow.rowLabel.text = if (spotifyConnected) "Spotify connecté" else "Connecter Spotify"
+        spotifyAccountRow.rowSub.visibility = View.VISIBLE
+        spotifyAccountRow.rowSub.text = if (spotifyConnected) {
+            "OK pour déconnecter · Mini-contrôleur en haut de l’accueil"
+        } else {
+            "OAuth 2.0 PKCE via QR code téléphone (sans mot de passe TV)"
+        }
+        spotifyAccountRow.rowValue.visibility = View.VISIBLE
+        spotifyAccountRow.rowValue.text = if (spotifyConnected) "Déconnecter" else "QR ▶"
+        spotifyAccountRow.root.setOnClickListener {
+            if (spotifyController.isConnected) {
+                spotifyController.disconnect()
+                showToast("Spotify déconnecté")
+                rebuildSettingsAppearanceList("spotify_account")
+            } else {
+                openImportModal(
+                    anchor = spotifyAccountRow.root,
+                    returnScreen = Screen.SETTINGS,
+                    returnSubmenu = SettingsSubmenu.APPEARANCE,
+                    returnFocusKey = "spotify_account",
+                    initialTab = "spotify"
+                )
+            }
+        }
+        bindRowFocus(spotifyAccountRow, "spotify_account", isAction = !spotifyConnected)
+        list.addView(spotifyAccountRow.root)
+
         val activeMusicSeason = ambientMusic.activeSeason()
         val playlistTracks = ambientMusic.availableTracks(activeMusicSeason)
 
         val musicToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        musicToggleRow.rowLabel.text = "Musique d’ambiance"
+        musicToggleRow.rowLabel.text = "Musique d’ambiance locale"
+        if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
+            musicToggleRow.rowSub.visibility = View.VISIBLE
+            musicToggleRow.rowSub.text = "En pause tant que la source Spotify est sélectionnée"
+        }
         val toggleMusic = {
             prefs.ambientMusicEnabled = !prefs.ambientMusicEnabled
             updateSquishyToggleInPlace(musicToggleRow, prefs.ambientMusicEnabled, animate = true)
@@ -2014,11 +2276,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         bindRowFocus(importCfgRow, "config_import", isAction = false)
         list.addView(importCfgRow.root)
 
-        // Relancer l'assistant 3 étapes
+        // Relancer l'assistant 4 étapes
         val wizardRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         wizardRow.rowLabel.text = "Assistant de configuration"
         wizardRow.rowSub.visibility = View.VISIBLE
-        wizardRow.rowSub.text = "Météo → Applis favorites → Rôle des ports HDMI"
+        wizardRow.rowSub.text = "Météo → Applis favorites → Musique / Spotify → Ports HDMI"
         wizardRow.rowValue.visibility = View.VISIBLE
         wizardRow.rowValue.text = "Lancer ▶"
         wizardRow.root.setOnClickListener { openOnboarding() }
@@ -2923,10 +3185,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
         refreshWeatherAsync(force = true)
+        syncAudioConflictAndSpotifyUi()
         ambientMusic.refreshFromPrefs(userInitiated = false)
     }
 
-    // ---------- Assistant de premier démarrage (Onboarding 3 étapes au D-pad) ----------
+    // ---------- Assistant de premier démarrage (Onboarding 4 étapes au D-pad) ----------
 
     private fun setupOnboardingButtons() {
         val bindBtnFocus = { tv: TextView, isPrimary: Boolean ->
@@ -2952,7 +3215,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
         }
         b.onboardingView.btnOnboardingNext.setOnClickListener {
-            if (onboardingStep < 2) {
+            if (onboardingStep < 3) {
                 onboardingStep++
                 renderOnboardingStep(keepFocus = false)
             } else {
@@ -2983,6 +3246,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         renderHomeApps()
         renderConsoles()
         applySeasonalOverlay()
+        syncAudioConflictAndSpotifyUi()
         setScreen(Screen.HOME)
         showToast("Configuration enregistrée ✓")
     }
@@ -2993,9 +3257,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
 
-        b.onboardingView.onboardingStepBadge.text = "ÉTAPE ${onboardingStep + 1} / 3"
+        b.onboardingView.onboardingStepBadge.text = "ÉTAPE ${onboardingStep + 1} / 4"
         b.onboardingView.btnOnboardingPrev.visibility = if (onboardingStep > 0) View.VISIBLE else View.GONE
-        b.onboardingView.btnOnboardingNext.text = if (onboardingStep < 2) "Suivant ▶" else "Terminer ✓"
+        b.onboardingView.btnOnboardingNext.text = if (onboardingStep < 3) "Suivant ▶" else "Terminer ✓"
 
         fun bindOnboardingRowFocus(row: ItemSettingsRowBinding, tagKey: String, toggleChecked: Boolean? = null) {
             val hasValue = row.rowValue.visibility == View.VISIBLE ||
@@ -3234,6 +3498,73 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
             }
 
+            2 -> {
+                b.onboardingView.onboardingTitle.text = "Musique d’ambiance"
+                b.onboardingView.onboardingSubtitle.text =
+                    "Choisis entre les musiques locales intégrées (par défaut) ou le contrôleur Spotify en haut de l’accueil."
+
+                val isSpotify = prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+
+                val localRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                localRow.rowLabel.text = "Musiques locales (recommandé)"
+                localRow.rowSub.visibility = View.VISIBLE
+                localRow.rowSub.text = "Pistes saisonnières intégrées & playlist personnalisée hors-ligne"
+                localRow.rowCheck.visibility = if (!isSpotify) View.VISIBLE else View.GONE
+                localRow.root.setOnClickListener {
+                    prefs.audioSource = LauncherPrefs.AUDIO_SOURCE_LOCAL
+                    syncAudioConflictAndSpotifyUi()
+                    renderOnboardingStep(keepFocus = true, focusTag = "onb_audio_local")
+                }
+                bindOnboardingRowFocus(localRow, "onb_audio_local")
+                list.addView(localRow.root)
+
+                val spotifyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                spotifyRow.rowPreview.visibility = View.VISIBLE
+                spotifyRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+                val spPad = (3 * density).toInt()
+                spotifyRow.rowPreview.setPadding(spPad, spPad, spPad, spPad)
+                spotifyRow.rowPreview.setBackgroundColor(0x331ED760)
+                spotifyRow.rowPreview.setImageResource(R.drawable.ic_brand_spotify)
+                spotifyRow.rowLabel.text = "Spotify"
+                spotifyRow.rowSub.visibility = View.VISIBLE
+                spotifyRow.rowSub.text = "Mini-contrôleur en haut de l’accueil · coupe automatiquement les musiques locales"
+                spotifyRow.rowCheck.visibility = if (isSpotify) View.VISIBLE else View.GONE
+                spotifyRow.root.setOnClickListener {
+                    prefs.audioSource = LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+                    syncAudioConflictAndSpotifyUi()
+                    renderOnboardingStep(keepFocus = true, focusTag = "onb_spotify_qr")
+                }
+                bindOnboardingRowFocus(spotifyRow, "onb_audio_spotify")
+                list.addView(spotifyRow.root)
+
+                if (isSpotify) {
+                    val qrRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                    val connected = spotifyController.isConnected
+                    if (!connected) {
+                        qrRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+                    }
+                    qrRow.rowLabel.text = if (connected) "Spotify connecté ✓" else "Connecter mon compte Spotify (QR Code)"
+                    qrRow.rowSub.visibility = View.VISIBLE
+                    qrRow.rowSub.text = if (connected) {
+                        "Prêt sur l’écran d’accueil · OK pour reconnecter via téléphone"
+                    } else {
+                        "Scanne le QR code avec ton téléphone pour autoriser Spotify (OAuth PKCE)"
+                    }
+                    qrRow.rowValue.visibility = View.VISIBLE
+                    qrRow.rowValue.text = if (connected) "Connecté" else "QR ▶"
+                    qrRow.root.setOnClickListener {
+                        openImportModal(
+                            anchor = qrRow.root,
+                            returnScreen = Screen.ONBOARDING,
+                            returnFocusKey = "onb_spotify_qr",
+                            initialTab = "spotify"
+                        )
+                    }
+                    bindOnboardingRowFocus(qrRow, "onb_spotify_qr")
+                    list.addView(qrRow.root)
+                }
+            }
+
             else -> {
                 b.onboardingView.onboardingTitle.text = "Rôle des ports HDMI"
                 b.onboardingView.onboardingSubtitle.text =
@@ -3335,10 +3666,14 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun openImportModal(
         anchor: View? = currentFocus,
         returnSubmenu: SettingsSubmenu = SettingsSubmenu.APPEARANCE,
-        returnFocusKey: String = "import"
+        returnFocusKey: String = "import",
+        returnScreen: Screen = Screen.SETTINGS,
+        initialTab: String? = null
     ) {
+        importReturnScreen = returnScreen
         importReturnSubmenu = returnSubmenu
         importReturnFocusKey = returnFocusKey
+        importInitialTab = initialTab
         setScreen(Screen.IMPORT)
         UiMotion.animateOriginReveal(b.importView.importModalCard, anchor, fromScale = 0.92f, durationMs = 220L)
         startImportSession()
@@ -3374,11 +3709,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         uploadServer = srv
 
         val token = srv.issueNewToken()
-        val url = "http://$ip:${srv.listeningPort}/u/$token"
+        val tabSuffix = importInitialTab?.takeIf { it.isNotBlank() }?.let { "?tab=$it" } ?: ""
+        val url = "http://$ip:${srv.listeningPort}/u/$token$tabSuffix"
         val qrBmp = QrEncoder.toBitmap(QrEncoder.encode(url, QrEncoder.EccLevel.M), 420)
         b.importView.qrImage.setImageBitmap(qrBmp)
         b.importView.importUrl.text = url
-        b.importView.importStatus.text = "En attente du téléphone…"
+        b.importView.importStatus.text = if (importInitialTab == "spotify") {
+            "Scanne ce QR code pour connecter Spotify…"
+        } else {
+            "En attente du téléphone…"
+        }
         mainHandler.post(importTicker)
     }
 
@@ -3391,7 +3731,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     override fun onPageOpened() {
         if (currentScreen != Screen.IMPORT || importBusy) return
         b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
-        b.importView.importStatus.text = "Téléphone connecté — photos, musiques ou ville météo"
+        b.importView.importStatus.text = if (importInitialTab == "spotify") {
+            "Téléphone connecté — autorise Spotify depuis ton téléphone"
+        } else {
+            "Téléphone connecté — photos, musiques, Spotify ou météo"
+        }
     }
 
     override fun onUploadProgress(progress: Float, batchIndex: Int, batchTotal: Int, kind: String) {
@@ -3553,8 +3897,55 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             musicCount = ambientMusic.allTracks().size,
             currentSeason = AmbientMusicMath.seasonTagFor(season),
             currentSeasonLabel = SeasonalCatalog.label(season),
-            missingWinterSlots = ambientMusic.missingSlotsForSeason(Season.WINTER).map { it.title }
+            missingWinterSlots = ambientMusic.missingSlotsForSeason(Season.WINTER).map { it.title },
+            spotifyConnected = spotifyController.isConnected,
+            spotifyClientId = spotifyController.effectiveClientId,
+            spotifyHasClientId = spotifyController.hasValidClientId,
+            audioSource = prefs.audioSource
         )
+    }
+
+    override fun onSpotifyClientIdUpdated(clientId: String) {
+        prefs.spotifyClientId = clientId
+    }
+
+    override fun onSpotifyAuthStartRequested(hostIp: String, port: Int): Result<String> =
+        spotifyController.beginPkceFlow(hostIp, port)
+
+    override fun onSpotifyCallbackReceived(code: String?, state: String?): Result<Unit> {
+        val res = spotifyController.completePkceCallback(code, state)
+        if (res.isSuccess) {
+            mainHandler.post {
+                prefs.audioSource = LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+                syncAudioConflictAndSpotifyUi()
+                if (currentScreen == Screen.IMPORT) {
+                    b.importView.importSpinner.visibility = View.GONE
+                    b.importView.importStatus.setTextColor(0xFF4ADE80.toInt())
+                    b.importView.importStatus.text = "Spotify connecté ✓ — Retour pour fermer"
+                }
+            }
+        } else {
+            val errMsg = res.exceptionOrNull()?.message ?: "Échec connexion Spotify"
+            mainHandler.post {
+                if (currentScreen == Screen.IMPORT) {
+                    b.importView.importSpinner.visibility = View.GONE
+                    b.importView.importStatus.setTextColor(0xFFFCA5A5.toInt())
+                    b.importView.importStatus.text = errMsg
+                }
+            }
+        }
+        return res
+    }
+
+    override fun onSpotifyDisconnectRequested() {
+        spotifyController.disconnect()
+        mainHandler.post {
+            if (currentScreen == Screen.IMPORT) {
+                b.importView.importSpinner.visibility = View.GONE
+                b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
+                b.importView.importStatus.text = "Spotify déconnecté"
+            }
+        }
     }
 
     override fun onUploadError(message: String) {
@@ -3566,9 +3957,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun closeImportToSettings() {
         stopImportServer()
-        setScreen(Screen.SETTINGS)
-        settingsSubmenu = importReturnSubmenu
-        rebuildSettingsList(importReturnFocusKey)
+        importInitialTab = null
+        when (importReturnScreen) {
+            Screen.ONBOARDING -> {
+                setScreen(Screen.ONBOARDING)
+                renderOnboardingStep(keepFocus = true, focusTag = importReturnFocusKey)
+            }
+            Screen.HOME -> {
+                setScreen(Screen.HOME)
+                syncAudioConflictAndSpotifyUi()
+            }
+            else -> {
+                setScreen(Screen.SETTINGS)
+                settingsSubmenu = importReturnSubmenu
+                rebuildSettingsList(importReturnFocusKey)
+            }
+        }
     }
 
     // ---------- Navigation, états & raccourcis ----------
@@ -3736,7 +4140,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
                 return true
             }
-            if (currentScreen == Screen.HOME && b.btnGear.isFocused && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (currentScreen == Screen.HOME &&
+                (b.btnGear.isFocused || isDescendantOf(currentFocus, b.spotifyMiniBar)) &&
+                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+            ) {
                 (lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()
                 return true
             }
@@ -3774,6 +4181,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         tag == "seasonal_effect_mode" ||
                         tag == "seasonal_toggle" ||
                         tag == "seasonal_decor" ||
+                        tag == "ambient_audio_source" ||
                         tag == "ambient_music_toggle" ||
                         tag == "ambient_music_auto_seasonal" ||
                         tag == "ambient_music_track" ||

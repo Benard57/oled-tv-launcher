@@ -18,6 +18,7 @@ data class LauncherConfigSnapshot(
     val ambientMusicVolumePercent: Int = AmbientMusicMath.DEFAULT_VOLUME_PERCENT,
     val ambientMusicMode: String = AmbientMusicMath.MODE_SEQUENTIAL,
     val ambientMusicTrackId: String = "",
+    val audioSource: String = LauncherPrefs.AUDIO_SOURCE_LOCAL,
     val weatherCityKey: String = WeatherCities.KEY_DEFAULT,
     val weatherCustomCityName: String? = null,
     val weatherCustomLat: Double? = null,
@@ -68,6 +69,7 @@ object ConfigBackupSerializer {
         root["ambientMusicVolumePercent"] = snapshot.ambientMusicVolumePercent
         root["ambientMusicMode"] = snapshot.ambientMusicMode
         root["ambientMusicTrackId"] = snapshot.ambientMusicTrackId
+        root["audioSource"] = SpotifyAuthMath.normalizeAudioSource(snapshot.audioSource)
         root["weatherCityKey"] = snapshot.weatherCityKey
         root["weatherCustomCityName"] = snapshot.weatherCustomCityName
         root["weatherCustomLat"] = snapshot.weatherCustomLat
@@ -117,6 +119,7 @@ object ConfigBackupSerializer {
         val musicVol = AmbientMusicMath.nearestStep(musicVolRaw)
         val musicMode = AmbientMusicMath.normalizeMode(root["ambientMusicMode"] as? String)
         val musicTrackId = (root["ambientMusicTrackId"] as? String)?.trim().orEmpty()
+        val audioSource = SpotifyAuthMath.normalizeAudioSource(root["audioSource"] as? String)
 
         val weatherKey = (root["weatherCityKey"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
             ?: WeatherCities.KEY_DEFAULT
@@ -166,6 +169,7 @@ object ConfigBackupSerializer {
             ambientMusicVolumePercent = musicVol,
             ambientMusicMode = musicMode,
             ambientMusicTrackId = musicTrackId,
+            audioSource = audioSource,
             weatherCityKey = weatherKey,
             weatherCustomCityName = weatherName,
             weatherCustomLat = weatherLat,
@@ -215,6 +219,7 @@ object ConfigBackupManager {
             ambientMusicVolumePercent = prefs.ambientMusicVolumePercent,
             ambientMusicMode = prefs.ambientMusicMode,
             ambientMusicTrackId = prefs.ambientMusicTrackId,
+            audioSource = prefs.audioSource,
             weatherCityKey = prefs.weatherCityKey,
             weatherCustomCityName = prefs.weatherCustomCityName,
             weatherCustomLat = prefs.weatherCustomLat,
@@ -244,6 +249,7 @@ object ConfigBackupManager {
         prefs.ambientMusicVolumePercent = snapshot.ambientMusicVolumePercent
         prefs.ambientMusicMode = snapshot.ambientMusicMode
         prefs.ambientMusicTrackId = snapshot.ambientMusicTrackId
+        prefs.audioSource = snapshot.audioSource
         if (snapshot.weatherCityKey == WeatherCities.KEY_CUSTOM &&
             !snapshot.weatherCustomCityName.isNullOrBlank() &&
             snapshot.weatherCustomLat != null &&

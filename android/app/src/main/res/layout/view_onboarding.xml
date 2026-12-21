@@ -39,7 +39,7 @@
                 android:paddingTop="4dp"
                 android:paddingEnd="10dp"
                 android:paddingBottom="4dp"
-                android:text="ÉTAPE 1 / 3"
+                android:text="ÉTAPE 1 / 4"
                 android:textColor="#E0E7FF"
                 android:textSize="11sp" />
 

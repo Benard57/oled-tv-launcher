@@ -88,6 +88,103 @@
                 android:textSize="17sp" />
         </LinearLayout>
 
+        <!-- Mini-contrôleur Spotify en haut au centre (visible quand la source Spotify est active) -->
+        <LinearLayout
+            android:id="@+id/spotifyMiniBar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="42dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:elevation="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/btnSpotifyOpen"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_spotify_btn_selector"
+                android:contentDescription="@string/spotify_open_app"
+                android:focusable="true"
+                android:nextFocusDown="@+id/appsRow"
+                android:nextFocusRight="@+id/btnSpotifyPlayPause"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_brand_spotify" />
+
+            <LinearLayout
+                android:id="@+id/spotifyTrackInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/spotifyTrackTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/manrope_semibold"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:maxWidth="195dp"
+                    android:text="Spotify"
+                    android:textColor="#F4F5F7"
+                    android:textSize="13.5sp" />
+
+                <TextView
+                    android:id="@+id/spotifyTrackArtist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/manrope_medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:maxWidth="195dp"
+                    android:text="Ouvrir Spotify TV"
+                    android:textColor="#B3F4F5F7"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnSpotifyPlayPause"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_spotify_btn_selector"
+                android:contentDescription="@string/spotify_play_pause"
+                android:focusable="true"
+                android:nextFocusDown="@+id/appsRow"
+                android:nextFocusLeft="@+id/btnSpotifyOpen"
+                android:nextFocusRight="@+id/btnSpotifyNext"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_media_play" />
+
+            <ImageButton
+                android:id="@+id/btnSpotifyNext"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_spotify_btn_selector"
+                android:contentDescription="@string/spotify_next_track"
+                android:focusable="true"
+                android:nextFocusDown="@+id/appsRow"
+                android:nextFocusLeft="@+id/btnSpotifyPlayPause"
+                android:nextFocusRight="@+id/btnGear"
+                android:padding="7dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_media_next" />
+        </LinearLayout>
+
         <!-- Météo en pilule verre dépoli adaptative en haut à droite (à gauche de l'engrenage) -->
         <LinearLayout
             android:id="@+id/weatherContainer"

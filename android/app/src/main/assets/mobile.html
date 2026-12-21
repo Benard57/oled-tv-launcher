@@ -21,11 +21,20 @@
     .badge i { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; }
     h1 { margin: 14px 0 4px; font-size: 26px; letter-spacing: -.5px; }
     p.sub { margin: 0 0 18px; color: rgba(244,245,247,.62); font-size: 14px; }
-    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 18px;
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 18px;
         background: rgba(255,255,255,.05); padding: 5px; border-radius: 16px; border: 1px solid rgba(255,255,255,.08); }
-    .tab { padding: 10px 6px; border: 0; border-radius: 12px; background: transparent; color: rgba(244,245,247,.68);
-        font: 600 13.5px inherit; cursor: pointer; transition: background .15s, color .15s; }
+    .tab { padding: 10px 4px; border: 0; border-radius: 12px; background: transparent; color: rgba(244,245,247,.68);
+        font: 600 12.5px inherit; cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
     .tab.active { background: #f4f5f7; color: #05050b; }
+    .spotify-btn { width: 100%; padding: 14px; border: 0; border-radius: 14px; font: 700 15.5px inherit;
+        background: #1ed760; color: #052e16; cursor: pointer; }
+    .spotify-btn:disabled { opacity: .4; cursor: default; }
+    .spotify-status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px;
+        background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); margin-bottom: 14px; font-size: 13.5px; }
+    .spotify-dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
+    .spotify-dot.on { background: #1ed760; }
+    .uri-box { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px 12px; border-radius: 10px;
+        background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.1); color: #a5b4fc; word-break: break-all; margin: 8px 0 12px; }
     .panel { display: none; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09);
         border-radius: 20px; padding: 18px; }
     .panel.active { display: block; }
@@ -121,7 +130,8 @@
 
     <div class="tabs" role="tablist">
         <button class="tab active" data-tab="photos" type="button">📷 Photos</button>
-        <button class="tab" data-tab="music" type="button">🎵 Musique</button>
+        <button class="tab" data-tab="music" type="button">🎵 Audio</button>
+        <button class="tab" data-tab="spotify" type="button">🎧 Spotify</button>
         <button class="tab" data-tab="weather" type="button">🌤️ Météo</button>
     </div>
 
@@ -174,6 +184,26 @@
         </div>
     </section>
 
+    <!-- Onglet Spotify -->
+    <section class="panel" id="panel-spotify">
+        <div class="spotify-status">
+            <span class="spotify-dot" id="spotify-dot"></span>
+            <span id="spotify-status-text">Vérification du statut Spotify…</span>
+        </div>
+        <div class="season-label">Spotify Client ID (OAuth 2.0 PKCE · aucun secret requis)</div>
+        <div class="search-row" style="margin-bottom:10px">
+            <input id="spotify-client-id" type="text" placeholder="Colle ton Client ID Spotify…" autocomplete="off" spellcheck="false">
+            <button class="ghost" id="spotify-save-id" type="button" style="width:auto;padding:0 14px">OK</button>
+        </div>
+        <div class="season-label">Redirect URI à autoriser dans Spotify Developer Dashboard</div>
+        <div class="uri-box" id="spotify-callback-uri">http://…/spotify/callback</div>
+        <button class="spotify-btn" id="spotify-connect" type="button">Connecter mon compte Spotify</button>
+        <button class="ghost" id="spotify-disconnect" type="button" style="margin-top:10px;display:none">Déconnecter Spotify</button>
+        <div class="info" id="spotify-info" style="margin-bottom:0">
+            Connexion OAuth 2.0 PKCE directe entre Spotify et ta TV sur le Wi-Fi local.
+        </div>
+    </section>
+
     <!-- Onglet Météo -->
     <section class="panel" id="panel-weather">
         <div class="info" id="weather-current" style="margin-top:0">Ville actuelle : chargement…</div>
@@ -210,14 +240,27 @@
 
     // Onglets
     var tabs = document.querySelectorAll('.tab');
+    function selectTab(tabName) {
+        var matched = false;
+        tabs.forEach(function (b) {
+            var on = b.getAttribute('data-tab') === tabName;
+            b.classList.toggle('active', on);
+            if (on) matched = true;
+        });
+        if (!matched) return;
+        document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
+        var target = document.getElementById('panel-' + tabName);
+        if (target) target.classList.add('active');
+    }
     tabs.forEach(function (t) {
         t.addEventListener('click', function () {
-            tabs.forEach(function (b) { b.classList.remove('active'); });
-            document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
-            t.classList.add('active');
-            document.getElementById('panel-' + t.getAttribute('data-tab')).classList.add('active');
+            selectTab(t.getAttribute('data-tab'));
         });
     });
+    try {
+        var initialTab = new URLSearchParams(location.search).get('tab');
+        if (initialTab) selectTab(initialTab);
+    } catch (e) {}
 
     var selectedAudioSeason = 'winter';
     var userPickedSeason = false;
@@ -266,8 +309,91 @@
                     selectedAudioSeason = st.currentSeason;
                 }
                 updateSeasonChips();
+                updateSpotifyUi(st);
             }).catch(function () {});
     }
+
+    // --- Spotify OAuth PKCE ---
+    var spotifyDot = document.getElementById('spotify-dot');
+    var spotifyStatusText = document.getElementById('spotify-status-text');
+    var spotifyClientIdInput = document.getElementById('spotify-client-id');
+    var spotifyCallbackUriEl = document.getElementById('spotify-callback-uri');
+    var spotifyConnectBtn = document.getElementById('spotify-connect');
+    var spotifyDisconnectBtn = document.getElementById('spotify-disconnect');
+    var spotifyInfoEl = document.getElementById('spotify-info');
+    var spotifyClientIdTouched = false;
+
+    spotifyClientIdInput.addEventListener('input', function () { spotifyClientIdTouched = true; });
+
+    function updateSpotifyUi(st) {
+        var connected = !!st.spotifyConnected;
+        spotifyDot.classList.toggle('on', connected);
+        spotifyStatusText.textContent = connected
+            ? 'Spotify connecté sur la TV ✓'
+            : 'Compte Spotify non connecté';
+        if (st.spotifyCallbackUrl) {
+            spotifyCallbackUriEl.textContent = st.spotifyCallbackUrl;
+        }
+        if (!spotifyClientIdTouched && st.spotifyClientId) {
+            spotifyClientIdInput.value = st.spotifyClientId;
+        }
+        spotifyDisconnectBtn.style.display = connected ? 'block' : 'none';
+        spotifyConnectBtn.textContent = connected ? 'Reconnecter Spotify' : 'Connecter mon compte Spotify';
+    }
+
+    function saveSpotifyClientId(thenStartAuth) {
+        var cid = spotifyClientIdInput.value.trim();
+        if (!cid && thenStartAuth) {
+            location.href = base + '/spotify/start';
+            return;
+        }
+        fetch(base + '/spotify/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clientId: cid })
+        }).then(function (r) {
+            if (r.ok) {
+                spotifyClientIdTouched = false;
+                spotifyInfoEl.innerHTML = '<span class="ok-msg">✓ Client ID enregistré.</span>';
+                if (thenStartAuth) {
+                    location.href = base + '/spotify/start';
+                } else {
+                    refreshStatus();
+                }
+            } else {
+                r.text().then(function (t) {
+                    spotifyInfoEl.innerHTML = '<span class="err">' + esc(t || 'Client ID invalide') + '</span>';
+                });
+            }
+        }).catch(function () {
+            spotifyInfoEl.innerHTML = '<span class="err">Impossible d’enregistrer le Client ID.</span>';
+        });
+    }
+
+    document.getElementById('spotify-save-id').addEventListener('click', function () {
+        saveSpotifyClientId(false);
+    });
+
+    spotifyConnectBtn.addEventListener('click', function () {
+        var cid = spotifyClientIdInput.value.trim();
+        if (cid) {
+            saveSpotifyClientId(true);
+        } else {
+            location.href = base + '/spotify/start';
+        }
+    });
+
+    spotifyDisconnectBtn.addEventListener('click', function () {
+        fetch(base + '/spotify/disconnect', { method: 'POST' })
+            .then(function (r) {
+                if (r.ok) {
+                    spotifyInfoEl.innerHTML = '<span class="ok-msg">✓ Spotify déconnecté.</span>';
+                    refreshStatus();
+                }
+            }).catch(function () {
+                spotifyInfoEl.innerHTML = '<span class="err">Erreur lors de la déconnexion.</span>';
+            });
+    });
     updateSeasonChips();
     refreshStatus();
 

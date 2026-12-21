@@ -12,6 +12,9 @@
     <string name="import_title">Configurer depuis le téléphone</string>
     <string name="import_step_1">Connecte ton téléphone au même Wi-Fi que la TV</string>
     <string name="import_step_2">Scanne ce QR code avec l’appareil photo</string>
-    <string name="import_step_3">Envoie des photos, des musiques ou change la ville météo</string>
+    <string name="import_step_3">Envoie des photos, des musiques, connecte Spotify ou change la météo</string>
     <string name="qr_expired_overlay">Code expiré\nOK pour un nouveau code</string>
+    <string name="spotify_open_app">Ouvrir Spotify TV</string>
+    <string name="spotify_play_pause">Lecture ou pause Spotify</string>
+    <string name="spotify_next_track">Piste suivante Spotify</string>
 </resources>

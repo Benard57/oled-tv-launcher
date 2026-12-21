@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "2.4.2",
-  "changelog": "Réactivation des animations météo et saisonnières (pluie, flocons) lorsque l'onglet Paramètres est ouvert, tout en conservant le scroll fluide sans saccade ni ghosting de la v2.4.1.",
+  "versionCode": 21,
+  "versionName": "2.5.0",
+  "changelog": "Intégration Spotify Web API (OAuth 2.0 PKCE via QR code), mini-contrôleur en haut de l'accueil (Play/Pause, Suivant, Spotify TV), gestion intelligente des conflits avec les musiques locales, nouvelle étape Musique/Spotify dans l'onboarding et animations météo/saisonnières maintenues dans les Paramètres.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
