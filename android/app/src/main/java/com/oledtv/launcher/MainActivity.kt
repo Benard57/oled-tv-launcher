@@ -270,6 +270,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         refreshAppsAndHdmi()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::ambientMusic.isInitialized) {
+            ambientMusic.onHostWindowFocusChanged(true)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         pureModeConsumedKeyCode = null
@@ -960,10 +967,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val tv = TextView(this).apply {
             text = title.uppercase(Locale.getDefault())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(0x99F4F5F7.toInt())
-            letterSpacing = 0.16f
-            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_semibold)
-            setPadding((8 * density).toInt(), (14 * density).toInt(), 0, (6 * density).toInt())
+            setTextColor(0x8594A3B8.toInt())
+            letterSpacing = 0.14f
+            typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_bold)
+            setPadding((6 * density).toInt(), (14 * density).toInt(), 0, (7 * density).toInt())
         }
         list.addView(tv)
     }
@@ -981,8 +988,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         list.addView(row.root)
     }
 
-    private fun setSettingsTitle(title: String) {
+    private fun setSettingsHeader(
+        breadcrumb: String,
+        title: String,
+        subtitle: String,
+        isRoot: Boolean = false
+    ) {
+        b.settingsView.settingsBreadcrumb.text = breadcrumb
         b.settingsView.settingsTitle.text = title
+        b.settingsView.settingsSubtitle.text = subtitle
+        b.settingsView.settingsSubtitle.visibility = if (subtitle.isNotBlank()) View.VISIBLE else View.GONE
+        b.settingsView.settingsFooterBackLabel.text = if (isRoot) "Fermer" else "Précédent"
     }
 
     private fun rebuildSettingsList(focusKey: String? = currentSettingsFocusKey) {
@@ -999,7 +1015,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildSettingsMainList(focusKey: String? = "cat_home") {
-        setSettingsTitle(getString(R.string.settings_title))
+        setSettingsHeader(
+            breadcrumb = "OLED TV LAUNCHER",
+            title = getString(R.string.settings_title),
+            subtitle = "Personnalisation, effets saisonniers & système",
+            isRoot = true
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -1093,7 +1114,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildSettingsHomeList(focusKey: String? = "home_apps_menu") {
-        setSettingsTitle("Écran d’accueil")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Écran d’accueil",
+            title = "Écran d’accueil",
+            subtitle = "Applications favorites, météo locale & entrées HDMI"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -1226,7 +1251,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildSettingsAppearanceList(focusKey: String? = "bg_mode_cycle") {
-        setSettingsTitle("Apparence & Effets")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Apparence & Effets",
+            title = "Apparence & Effets",
+            subtitle = "Fond d’écran, saisons, mode performance & musique"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -1597,7 +1626,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildSettingsSystemList(focusKey: String? = "oled_protection_toggle") {
-        setSettingsTitle("Système / OLED")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Système / OLED",
+            title = "Système / OLED",
+            subtitle = "Protection dalle OLED, mises à jour OTA & sauvegarde"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -1766,7 +1799,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildHomeAppsPickerList(focusKey: String? = "home_apps_back") {
-        setSettingsTitle("Applications favorites")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Accueil  ›  Applis",
+            title = "Applications favorites",
+            subtitle = "OK pour épingler · ◀ ▶ pour réordonner"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -1936,6 +1973,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         isAction: Boolean,
         toggleChecked: Boolean? = null
     ) {
+        val hasValue = row.rowValue.visibility == View.VISIBLE ||
+            row.rowArrowLeft.visibility == View.VISIBLE ||
+            row.rowArrowRight.visibility == View.VISIBLE
+        row.rowValuePill.visibility = if (hasValue) View.VISIBLE else View.GONE
+        row.rowValuePill.setBackgroundResource(R.drawable.bg_value_pill_unfocused)
+
         row.root.tag = key
         row.root.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
@@ -1955,12 +1998,29 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     else if (bottom > sy + h) b.settingsView.settingsScroll.smoothScrollTo(0, bottom - h)
                 }
             }
-            row.rowLabel.setTextColor(if (hasFocus) Color.BLACK else 0xD9F4F5F7.toInt())
-            row.rowSub.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
-            row.rowValue.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
-            row.rowArrowLeft.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
-            row.rowArrowRight.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
-            row.rowCheck.setTextColor(if (hasFocus) Color.BLACK else 0xFF4ADE80.toInt())
+            if (!UiMotion.reducedMotion) {
+                row.root.animate().cancel()
+                row.root.animate()
+                    .scaleX(if (hasFocus) 1.02f else 1f)
+                    .scaleY(if (hasFocus) 1.02f else 1f)
+                    .setDuration(130L)
+                    .setInterpolator(UiMotion.EASE_OUT)
+                    .start()
+            } else {
+                row.root.scaleX = 1f
+                row.root.scaleY = 1f
+            }
+            row.rowLabel.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFF1F5F9.toInt())
+            row.rowSub.setTextColor(if (hasFocus) 0x9E0B0E14.toInt() else 0x8CF1F5F9.toInt())
+            row.rowValue.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFE2E8F0.toInt())
+            row.rowArrowLeft.setTextColor(if (hasFocus) 0xB30B0E14.toInt() else 0x99F1F5F9.toInt())
+            row.rowArrowRight.setTextColor(if (hasFocus) 0xB30B0E14.toInt() else 0x99F1F5F9.toInt())
+            row.rowCheck.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFF4ADE80.toInt())
+            if (hasValue) {
+                row.rowValuePill.setBackgroundResource(
+                    if (hasFocus) R.drawable.bg_value_pill_focused else R.drawable.bg_value_pill_unfocused
+                )
+            }
             if (toggleChecked != null) {
                 UiMotion.bindSquishyToggle(
                     track = row.rowSwitchTrack,
@@ -2032,7 +2092,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildHdmiOverridesList(focusKey: String? = "hdmi_override_back") {
-        setSettingsTitle("Appareils HDMI")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Accueil  ›  HDMI",
+            title = "Appareils HDMI",
+            subtitle = "Associer un type d’appareil à chaque port"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -2093,7 +2157,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildAudioPickerList(focusKey: String? = "audio_pick_back") {
-        setSettingsTitle("Playlist audio")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Apparence  ›  Musique",
+            title = "Playlist audio",
+            subtitle = "Pistes saisonnières & import depuis le stockage TV"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -2272,7 +2340,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildWeatherSearchList(focusKey: String? = "weather_search_input") {
-        setSettingsTitle("Ville météo")
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Accueil  ›  Météo",
+            title = "Ville météo",
+            subtitle = "Recherche Open-Meteo & accès rapide"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -2673,14 +2745,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.onboardingView.btnOnboardingNext.text = if (onboardingStep < 2) "Suivant ▶" else "Terminer ✓"
 
         fun bindOnboardingRowFocus(row: ItemSettingsRowBinding, tagKey: String, toggleChecked: Boolean? = null) {
+            val hasValue = row.rowValue.visibility == View.VISIBLE ||
+                row.rowArrowLeft.visibility == View.VISIBLE ||
+                row.rowArrowRight.visibility == View.VISIBLE
+            row.rowValuePill.visibility = if (hasValue) View.VISIBLE else View.GONE
+            row.rowValuePill.setBackgroundResource(R.drawable.bg_value_pill_unfocused)
             row.root.tag = tagKey
             row.root.setOnFocusChangeListener { _, hasFocus ->
-                row.rowLabel.setTextColor(if (hasFocus) Color.BLACK else 0xD9F4F5F7.toInt())
-                row.rowSub.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
-                row.rowValue.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x99F4F5F7.toInt())
-                row.rowArrowLeft.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
-                row.rowArrowRight.setTextColor(if (hasFocus) 0x99000000.toInt() else 0x8CF4F5F7.toInt())
-                row.rowCheck.setTextColor(if (hasFocus) Color.BLACK else 0xFF4ADE80.toInt())
+                row.rowLabel.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFF1F5F9.toInt())
+                row.rowSub.setTextColor(if (hasFocus) 0x9E0B0E14.toInt() else 0x8CF1F5F9.toInt())
+                row.rowValue.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFE2E8F0.toInt())
+                row.rowArrowLeft.setTextColor(if (hasFocus) 0xB30B0E14.toInt() else 0x99F1F5F9.toInt())
+                row.rowArrowRight.setTextColor(if (hasFocus) 0xB30B0E14.toInt() else 0x99F1F5F9.toInt())
+                row.rowCheck.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFF4ADE80.toInt())
+                if (hasValue) {
+                    row.rowValuePill.setBackgroundResource(
+                        if (hasFocus) R.drawable.bg_value_pill_focused else R.drawable.bg_value_pill_unfocused
+                    )
+                }
                 if (toggleChecked != null) {
                     UiMotion.bindSquishyToggle(
                         track = row.rowSwitchTrack,
@@ -3249,14 +3331,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         when (screen) {
             Screen.HOME -> {
+                b.hintsBar.visibility = View.VISIBLE
                 updateHints(listOf("OK" to "Ouvrir", "▲" to "Paramètres", "▼" to "Fond pur"))
                 val target = lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0)
                 target?.post { target.requestFocus() }
             }
-            Screen.DRAWER -> updateHints(listOf("OK" to "Ouvrir", "Retour" to "Accueil"))
-            Screen.SETTINGS -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "Régler", "Retour" to "Fermer"))
-            Screen.IMPORT -> updateHints(listOf("OK" to "Nouveau code", "Retour" to "Fermer & arrêter"))
-            Screen.ONBOARDING -> updateHints(listOf("OK" to "Choisir", "◀ ▶" to "Régler", "Retour" to "Étape préc."))
+            Screen.DRAWER -> {
+                b.hintsBar.visibility = View.VISIBLE
+                updateHints(listOf("OK" to "Ouvrir", "Retour" to "Accueil"))
+            }
+            Screen.SETTINGS -> {
+                b.hintsBar.visibility = View.GONE
+            }
+            Screen.IMPORT -> {
+                b.hintsBar.visibility = View.VISIBLE
+                updateHints(listOf("OK" to "Nouveau code", "Retour" to "Fermer & arrêter"))
+            }
+            Screen.ONBOARDING -> {
+                b.hintsBar.visibility = View.VISIBLE
+                updateHints(listOf("OK" to "Choisir", "◀ ▶" to "Régler", "Retour" to "Étape préc."))
+            }
         }
     }
 

@@ -187,21 +187,21 @@ object UiMotion {
         animate: Boolean,
         density: Float
     ) {
-        val trackW = (38f * density)
-        val trackH = (22f * density)
-        val thumbSize = (16f * density)
+        val trackW = (46f * density)
+        val trackH = (26f * density)
+        val thumbSize = (20f * density)
         val inset = (3f * density)
         val travel = trackW - thumbSize - inset * 2f
         val targetTx = if (checked) travel else 0f
 
         val trackColor = when {
             checked && focused -> 0xFF16A34A.toInt()
-            checked -> 0xFF4ADE80.toInt()
-            focused -> 0x4D000000
-            else -> 0x33FFFFFF
+            checked -> 0xFF22C55E.toInt()
+            focused -> 0x380B0E14
+            else -> 0x29FFFFFF
         }
         val strokeColor = when {
-            focused -> 0x33000000
+            focused -> 0x330B0E14
             else -> 0x26FFFFFF
         }
         track.background = GradientDrawable().apply {

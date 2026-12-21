@@ -9,39 +9,85 @@
         android:id="@+id/settingsScrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#99000000" />
+        android:background="#A604060A" />
 
     <LinearLayout
         android:id="@+id/settingsPanel"
-        android:layout_width="400dp"
+        android:layout_width="496dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
-        android:background="#0B0B0E"
+        android:layout_marginTop="24dp"
+        android:layout_marginEnd="28dp"
+        android:layout_marginBottom="24dp"
+        android:background="@drawable/bg_settings_glass_panel"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:elevation="16dp"
         android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/settingsTitle"
-            android:layout_width="wrap_content"
+        <!-- En-tête : fil d'Ariane + titre + sous-titre -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="32dp"
-            android:layout_marginTop="44dp"
-            android:layout_marginBottom="11dp"
-            android:fontFamily="@font/manrope_semibold"
-            android:letterSpacing="-0.02"
-            android:text="@string/settings_title"
-            android:textColor="#F4F5F7"
-            android:textSize="28sp" />
+            android:orientation="vertical"
+            android:paddingStart="28dp"
+            android:paddingTop="24dp"
+            android:paddingEnd="28dp"
+            android:paddingBottom="16dp">
+
+            <TextView
+                android:id="@+id/settingsBreadcrumb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="@font/manrope_bold"
+                android:letterSpacing="0.12"
+                android:maxLines="1"
+                android:text="OLED TV LAUNCHER"
+                android:textAllCaps="true"
+                android:textColor="#94A3B8"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/settingsTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/manrope_semibold"
+                android:letterSpacing="-0.02"
+                android:text="@string/settings_title"
+                android:textColor="#F8FAFC"
+                android:textSize="26sp" />
+
+            <TextView
+                android:id="@+id/settingsSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:fontFamily="@font/manrope_medium"
+                android:maxLines="2"
+                android:textColor="#8CF1F5F9"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginStart="24dp"
+            android:layout_marginEnd="24dp"
+            android:background="#18FFFFFF" />
 
         <ScrollView
             android:id="@+id/settingsScroll"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
+            android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingStart="24dp"
-            android:paddingTop="3dp"
-            android:paddingEnd="24dp"
-            android:paddingBottom="60dp"
+            android:paddingStart="22dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="22dp"
+            android:paddingBottom="24dp"
             android:scrollbars="none">
 
             <FrameLayout
@@ -52,8 +98,8 @@
 
                 <View
                     android:id="@+id/settingsFocusIndicator"
-                    android:layout_width="3.5dp"
-                    android:layout_height="28dp"
+                    android:layout_width="3dp"
+                    android:layout_height="32dp"
                     android:layout_marginStart="-10dp"
                     android:background="@drawable/bg_focus_indicator"
                     android:importantForAccessibility="no"
@@ -63,8 +109,99 @@
                     android:id="@+id/settingsList"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
                     android:orientation="vertical" />
             </FrameLayout>
         </ScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginStart="24dp"
+            android:layout_marginEnd="24dp"
+            android:background="#16FFFFFF" />
+
+        <!-- Rappel discret des touches télécommande -->
+        <LinearLayout
+            android:id="@+id/settingsFooter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="28dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="28dp"
+            android:paddingBottom="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_keycap_pill"
+                android:fontFamily="@font/manrope_bold"
+                android:paddingStart="7dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="2dp"
+                android:text="OK"
+                android:textColor="#E2E8F0"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="14dp"
+                android:fontFamily="@font/manrope_medium"
+                android:text="Valider"
+                android:textColor="#8CF1F5F9"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_keycap_pill"
+                android:fontFamily="@font/manrope_bold"
+                android:paddingStart="7dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="2dp"
+                android:text="◀ ▶"
+                android:textColor="#E2E8F0"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="14dp"
+                android:fontFamily="@font/manrope_medium"
+                android:text="Régler"
+                android:textColor="#8CF1F5F9"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_keycap_pill"
+                android:fontFamily="@font/manrope_bold"
+                android:paddingStart="7dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="2dp"
+                android:text="Retour"
+                android:textColor="#E2E8F0"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/settingsFooterBackLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="@font/manrope_medium"
+                android:text="Fermer"
+                android:textColor="#8CF1F5F9"
+                android:textSize="11.5sp" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

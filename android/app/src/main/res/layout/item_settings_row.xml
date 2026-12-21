@@ -2,22 +2,23 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="3dp"
+    android:layout_marginBottom="8dp"
     android:background="@drawable/bg_settings_row_selector"
+    android:clipToPadding="false"
     android:focusable="true"
     android:gravity="center_vertical"
-    android:minHeight="42dp"
+    android:minHeight="58dp"
     android:orientation="horizontal"
-    android:paddingStart="11dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="11dp"
-    android:paddingBottom="8dp">
+    android:paddingStart="16dp"
+    android:paddingTop="11dp"
+    android:paddingEnd="16dp"
+    android:paddingBottom="11dp">
 
     <ImageView
         android:id="@+id/rowPreview"
-        android:layout_width="40dp"
-        android:layout_height="22.5dp"
-        android:layout_marginEnd="11dp"
+        android:layout_width="42dp"
+        android:layout_height="26dp"
+        android:layout_marginEnd="13dp"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop"
         android:visibility="gone" />
@@ -25,6 +26,7 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginEnd="12dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -32,54 +34,72 @@
             android:id="@+id/rowLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:ellipsize="end"
             android:fontFamily="@font/manrope_semibold"
-            android:textColor="#D9F4F5F7"
+            android:maxLines="1"
+            android:textColor="#F1F5F9"
             android:textSize="15sp" />
 
         <TextView
             android:id="@+id/rowSub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
             android:fontFamily="@font/manrope_medium"
-            android:textColor="#99F4F5F7"
+            android:maxLines="2"
+            android:textColor="#8CF1F5F9"
+            android:textSize="11.5sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/rowValuePill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_value_pill_unfocused"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="5dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/rowArrowLeft"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:text="◀"
+            android:textColor="#99F1F5F9"
+            android:textSize="10.5sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/rowValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/manrope_semibold"
+            android:textColor="#E2E8F0"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/rowArrowRight"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="▶"
+            android:textColor="#99F1F5F9"
             android:textSize="10.5sp"
             android:visibility="gone" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/rowArrowLeft"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="4dp"
-        android:text="◀"
-        android:textColor="#8CF4F5F7"
-        android:textSize="11sp"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/rowValue"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:fontFamily="@font/manrope_medium"
-        android:textColor="#99F4F5F7"
-        android:textSize="13sp"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/rowArrowRight"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="4dp"
-        android:text="▶"
-        android:textColor="#8CF4F5F7"
-        android:textSize="11sp"
-        android:visibility="gone" />
-
     <FrameLayout
         android:id="@+id/rowSwitchTrack"
-        android:layout_width="38dp"
-        android:layout_height="22dp"
+        android:layout_width="46dp"
+        android:layout_height="26dp"
         android:layout_marginStart="8dp"
         android:clipChildren="false"
         android:clipToPadding="false"
@@ -88,8 +108,8 @@
 
         <View
             android:id="@+id/rowSwitchThumb"
-            android:layout_width="16dp"
-            android:layout_height="16dp"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
             android:layout_gravity="start|center_vertical" />
     </FrameLayout>
 
@@ -97,9 +117,10 @@
         android:id="@+id/rowCheck"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
         android:fontFamily="@font/manrope_bold"
         android:text="✓"
         android:textColor="#4ADE80"
-        android:textSize="14sp"
+        android:textSize="15sp"
         android:visibility="gone" />
 </LinearLayout>

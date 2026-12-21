@@ -175,4 +175,110 @@ class AmbientMusicTest {
         )
         assertEquals(listOf("Petit Papa Noël"), missingOne.map { it.title })
     }
+
+    @Test
+    fun autoStartDecisionHandlesExternalAudioRetriesAndFadeInCurve() {
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.SKIP,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = false,
+                hostActive = true,
+                availableTrackCount = 3,
+                userInitiated = false,
+                externalAudioPlaying = false,
+                retryAttempt = 0
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.SKIP,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = false,
+                availableTrackCount = 3,
+                userInitiated = false,
+                externalAudioPlaying = false,
+                retryAttempt = 0
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.SKIP,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = true,
+                availableTrackCount = 0,
+                userInitiated = false,
+                externalAudioPlaying = false,
+                retryAttempt = 0
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.RETRY_LATER,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = true,
+                availableTrackCount = 3,
+                userInitiated = false,
+                externalAudioPlaying = true,
+                retryAttempt = 0
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.RETRY_LATER,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = true,
+                availableTrackCount = 3,
+                userInitiated = false,
+                externalAudioPlaying = true,
+                retryAttempt = 2
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.SKIP,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = true,
+                availableTrackCount = 3,
+                userInitiated = false,
+                externalAudioPlaying = true,
+                retryAttempt = 3
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.START_NOW,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = true,
+                availableTrackCount = 3,
+                userInitiated = true,
+                externalAudioPlaying = true,
+                retryAttempt = 0
+            )
+        )
+        assertEquals(
+            AmbientMusicMath.AutoStartDecision.START_NOW,
+            AmbientMusicMath.evaluateAutoStart(
+                enabled = true,
+                hostActive = true,
+                availableTrackCount = 3,
+                userInitiated = false,
+                externalAudioPlaying = false,
+                retryAttempt = 0
+            )
+        )
+
+        assertEquals(600L, AmbientMusicMath.nextAutoStartRetryDelayMs(0))
+        assertEquals(1500L, AmbientMusicMath.nextAutoStartRetryDelayMs(1))
+        assertEquals(3000L, AmbientMusicMath.nextAutoStartRetryDelayMs(2))
+        assertNull(AmbientMusicMath.nextAutoStartRetryDelayMs(3))
+
+        val target = 0.25f
+        val s0 = AmbientMusicMath.fadeInGain(target, step = 0)
+        val s4 = AmbientMusicMath.fadeInGain(target, step = 4)
+        val s8 = AmbientMusicMath.fadeInGain(target, step = 8)
+        val sEnd = AmbientMusicMath.fadeInGain(target, step = AmbientMusicMath.FADE_IN_STEPS)
+        assertEquals(0f, s0, 0.0001f)
+        assertTrue(s4 > s0 && s8 > s4 && sEnd > s8)
+        assertEquals(target, sEnd, 0.0001f)
+    }
 }

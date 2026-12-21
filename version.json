@@ -1,7 +1,7 @@
 {
-  "versionCode": 14,
-  "versionName": "2.1.0",
-  "changelog": "Playlists liées aux saisons (Hiver, Printemps, Été, Automne), slots Hiver dédiés (Last Christmas, Petit Papa Noël), toggle Playlist automatique selon la saison et sélecteur de saison dans le portail QR mobile.",
+  "versionCode": 15,
+  "versionName": "2.2.0",
+  "changelog": "Refonte visuelle complète des menus d’options en verre fumé (glassmorphism TV, fil d’Ariane, toggles modernes, focus D-pad net) et correction du démarrage automatique de la musique d’ambiance en mode saisonnier.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-universal-release.apk",
   "apks": {
     "universal": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-universal-release.apk",

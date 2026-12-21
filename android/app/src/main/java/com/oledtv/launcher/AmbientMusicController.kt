@@ -48,6 +48,44 @@ object AmbientMusicMath {
     const val SEASON_SUMMER = "summer"
     const val SEASON_AUTUMN = "autumn"
 
+    enum class AutoStartDecision { START_NOW, RETRY_LATER, SKIP }
+
+    val AUTO_START_RETRY_DELAYS_MS = longArrayOf(600L, 1500L, 3000L)
+    const val FADE_IN_STEPS = 16
+    const val FADE_IN_STEP_DELAY_MS = 50L
+
+    fun nextAutoStartRetryDelayMs(attempt: Int): Long? =
+        AUTO_START_RETRY_DELAYS_MS.getOrNull(attempt)
+
+    fun evaluateAutoStart(
+        enabled: Boolean,
+        hostActive: Boolean,
+        availableTrackCount: Int,
+        userInitiated: Boolean,
+        externalAudioPlaying: Boolean,
+        retryAttempt: Int
+    ): AutoStartDecision {
+        if (!shouldPlay(enabled, hostActive, availableTrackCount)) {
+            return AutoStartDecision.SKIP
+        }
+        if (!userInitiated && externalAudioPlaying) {
+            return if (nextAutoStartRetryDelayMs(retryAttempt) != null) {
+                AutoStartDecision.RETRY_LATER
+            } else {
+                AutoStartDecision.SKIP
+            }
+        }
+        return AutoStartDecision.START_NOW
+    }
+
+    fun fadeInGain(targetGain: Float, step: Int, totalSteps: Int = FADE_IN_STEPS): Float {
+        if (targetGain <= 0f || totalSteps <= 0) return 0f
+        if (step >= totalSteps) return targetGain.coerceIn(0f, 1f)
+        val p = (step.coerceAtLeast(0).toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
+        val eased = 1f - (1f - p) * (1f - p)
+        return (targetGain * eased).coerceIn(0f, 1f)
+    }
+
     val SEASON_SUBDIRS = listOf(SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN)
     val SEASON_TAGS = listOf(SEASON_WINTER, SEASON_SPRING, SEASON_SUMMER, SEASON_AUTUMN, SEASON_ALL)
 
@@ -603,15 +641,45 @@ class AmbientMusicController(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaPlayer: MediaPlayer? = null
+    private var preparingPlayer: MediaPlayer? = null
+    private var preparingSourceKey: String? = null
     private var outgoingPlayer: MediaPlayer? = null
     private var hostActive = false
     private var currentSourceKey: String? = null
     private var savedPositionMs = 0
     private var fadeAnimator: ValueAnimator? = null
+    private var autoStartRetryAttempt = 0
+    private var fadeInStep = 0
+    private var fadeInTargetPlayer: MediaPlayer? = null
     private val rng = Random(System.nanoTime())
 
     private val crossfadeRunnable = Runnable {
         beginAutomaticCrossfade()
+    }
+
+    private val autoStartRetryRunnable = Runnable {
+        if (hostActive && prefs.ambientMusicEnabled) {
+            syncPlayback(userInitiated = false)
+        }
+    }
+
+    private val fadeInRunnable = object : Runnable {
+        override fun run() {
+            val targetMp = fadeInTargetPlayer ?: return
+            if (!hostActive || mediaPlayer !== targetMp) {
+                fadeInTargetPlayer = null
+                return
+            }
+            fadeInStep++
+            val targetGain = AmbientMusicMath.gainForPercent(prefs.ambientMusicVolumePercent)
+            val gain = AmbientMusicMath.fadeInGain(targetGain, fadeInStep, AmbientMusicMath.FADE_IN_STEPS)
+            runCatching { targetMp.setVolume(gain, gain) }
+            if (fadeInStep < AmbientMusicMath.FADE_IN_STEPS) {
+                mainHandler.postDelayed(this, AmbientMusicMath.FADE_IN_STEP_DELAY_MS)
+            } else {
+                fadeInTargetPlayer = null
+            }
+        }
     }
 
     var onTrackChangedListener: ((PlaylistTrack?) -> Unit)? = null
@@ -759,23 +827,43 @@ class AmbientMusicController(
         refreshFromPrefs(userInitiated = true)
     }
 
+    fun startIfEligible() {
+        if (!hostActive || !prefs.ambientMusicEnabled) return
+        val isPlaying = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
+        if (!isPlaying && preparingPlayer == null) {
+            syncPlayback(userInitiated = false)
+        }
+    }
+
+    fun onHostWindowFocusChanged(hasFocus: Boolean) {
+        if (hasFocus) {
+            startIfEligible()
+        }
+    }
+
     fun onHostResume() {
         hostActive = true
+        autoStartRetryAttempt = 0
+        cancelAutoStartRetry()
         syncPlayback(userInitiated = false)
     }
 
     fun onHostPause() {
         hostActive = false
+        cancelAutoStartRetry()
+        releasePreparingPlayer()
         pausePlayback()
     }
 
     fun onHostStop() {
         hostActive = false
+        cancelAutoStartRetry()
         releasePlayer(savePosition = true)
     }
 
     fun onHostDestroy() {
         hostActive = false
+        cancelAutoStartRetry()
         releasePlayer(savePosition = false)
     }
 
@@ -814,11 +902,13 @@ class AmbientMusicController(
         val season = activeSeason()
         val tracks = availableTracks(season)
         if (!AmbientMusicMath.shouldPlay(prefs.ambientMusicEnabled, hostActive, tracks.size)) {
+            cancelAutoStartRetry()
             releasePlayer(savePosition = false)
             return
         }
 
         val track = currentTrack(season) ?: run {
+            cancelAutoStartRetry()
             releasePlayer(savePosition = false)
             return
         }
@@ -854,34 +944,156 @@ class AmbientMusicController(
 
         val existing = mediaPlayer
         if (existing != null && currentSourceKey == sourceKey) {
-            if (existing.isPlaying) {
+            if (runCatching { existing.isPlaying }.getOrDefault(false)) {
+                cancelAutoStartRetry()
+                autoStartRetryAttempt = 0
                 if (userInitiated) {
                     applyVolumeNow()
                 }
                 return
             }
-            if (!userInitiated && isExternalAudioPlaying()) return
-            startWithFadeIn(existing, tracks)
-            return
-        }
-
-        if (!userInitiated && isExternalAudioPlaying()) return
-
-        val created = createPreparedPlayer(track, tracks) ?: return
-        mediaPlayer = created
-        currentSourceKey = sourceKey
-        if (savedPositionMs > 0) {
-            runCatching {
-                val dur = created.duration
-                if (dur > 2000 && savedPositionMs < dur - 1500) {
-                    created.seekTo(savedPositionMs)
-                } else {
-                    savedPositionMs = 0
+            val decision = AmbientMusicMath.evaluateAutoStart(
+                enabled = prefs.ambientMusicEnabled,
+                hostActive = hostActive,
+                availableTrackCount = tracks.size,
+                userInitiated = userInitiated,
+                externalAudioPlaying = isExternalAudioPlaying(),
+                retryAttempt = autoStartRetryAttempt
+            )
+            when (decision) {
+                AmbientMusicMath.AutoStartDecision.SKIP -> return
+                AmbientMusicMath.AutoStartDecision.RETRY_LATER -> {
+                    scheduleAutoStartRetry()
+                    return
+                }
+                AmbientMusicMath.AutoStartDecision.START_NOW -> {
+                    cancelAutoStartRetry()
+                    autoStartRetryAttempt = 0
+                    startWithFadeIn(existing, tracks)
+                    return
                 }
             }
         }
-        startWithFadeIn(created, tracks)
-        onTrackChangedListener?.invoke(track)
+
+        if (preparingPlayer != null && preparingSourceKey == sourceKey) {
+            return
+        }
+
+        val decision = AmbientMusicMath.evaluateAutoStart(
+            enabled = prefs.ambientMusicEnabled,
+            hostActive = hostActive,
+            availableTrackCount = tracks.size,
+            userInitiated = userInitiated,
+            externalAudioPlaying = isExternalAudioPlaying(),
+            retryAttempt = autoStartRetryAttempt
+        )
+        when (decision) {
+            AmbientMusicMath.AutoStartDecision.SKIP -> return
+            AmbientMusicMath.AutoStartDecision.RETRY_LATER -> {
+                scheduleAutoStartRetry()
+                return
+            }
+            AmbientMusicMath.AutoStartDecision.START_NOW -> {
+                cancelAutoStartRetry()
+                autoStartRetryAttempt = 0
+            }
+        }
+
+        preparePlayerAsync(track, tracks, sourceKey)
+    }
+
+    private fun cancelAutoStartRetry() {
+        mainHandler.removeCallbacks(autoStartRetryRunnable)
+    }
+
+    private fun scheduleAutoStartRetry() {
+        cancelAutoStartRetry()
+        val delayMs = AmbientMusicMath.nextAutoStartRetryDelayMs(autoStartRetryAttempt) ?: return
+        autoStartRetryAttempt++
+        mainHandler.postDelayed(autoStartRetryRunnable, delayMs)
+    }
+
+    private fun releasePreparingPlayer() {
+        val prep = preparingPlayer ?: return
+        preparingPlayer = null
+        preparingSourceKey = null
+        runCatching { prep.release() }
+    }
+
+    private fun preparePlayerAsync(
+        track: PlaylistTrack,
+        tracks: List<PlaylistTrack>,
+        sourceKey: String
+    ) {
+        releasePreparingPlayer()
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            when {
+                track.rawResId != null -> {
+                    context.resources.openRawResourceFd(track.rawResId).use { afd ->
+                        mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    }
+                }
+                track.file != null -> {
+                    mp.setDataSource(track.file.absolutePath)
+                }
+                else -> {
+                    mp.release()
+                    return
+                }
+            }
+            mp.setVolume(0f, 0f)
+            mp.setOnErrorListener { failed, _, _ ->
+                when {
+                    failed === outgoingPlayer -> releaseOutgoingPlayer()
+                    failed === preparingPlayer -> releasePreparingPlayer()
+                    failed === mediaPlayer -> releasePlayer(savePosition = false)
+                }
+                true
+            }
+            configureLoopAndCompletion(mp, tracks)
+            preparingPlayer = mp
+            preparingSourceKey = sourceKey
+            mp.setOnPreparedListener { prepared ->
+                if (!hostActive || !prefs.ambientMusicEnabled || preparingPlayer !== prepared) {
+                    if (preparingPlayer === prepared) {
+                        preparingPlayer = null
+                        preparingSourceKey = null
+                    }
+                    runCatching { prepared.release() }
+                    return@setOnPreparedListener
+                }
+                preparingPlayer = null
+                preparingSourceKey = null
+                mediaPlayer = prepared
+                currentSourceKey = sourceKey
+                if (savedPositionMs > 0) {
+                    runCatching {
+                        val dur = prepared.duration
+                        if (dur > 2000 && savedPositionMs < dur - 1500) {
+                            prepared.seekTo(savedPositionMs)
+                        } else {
+                            savedPositionMs = 0
+                        }
+                    }
+                }
+                startWithFadeIn(prepared, tracks)
+                onTrackChangedListener?.invoke(track)
+            }
+            mp.prepareAsync()
+        } catch (_: Throwable) {
+            if (preparingPlayer === mp) {
+                preparingPlayer = null
+                preparingSourceKey = null
+            }
+            runCatching { mp.release() }
+        }
     }
 
     private fun configureLoopAndCompletion(mp: MediaPlayer, tracks: List<PlaylistTrack>) {
@@ -1061,7 +1273,6 @@ class AmbientMusicController(
     }
 
     private fun startWithFadeIn(mp: MediaPlayer, tracks: List<PlaylistTrack>) {
-        val targetGain = AmbientMusicMath.gainForPercent(prefs.ambientMusicVolumePercent)
         cancelFade()
         releaseOutgoingPlayer()
         runCatching {
@@ -1074,17 +1285,11 @@ class AmbientMusicController(
 
         scheduleCrossfadeIfNeeded(mp, tracks)
 
-        fadeAnimator = ValueAnimator.ofFloat(0f, targetGain).apply {
-            duration = FADE_IN_DURATION_MS
-            addUpdateListener { anim ->
-                val activeMp = mediaPlayer
-                if (activeMp === mp && hostActive) {
-                    val v = anim.animatedValue as Float
-                    runCatching { activeMp.setVolume(v, v) }
-                }
-            }
-            start()
-        }
+        val targetGain = AmbientMusicMath.gainForPercent(prefs.ambientMusicVolumePercent)
+        if (targetGain <= 0f) return
+        fadeInTargetPlayer = mp
+        fadeInStep = 0
+        mainHandler.postDelayed(fadeInRunnable, AmbientMusicMath.FADE_IN_STEP_DELAY_MS)
     }
 
     private fun pausePlayback() {
@@ -1113,6 +1318,7 @@ class AmbientMusicController(
     private fun releasePlayer(savePosition: Boolean) {
         cancelScheduledCrossfade()
         cancelFade()
+        releasePreparingPlayer()
         releaseOutgoingPlayer()
         val mp = mediaPlayer
         mediaPlayer = null
@@ -1134,6 +1340,9 @@ class AmbientMusicController(
     }
 
     private fun cancelFade() {
+        mainHandler.removeCallbacks(fadeInRunnable)
+        fadeInTargetPlayer = null
+        fadeInStep = 0
         fadeAnimator?.cancel()
         fadeAnimator = null
     }
