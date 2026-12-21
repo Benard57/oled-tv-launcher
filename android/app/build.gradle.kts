@@ -20,23 +20,19 @@ android {
         applicationId = "com.oledtv.launcher"
         minSdk = 28
         targetSdk = 34
-        versionCode = 15
-        versionName = "2.2.0"
+        versionCode = 16
+        versionName = "2.3.0"
     }
 
     flavorDimensions += "edition"
     productFlavors {
-        create("universal") {
+        create("tv") {
             dimension = "edition"
-            applicationId = "com.oledtv.launcher.universal"
+            applicationId = "com.oledtv.launcher.tv"
         }
-        create("personal") {
+        create("oled") {
             dimension = "edition"
             applicationId = "com.oledtv.launcher"
-        }
-        create("noa") {
-            dimension = "edition"
-            applicationId = "com.noatv.launcher"
         }
     }
 

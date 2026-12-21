@@ -24,7 +24,7 @@ object OtaUpdateParser {
     const val DEFAULT_VERSION_JSON_URL =
         "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/version.json"
 
-    fun parseReleaseInfo(jsonBody: String, flavorId: String): OtaReleaseInfo? {
+    fun parseReleaseInfo(jsonBody: String, flavorId: String = LauncherConfig.FLAVOR_ID): OtaReleaseInfo? {
         val root = MiniJson.parseObject(jsonBody) ?: return null
         val versionCode = (root["versionCode"] as? Number)?.toInt() ?: return null
         if (versionCode <= 0) return null

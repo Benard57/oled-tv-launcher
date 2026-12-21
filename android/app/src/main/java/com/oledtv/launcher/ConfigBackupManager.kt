@@ -46,7 +46,8 @@ object ConfigBackupSerializer {
     fun toJson(
         snapshot: LauncherConfigSnapshot,
         appVersion: String = "2.0.0",
-        exportedAtMs: Long = System.currentTimeMillis()
+        exportedAtMs: Long = System.currentTimeMillis(),
+        includeOledFields: Boolean = FlavorConfig.ENABLE_OLED_FEATURES
     ): String {
         val root = LinkedHashMap<String, Any?>()
         root["schemaVersion"] = SCHEMA_VERSION
@@ -57,8 +58,10 @@ object ConfigBackupSerializer {
         root["seasonalEffectsEnabled"] = snapshot.seasonalEffectsEnabled
         root["seasonalEffectMode"] = snapshot.seasonalEffectMode
         root["seasonalDecorMode"] = snapshot.seasonalDecorMode
-        root["oledProtectionEnabled"] = snapshot.oledProtectionEnabled
-        root["oledPureDelaySec"] = snapshot.oledPureDelaySec
+        if (includeOledFields) {
+            root["oledProtectionEnabled"] = snapshot.oledProtectionEnabled
+            root["oledPureDelaySec"] = snapshot.oledPureDelaySec
+        }
         root["slideshowIntervalSec"] = snapshot.slideshowIntervalSec
         root["ambientMusicEnabled"] = snapshot.ambientMusicEnabled
         root["ambientMusicAutoSeasonal"] = snapshot.ambientMusicAutoSeasonal
@@ -204,7 +207,7 @@ object ConfigBackupManager {
             seasonalEffectsEnabled = prefs.seasonalEffectsEnabled,
             seasonalEffectMode = prefs.seasonalEffectMode,
             seasonalDecorMode = prefs.seasonalDecorMode,
-            oledProtectionEnabled = prefs.oledProtectionEnabled,
+            oledProtectionEnabled = if (FlavorConfig.ENABLE_OLED_FEATURES) prefs.oledProtectionEnabled else false,
             oledPureDelaySec = prefs.oledPureDelaySec,
             slideshowIntervalSec = prefs.slideshowIntervalSec,
             ambientMusicEnabled = prefs.ambientMusicEnabled,
@@ -231,8 +234,10 @@ object ConfigBackupManager {
         prefs.seasonalEffectMode = snapshot.seasonalEffectMode
         prefs.seasonalEffectsEnabled = snapshot.seasonalEffectsEnabled
         prefs.seasonalDecorMode = snapshot.seasonalDecorMode
-        prefs.oledProtectionEnabled = snapshot.oledProtectionEnabled
-        prefs.oledPureDelaySec = snapshot.oledPureDelaySec
+        if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            prefs.oledProtectionEnabled = snapshot.oledProtectionEnabled
+            prefs.oledPureDelaySec = snapshot.oledPureDelaySec
+        }
         prefs.slideshowIntervalSec = snapshot.slideshowIntervalSec
         prefs.ambientMusicEnabled = snapshot.ambientMusicEnabled
         prefs.ambientMusicAutoSeasonal = snapshot.ambientMusicAutoSeasonal

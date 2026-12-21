@@ -1,11 +1,10 @@
 {
-  "versionCode": 15,
-  "versionName": "2.2.0",
-  "changelog": "Refonte visuelle complète des menus d’options en verre fumé (glassmorphism TV, fil d’Ariane, toggles modernes, focus D-pad net) et correction du démarrage automatique de la musique d’ambiance en mode saisonnier.",
-  "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-universal-release.apk",
+  "versionCode": 16,
+  "versionName": "2.3.0",
+  "changelog": "Séparation propre en 2 éditions : TV (sans aucun module OLED) et OLED (protection anti-burn-in complète), avec mises à jour OTA dédiées par édition.",
+  "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
-    "universal": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-universal-release.apk",
-    "personal": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-personal-release.apk",
-    "noa": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-noa-release.apk"
+    "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
+    "oled": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-oled-release.apk"
   }
 }

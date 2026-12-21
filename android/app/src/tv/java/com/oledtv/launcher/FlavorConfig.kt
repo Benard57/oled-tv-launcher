@@ -2,11 +2,12 @@ package com.oledtv.launcher
 
 object FlavorConfig {
 
-    const val FLAVOR_ID = "universal"
+    const val FLAVOR_ID = "tv"
     const val MAX_HDMI_PORTS = 4
     const val DYNAMIC_CEC_LABELS = true
     const val IS_HOME_LAUNCHER = true
     const val ENABLE_ONBOARDING_BY_DEFAULT = true
+    const val ENABLE_OLED_FEATURES = false
     const val OLED_PROTECTION_DEFAULT = false
 
     val WEATHER_LAT: Double? = null

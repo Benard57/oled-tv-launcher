@@ -6,13 +6,15 @@ Launcher **Android TV / Google TV** ultra-léger (~2,5 Mo, Kotlin + XML / ViewBi
 
 ## Fonctionnalités clés (v2.0.0)
 
-### 3 variantes disponibles
+### 2 éditions disponibles (`tv` & `oled`)
 
-| Variante | Package ID | Rôle `HOME` | Assistant 1er démarrage | Protection OLED par défaut | Ports HDMI par défaut |
+| Édition | Package ID | Rôle `HOME` | Protection OLED | Effet de respiration | Réglages & JSON |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`universal`** | `com.oledtv.launcher.universal` | Oui | Oui (3 étapes D-pad) | Désactivée (adaptable TV LED) | 4 ports configurables |
-| **`personal`** | `com.oledtv.launcher` | Oui | Relançable depuis Réglages | Activée (dalle OLED) | 4 ports (PS5, Switch, Blu-ray, Orange) |
-| **`noa`** | `com.noatv.launcher` | Oui | Relançable depuis Réglages | Désactivée | 3 ports |
+| **`tv`** (LED / LCD) | `com.oledtv.launcher.tv` | Oui | Désactivée à la compilation | Désactivé | Aucune option ni clé OLED |
+| **`oled`** (Dalle OLED) | `com.oledtv.launcher` | Oui | Complète (activée par défaut, toggle dans *Réglages → Système / OLED*) | Actif | Options & clés OLED complètes |
+
+- **Assistant de premier démarrage** : onboarding en 3 étapes navigable au D-pad au premier lancement uniquement (relançable depuis *Réglages*).
+- **4 ports HDMI configurables** avec détection HDMI-CEC.
 
 ### Protection anti-burn-in OLED (optionnelle)
 - **Pixel shift Lissajous** subtil et **atténuation automatique** de l'interface après inactivité.
@@ -44,12 +46,12 @@ Launcher **Android TV / Google TV** ultra-léger (~2,5 Mo, Kotlin + XML / ViewBi
 ## Installation rapide
 
 ### Option 1 : Directement sur la TV
-1. Télécharge **`app-universal-release.apk`** depuis la page [Releases](https://github.com/Benard57/oled-tv-launcher/releases).
+1. Télécharge **`app-tv-release.apk`** (TV LED/LCD standard) ou **`app-oled-release.apk`** (TV OLED) depuis la page [Releases](https://github.com/Benard57/oled-tv-launcher/releases).
 2. Transfère et installe l'APK sur la TV avec **Send Files to TV** ou **Downloader** (autorise l'installation depuis des sources inconnues si demandé).
 
 ### Option 2 : Via ADB (PC → TV)
 ```sh
-adb install -r app-universal-release.apk
+adb install -r app-tv-release.apk   # ou app-oled-release.apk
 ```
 
 ### Définir comme launcher par défaut
@@ -64,10 +66,10 @@ Prérequis : **JDK 17** et **Android SDK** (API 35).
 
 ```sh
 cd android
-./gradlew testUniversalDebugUnitTest testPersonalDebugUnitTest testNoaDebugUnitTest
-./gradlew assembleUniversalRelease assemblePersonalRelease assembleNoaRelease
+./gradlew testTvDebugUnitTest testOledDebugUnitTest
+./gradlew assembleTvRelease assembleOledRelease
 ```
 
-Les APKs générés se trouvent dans `android/app/build/outputs/apk/<variante>/release/`.
+Les APKs générés se trouvent dans `android/app/build/outputs/apk/tv/release/app-tv-release.apk` et `android/app/build/outputs/apk/oled/release/app-oled-release.apk`.
 
 > Pour la signature release locale, créez un fichier `android/keystore.properties` (non suivi par Git) contenant `storeFile`, `storePassword`, `keyAlias` et `keyPassword`.

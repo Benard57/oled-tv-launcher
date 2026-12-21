@@ -29,37 +29,55 @@ class V2FeaturesTest {
     }
 
     @Test
-    fun otaParserHandlesFlavorMapFallbackAndRejectsInsecureHttp() {
+    fun otaParserHandlesTwoFlavorMapAndRejectsInsecureHttp() {
         val json = """
             {
-              "versionCode": 14,
-              "versionName": "2.1.0",
-              "changelog": "Améliorations de fluidité",
-              "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/download/v2.1.0/app-universal-release.apk",
+              "versionCode": 16,
+              "versionName": "2.3.0",
+              "changelog": "Séparation en 2 éditions TV et OLED",
+              "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
               "apks": {
-                "universal": "https://github.com/Benard57/oled-tv-launcher/releases/download/v2.1.0/app-universal-release.apk",
-                "personal": "https://github.com/Benard57/oled-tv-launcher/releases/download/v2.1.0/app-personal-release.apk",
-                "noa": "https://github.com/Benard57/oled-tv-launcher/releases/download/v2.1.0/app-noa-release.apk"
+                "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
+                "oled": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-oled-release.apk"
               }
             }
         """.trimIndent()
 
-        val personal = OtaUpdateParser.parseReleaseInfo(json, "personal")
-        assertNotNull(personal)
-        assertEquals(14, personal!!.versionCode)
-        assertEquals("2.1.0", personal.versionName)
-        assertTrue(personal.apkUrl.endsWith("app-personal-release.apk"))
-        assertTrue(OtaUpdateParser.isUpdateAvailable(13, personal))
-        assertFalse(OtaUpdateParser.isUpdateAvailable(14, personal))
+        val tv = OtaUpdateParser.parseReleaseInfo(json, "tv")
+        assertNotNull(tv)
+        assertEquals(16, tv!!.versionCode)
+        assertEquals("2.3.0", tv.versionName)
+        assertTrue(tv.apkUrl.endsWith("app-tv-release.apk"))
+        assertTrue(OtaUpdateParser.isUpdateAvailable(15, tv))
+        assertFalse(OtaUpdateParser.isUpdateAvailable(16, tv))
+
+        val oled = OtaUpdateParser.parseReleaseInfo(json, "oled")
+        assertNotNull(oled)
+        assertTrue(oled!!.apkUrl.endsWith("app-oled-release.apk"))
 
         val fallback = OtaUpdateParser.parseReleaseInfo(json, "unknown_flavor")
         assertNotNull(fallback)
-        assertTrue(fallback!!.apkUrl.endsWith("app-universal-release.apk"))
+        assertTrue(fallback!!.apkUrl.endsWith("app-tv-release.apk"))
 
         val insecureJson = """
-            {"versionCode": 15, "versionName": "2.2.0", "apkUrl": "http://example.com/evil.apk"}
+            {"versionCode": 17, "versionName": "2.4.0", "apkUrl": "http://example.com/evil.apk"}
         """.trimIndent()
-        assertNull(OtaUpdateParser.parseReleaseInfo(insecureJson, "universal"))
+        assertNull(OtaUpdateParser.parseReleaseInfo(insecureJson, "tv"))
+    }
+
+    @Test
+    fun backupSerializerOmitsOledFieldsWhenDisabled() {
+        val snapshot = LauncherConfigSnapshot(
+            oledProtectionEnabled = true,
+            oledPureDelaySec = 600
+        )
+        val tvJson = ConfigBackupSerializer.toJson(snapshot, includeOledFields = false)
+        assertFalse(tvJson.contains("oledProtectionEnabled"))
+        assertFalse(tvJson.contains("oledPureDelaySec"))
+
+        val oledJson = ConfigBackupSerializer.toJson(snapshot, includeOledFields = true)
+        assertTrue(oledJson.contains("oledProtectionEnabled"))
+        assertTrue(oledJson.contains("oledPureDelaySec"))
     }
 
     @Test
@@ -173,7 +191,15 @@ class V2FeaturesTest {
         val json = ConfigBackupSerializer.toJson(original, appVersion = "2.0.0", exportedAtMs = 1700000000000L)
         val restored = ConfigBackupSerializer.fromJson(json).getOrThrow()
 
-        assertEquals(original, restored)
+        val expected = if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            original
+        } else {
+            original.copy(
+                oledProtectionEnabled = false,
+                oledPureDelaySec = LauncherPrefs.DEFAULT_OLED_PURE_DELAY_SEC
+            )
+        }
+        assertEquals(expected, restored)
         assertTrue(ConfigBackupSerializer.fromJson("not json at all").isFailure)
 
         // Rétrocompatibilité v2.0.0 : sans le champ ambientMusicAutoSeasonal, défaut à true

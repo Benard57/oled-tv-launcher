@@ -216,7 +216,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
         b.seasonalOverlay.setTileSources(b.homeContainer, b.appsRow, b.consolesRow)
         UiMotion.reducedMotion = prefs.performanceMode
-        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+        if (!FlavorConfig.ENABLE_OLED_FEATURES) {
+            b.ambientBreathing.visibility = View.GONE
+            b.ambientBreathing.setBreathingEnabled(false)
+            b.oledDimVeil.visibility = View.GONE
+        }
+        oledProtection.setProtectionEnabled(FlavorConfig.ENABLE_OLED_FEATURES && prefs.oledProtectionEnabled)
         oledProtection.setPerformanceMode(prefs.performanceMode)
         oledProtection.setAutoPureDelaySeconds(prefs.oledPureDelaySec)
 
@@ -1016,7 +1021,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun rebuildSettingsMainList(focusKey: String? = "cat_home") {
         setSettingsHeader(
-            breadcrumb = "OLED TV LAUNCHER",
+            breadcrumb = if (FlavorConfig.ENABLE_OLED_FEATURES) "OLED TV LAUNCHER" else "TV LAUNCHER",
             title = getString(R.string.settings_title),
             subtitle = "Personnalisation, effets saisonniers & système",
             isRoot = true
@@ -1097,18 +1102,28 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         bindRowFocus(phoneRow, "cat_phone_portal", isAction = true)
         list.addView(phoneRow.root)
 
-        val oledLabel = if (prefs.oledProtectionEnabled) {
-            "OLED ON (${OledProtectionMath.formatDelay(prefs.oledPureDelaySec)})"
+        if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            val oledLabel = if (prefs.oledProtectionEnabled) {
+                "OLED ON (${OledProtectionMath.formatDelay(prefs.oledPureDelaySec)})"
+            } else {
+                "Protection OLED OFF"
+            }
+            addCategoryRow(
+                key = "cat_system",
+                title = "Système / OLED",
+                subtitle = "$oledLabel · OTA v${BuildConfig.VERSION_NAME} · Export JSON",
+                target = SettingsSubmenu.SYSTEM,
+                initialFocus = "oled_protection_toggle"
+            )
         } else {
-            "Protection OLED OFF"
+            addCategoryRow(
+                key = "cat_system",
+                title = "Système",
+                subtitle = "OTA v${BuildConfig.VERSION_NAME} · Sauvegarde JSON",
+                target = SettingsSubmenu.SYSTEM,
+                initialFocus = "pure_wallpaper"
+            )
         }
-        addCategoryRow(
-            key = "cat_system",
-            title = "Système / OLED",
-            subtitle = "$oledLabel · OTA v${BuildConfig.VERSION_NAME} · Export JSON",
-            target = SettingsSubmenu.SYSTEM,
-            initialFocus = "oled_protection_toggle"
-        )
 
         focusSettingsRowByTag(list, focusKey)
     }
@@ -1625,12 +1640,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         focusSettingsRowByTag(list, focusKey)
     }
 
-    private fun rebuildSettingsSystemList(focusKey: String? = "oled_protection_toggle") {
-        setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Système / OLED",
-            title = "Système / OLED",
-            subtitle = "Protection dalle OLED, mises à jour OTA & sauvegarde"
-        )
+    private fun rebuildSettingsSystemList(
+        focusKey: String? = if (FlavorConfig.ENABLE_OLED_FEATURES) "oled_protection_toggle" else "pure_wallpaper"
+    ) {
+        if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            setSettingsHeader(
+                breadcrumb = "Paramètres  ›  Système / OLED",
+                title = "Système / OLED",
+                subtitle = "Protection dalle OLED, mises à jour OTA & sauvegarde"
+            )
+        } else {
+            setSettingsHeader(
+                breadcrumb = "Paramètres  ›  Système",
+                title = "Système",
+                subtitle = "Mises à jour OTA, sauvegarde & assistant"
+            )
+        }
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
@@ -1639,50 +1664,52 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_system", forward = false)
         }
 
-        // Toggle Protection OLED (désactivable sur TV LED classique pour zéro overhead)
-        val oledToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        oledToggleRow.rowLabel.text = "Protection OLED"
-        oledToggleRow.rowSub.visibility = View.VISIBLE
-        oledToggleRow.rowSub.text = "Pixel shift + veille anti-burn-in (uniquement sur dalle OLED)"
-        val toggleOled = {
-            prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
-            pendingToggleAnimateKey = "oled_protection_toggle"
-            oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
-            rebuildSettingsSystemList("oled_protection_toggle")
-        }
-        bindSquishyToggleRow(oledToggleRow, "oled_protection_toggle", prefs.oledProtectionEnabled, toggleOled)
-        list.addView(oledToggleRow.root)
+        if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            // Toggle Protection OLED (désactivable sur TV LED classique pour zéro overhead)
+            val oledToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            oledToggleRow.rowLabel.text = "Protection OLED"
+            oledToggleRow.rowSub.visibility = View.VISIBLE
+            oledToggleRow.rowSub.text = "Pixel shift + veille anti-burn-in (uniquement sur dalle OLED)"
+            val toggleOled = {
+                prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
+                pendingToggleAnimateKey = "oled_protection_toggle"
+                oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+                rebuildSettingsSystemList("oled_protection_toggle")
+            }
+            bindSquishyToggleRow(oledToggleRow, "oled_protection_toggle", prefs.oledProtectionEnabled, toggleOled)
+            list.addView(oledToggleRow.root)
 
-        if (prefs.oledProtectionEnabled) {
-            val delayRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            delayRow.rowLabel.text = "Veille OLED (fond pur)"
-            delayRow.rowSub.visibility = View.VISIBLE
-            delayRow.rowSub.text = "Masque l’UI après inactivité (anti-burn-in)"
-            delayRow.rowArrowLeft.visibility = View.VISIBLE
-            delayRow.rowValue.visibility = View.VISIBLE
-            delayRow.rowArrowRight.visibility = View.VISIBLE
-            delayRow.rowValue.text = OledProtectionMath.formatDelay(prefs.oledPureDelaySec)
-            val adjustDelay = { delta: Int, wrap: Boolean ->
-                val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap)
-                prefs.oledPureDelaySec = next
-                oledProtection.setAutoPureDelaySeconds(next)
-                rebuildSettingsSystemList("oled_pure_delay")
-            }
-            delayRow.root.setOnClickListener { adjustDelay(1, true) }
-            delayRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        adjustDelay(-1, false)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        adjustDelay(1, false)
-                        return@setOnKeyListener true
-                    }
+            if (prefs.oledProtectionEnabled) {
+                val delayRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                delayRow.rowLabel.text = "Veille OLED (fond pur)"
+                delayRow.rowSub.visibility = View.VISIBLE
+                delayRow.rowSub.text = "Masque l’UI après inactivité (anti-burn-in)"
+                delayRow.rowArrowLeft.visibility = View.VISIBLE
+                delayRow.rowValue.visibility = View.VISIBLE
+                delayRow.rowArrowRight.visibility = View.VISIBLE
+                delayRow.rowValue.text = OledProtectionMath.formatDelay(prefs.oledPureDelaySec)
+                val adjustDelay = { delta: Int, wrap: Boolean ->
+                    val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap)
+                    prefs.oledPureDelaySec = next
+                    oledProtection.setAutoPureDelaySeconds(next)
+                    rebuildSettingsSystemList("oled_pure_delay")
                 }
-                false
+                delayRow.root.setOnClickListener { adjustDelay(1, true) }
+                delayRow.root.setOnKeyListener { _, keyCode, event ->
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                            adjustDelay(-1, false)
+                            return@setOnKeyListener true
+                        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                            adjustDelay(1, false)
+                            return@setOnKeyListener true
+                        }
+                    }
+                    false
+                }
+                bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
+                list.addView(delayRow.root)
             }
-            bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
-            list.addView(delayRow.root)
         }
 
         val photoCount = slideshowController.currentPhotoCount()
@@ -2659,7 +2686,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun applyAllPreferencesAfterImport() {
         UiMotion.reducedMotion = prefs.performanceMode
-        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+        oledProtection.setProtectionEnabled(FlavorConfig.ENABLE_OLED_FEATURES && prefs.oledProtectionEnabled)
         oledProtection.setPerformanceMode(prefs.performanceMode)
         oledProtection.setAutoPureDelaySeconds(prefs.oledPureDelaySec)
         applyBackground()
@@ -2721,7 +2748,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         hideSoftKeyboard()
         prefs.onboardingCompleted = true
         UiMotion.reducedMotion = prefs.performanceMode
-        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+        oledProtection.setProtectionEnabled(FlavorConfig.ENABLE_OLED_FEATURES && prefs.oledProtectionEnabled)
         oledProtection.setPerformanceMode(prefs.performanceMode)
         weatherController.clearFailureBackoff()
         lastWeatherReading = weatherController.getCachedReading()
@@ -2789,41 +2816,47 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         when (onboardingStep) {
             0 -> {
-                b.onboardingView.onboardingTitle.text = "Ville météo & Type d’écran"
-                b.onboardingView.onboardingSubtitle.text =
-                    "Choisis ta ville pour la météo locale et active la protection OLED uniquement si ta TV est OLED."
+                if (FlavorConfig.ENABLE_OLED_FEATURES) {
+                    b.onboardingView.onboardingTitle.text = "Ville météo & Type d’écran"
+                    b.onboardingView.onboardingSubtitle.text =
+                        "Choisis ta ville pour la météo locale et active la protection OLED uniquement si ta TV est OLED."
 
-                // Toggle Protection OLED
-                val oledRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                oledRow.rowLabel.text = "Protection OLED"
-                oledRow.rowSub.visibility = View.VISIBLE
-                oledRow.rowSub.text = "Pixel shift + veille anti-burn-in (désactivé sur LED classique)"
-                oledRow.rowSwitchTrack.visibility = View.VISIBLE
-                UiMotion.bindSquishyToggle(
-                    track = oledRow.rowSwitchTrack,
-                    thumb = oledRow.rowSwitchThumb,
-                    checked = prefs.oledProtectionEnabled,
-                    focused = false,
-                    animate = false,
-                    density = density
-                )
-                val toggleOled = {
-                    prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
-                    oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
-                    renderOnboardingStep(keepFocus = true, focusTag = "onb_oled")
-                }
-                oledRow.root.setOnClickListener { toggleOled() }
-                oledRow.root.setOnKeyListener { _, keyCode, event ->
-                    if (event.action == KeyEvent.ACTION_DOWN &&
-                        (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-                    ) {
-                        toggleOled()
-                        return@setOnKeyListener true
+                    // Toggle Protection OLED
+                    val oledRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                    oledRow.rowLabel.text = "Protection OLED"
+                    oledRow.rowSub.visibility = View.VISIBLE
+                    oledRow.rowSub.text = "Pixel shift + veille anti-burn-in (désactivé sur LED classique)"
+                    oledRow.rowSwitchTrack.visibility = View.VISIBLE
+                    UiMotion.bindSquishyToggle(
+                        track = oledRow.rowSwitchTrack,
+                        thumb = oledRow.rowSwitchThumb,
+                        checked = prefs.oledProtectionEnabled,
+                        focused = false,
+                        animate = false,
+                        density = density
+                    )
+                    val toggleOled = {
+                        prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
+                        oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+                        renderOnboardingStep(keepFocus = true, focusTag = "onb_oled")
                     }
-                    false
+                    oledRow.root.setOnClickListener { toggleOled() }
+                    oledRow.root.setOnKeyListener { _, keyCode, event ->
+                        if (event.action == KeyEvent.ACTION_DOWN &&
+                            (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+                        ) {
+                            toggleOled()
+                            return@setOnKeyListener true
+                        }
+                        false
+                    }
+                    bindOnboardingRowFocus(oledRow, "onb_oled", toggleChecked = prefs.oledProtectionEnabled)
+                    list.addView(oledRow.root)
+                } else {
+                    b.onboardingView.onboardingTitle.text = "Ville météo"
+                    b.onboardingView.onboardingSubtitle.text =
+                        "Choisis ta ville pour afficher la météo locale sur l’accueil."
                 }
-                bindOnboardingRowFocus(oledRow, "onb_oled", toggleChecked = prefs.oledProtectionEnabled)
-                list.addView(oledRow.root)
 
                 val curPreset = WeatherCities.resolveFromPrefs(prefs)
                 addSettingsHeader(list, "Ville météo (actuelle : ${curPreset.label})")
@@ -2895,7 +2928,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                             onboardingWeatherResults = emptyList()
                             onboardingWeatherQuery = ""
                             showToast("Ville météo : ${city.name}")
-                            renderOnboardingStep(keepFocus = true, focusTag = "onb_oled")
+                            renderOnboardingStep(
+                                keepFocus = true,
+                                focusTag = if (FlavorConfig.ENABLE_OLED_FEATURES) "onb_oled" else "onb_weather_input"
+                            )
                         }
                         bindOnboardingRowFocus(row, rowKey)
                         list.addView(row.root)

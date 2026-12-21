@@ -143,11 +143,12 @@ class OledProtectionController(
     private val onPureModeChanged: (Boolean) -> Unit
 ) {
 
+    private val oledFeaturesEnabled: Boolean = FlavorConfig.ENABLE_OLED_FEATURES
     private var running = false
     private var hostStarted = false
     private var homeVisible = true
     private var bgAnimated = true
-    private var protectionEnabled = true
+    private var protectionEnabled = oledFeaturesEnabled
     private var performanceMode = false
     private var startUptimeMs = 0L
     private var lastActivityUptimeMs = 0L
@@ -174,7 +175,11 @@ class OledProtectionController(
     }
 
     private fun updateTickLoopAndVisuals() {
-        val activeProtection = protectionEnabled && !performanceMode
+        val activeProtection = oledFeaturesEnabled && protectionEnabled && !performanceMode
+        if (!oledFeaturesEnabled) {
+            ambientBreathing.visibility = View.GONE
+            oledDimVeil.visibility = View.GONE
+        }
         ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection)
         if (!activeProtection) {
             homeContainer.translationX = 0f
@@ -219,7 +224,11 @@ class OledProtectionController(
             onPureModeChanged(false)
         }
         resetUiAlphaImmediate()
-        val activeProtection = protectionEnabled && !performanceMode
+        val activeProtection = oledFeaturesEnabled && protectionEnabled && !performanceMode
+        if (!oledFeaturesEnabled) {
+            ambientBreathing.visibility = View.GONE
+            oledDimVeil.visibility = View.GONE
+        }
         ambientBreathing.setBreathingEnabled(bgAnimated && activeProtection)
         if (activeProtection) {
             if (!running) {
@@ -258,7 +267,7 @@ class OledProtectionController(
 
     fun setBackgroundAnimated(enabled: Boolean) {
         bgAnimated = enabled
-        val effective = enabled && protectionEnabled && !performanceMode
+        val effective = enabled && oledFeaturesEnabled && protectionEnabled && !performanceMode
         ambientBreathing.setBreathingEnabled(effective)
         if (!effective) {
             resetTransform(bgImage)
@@ -389,7 +398,7 @@ class OledProtectionController(
             allowAutoPure = homeVisible,
             manualPure = manualPureMode,
             autoPureDelaySec = autoPureDelaySec.toFloat(),
-            protectionEnabled = protectionEnabled && !performanceMode
+            protectionEnabled = oledFeaturesEnabled && protectionEnabled && !performanceMode
         )
 
         // 1. Pixel shift global de l'interface (compositor-only, zéro relayout)

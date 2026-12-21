@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OLED TV Launcher</string>
+    <string name="bg_black_title">Noir OLED pur</string>
+    <string name="bg_black_sub">Pixels éteints · #000000</string>
+</resources>

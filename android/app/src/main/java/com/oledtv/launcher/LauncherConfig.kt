@@ -277,6 +277,7 @@ object LauncherConfig {
     val DYNAMIC_CEC_LABELS: Boolean get() = FlavorConfig.DYNAMIC_CEC_LABELS
     val IS_HOME_LAUNCHER: Boolean get() = FlavorConfig.IS_HOME_LAUNCHER
     val ENABLE_ONBOARDING_BY_DEFAULT: Boolean get() = FlavorConfig.ENABLE_ONBOARDING_BY_DEFAULT
+    val ENABLE_OLED_FEATURES: Boolean get() = FlavorConfig.ENABLE_OLED_FEATURES
     val OLED_PROTECTION_DEFAULT: Boolean get() = FlavorConfig.OLED_PROTECTION_DEFAULT
     val WEATHER_LAT: Double? get() = FlavorConfig.WEATHER_LAT
     val WEATHER_LON: Double? get() = FlavorConfig.WEATHER_LON
