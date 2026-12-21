@@ -109,6 +109,7 @@ class LocalUploadServer private constructor(
         val spotifyConnected: Boolean = false,
         val spotifyClientId: String = "",
         val spotifyHasClientId: Boolean = false,
+        val spotifyUsingDefaultClientId: Boolean = false,
         val audioSource: String = LauncherPrefs.AUDIO_SOURCE_LOCAL
     )
 
@@ -277,7 +278,9 @@ class LocalUploadServer private constructor(
                 if (session.method != Method.GET) return methodNotAllowed()
                 val st = listener.onPortalStatusRequested()
                 val hostIp = resolveHostIp(session)
-                val callbackUrl = SpotifyAuthMath.buildCallbackUri(hostIp, listeningPort)
+                val relayUrl = BuildConfig.SPOTIFY_RELAY_CALLBACK_URL
+                    .ifBlank { SpotifyAuthMath.SPOTIFY_RELAY_CALLBACK_URL }
+                val callbackUrl = SpotifyAuthMath.resolveEffectiveRedirectUri(hostIp, listeningPort, relayUrl)
                 val json = MiniJson.encode(
                     mapOf(
                         "weatherCity" to st.weatherCity,
@@ -289,6 +292,7 @@ class LocalUploadServer private constructor(
                         "spotifyConnected" to st.spotifyConnected,
                         "spotifyClientId" to st.spotifyClientId,
                         "spotifyHasClientId" to st.spotifyHasClientId,
+                        "spotifyUsingDefaultClientId" to st.spotifyUsingDefaultClientId,
                         "spotifyCallbackUrl" to callbackUrl,
                         "audioSource" to st.audioSource
                     ),
@@ -604,7 +608,7 @@ class LocalUploadServer private constructor(
                     spotifyResultPageHtml(
                         success = false,
                         title = "Configuration Spotify incomplète",
-                        detail = err.message ?: "Renseigne d’abord un Spotify Client ID valide.",
+                        detail = err.message ?: "Renseigne un Spotify Client ID valide dans « Options avancées ».",
                         portalUrl = "/u/$token?tab=spotify"
                     )
                 ).apply { addHeader("Cache-Control", "no-store") }

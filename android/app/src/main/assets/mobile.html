@@ -26,15 +26,27 @@
     .tab { padding: 10px 4px; border: 0; border-radius: 12px; background: transparent; color: rgba(244,245,247,.68);
         font: 600 12.5px inherit; cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
     .tab.active { background: #f4f5f7; color: #05050b; }
-    .spotify-btn { width: 100%; padding: 14px; border: 0; border-radius: 14px; font: 700 15.5px inherit;
-        background: #1ed760; color: #052e16; cursor: pointer; }
+    .spotify-btn { width: 100%; padding: 16px 18px; border: 0; border-radius: 14px; font: 700 16px inherit;
+        background: #1ed760; color: #052e16; cursor: pointer; display: inline-flex; align-items: center;
+        justify-content: center; gap: 10px; transition: transform .15s ease, opacity .15s ease; }
+    .spotify-btn:active:not(:disabled) { transform: scale(0.98); }
     .spotify-btn:disabled { opacity: .4; cursor: default; }
     .spotify-status { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px;
         background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); margin-bottom: 14px; font-size: 13.5px; }
     .spotify-dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
     .spotify-dot.on { background: #1ed760; }
+    .adv-accordion { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+    .adv-accordion summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px;
+        font-size: 12.5px; font-weight: 600; color: rgba(244,245,247,.52); user-select: none; }
+    .adv-accordion summary::-webkit-details-marker { display: none; }
+    .adv-accordion summary::before { content: "▸"; display: inline-block; transition: transform .18s ease; }
+    .adv-accordion[open] summary::before { transform: rotate(90deg); }
+    .adv-accordion[open] summary { color: rgba(244,245,247,.78); }
+    .adv-body { margin-top: 10px; padding: 12px; border-radius: 12px; background: rgba(0,0,0,.24);
+        border: 1px solid rgba(255,255,255,.08); }
+    .adv-note { margin: 0 0 10px; font-size: 12.5px; color: rgba(244,245,247,.58); }
     .uri-box { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px 12px; border-radius: 10px;
-        background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.1); color: #a5b4fc; word-break: break-all; margin: 8px 0 12px; }
+        background: rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.1); color: #a5b4fc; word-break: break-all; margin: 6px 0 0; }
     .panel { display: none; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09);
         border-radius: 20px; padding: 18px; }
     .panel.active { display: block; }
@@ -190,18 +202,29 @@
             <span class="spotify-dot" id="spotify-dot"></span>
             <span id="spotify-status-text">Vérification du statut Spotify…</span>
         </div>
-        <div class="season-label">Spotify Client ID (OAuth 2.0 PKCE · aucun secret requis)</div>
-        <div class="search-row" style="margin-bottom:10px">
-            <input id="spotify-client-id" type="text" placeholder="Colle ton Client ID Spotify…" autocomplete="off" spellcheck="false">
-            <button class="ghost" id="spotify-save-id" type="button" style="width:auto;padding:0 14px">OK</button>
-        </div>
-        <div class="season-label">Redirect URI à autoriser dans Spotify Developer Dashboard</div>
-        <div class="uri-box" id="spotify-callback-uri">http://…/spotify/callback</div>
-        <button class="spotify-btn" id="spotify-connect" type="button">Connecter mon compte Spotify</button>
+        <button class="spotify-btn" id="spotify-connect" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.59 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.16a.75.75 0 1 1-.33-1.46c4.57-1.04 8.49-.59 11.66 1.34.35.22.46.68.25 1.03zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 0 1-.54-1.8c4.36-1.32 9.79-.68 13.49 1.6.44.27.58.85.31 1.29zm.1-2.84C14.04 8.56 7.66 8.35 3.97 9.47a1.12 1.12 0 1 1-.65-2.15c4.24-1.29 11.29-1.04 15.74 1.6a1.12 1.12 0 1 1-1.15 1.94z"/>
+            </svg>
+            <span id="spotify-connect-label">Se connecter à Spotify</span>
+        </button>
         <button class="ghost" id="spotify-disconnect" type="button" style="margin-top:10px;display:none">Déconnecter Spotify</button>
         <div class="info" id="spotify-info" style="margin-bottom:0">
-            Connexion OAuth 2.0 PKCE directe entre Spotify et ta TV sur le Wi-Fi local.
+            Connexion sécurisée sur la page officielle Spotify (OAuth 2.0 PKCE).
         </div>
+        <details class="adv-accordion" id="spotify-advanced">
+            <summary>Options avancées</summary>
+            <div class="adv-body">
+                <p class="adv-note" id="spotify-client-hint">Utile uniquement si tu souhaites utiliser ton propre projet Spotify Developer.</p>
+                <div class="season-label">Client ID personnalisé (optionnel)</div>
+                <div class="search-row" style="margin-bottom:10px">
+                    <input id="spotify-client-id" type="text" placeholder="Laisser vide pour le Client ID intégré" autocomplete="off" spellcheck="false">
+                    <button class="ghost" id="spotify-save-id" type="button" style="width:auto;padding:0 14px">OK</button>
+                </div>
+                <div class="season-label">Redirect URI (Spotify Developer Dashboard)</div>
+                <div class="uri-box" id="spotify-callback-uri">http://…/spotify/callback</div>
+            </div>
+        </details>
     </section>
 
     <!-- Onglet Météo -->
@@ -317,16 +340,21 @@
     var spotifyDot = document.getElementById('spotify-dot');
     var spotifyStatusText = document.getElementById('spotify-status-text');
     var spotifyClientIdInput = document.getElementById('spotify-client-id');
+    var spotifyClientHintEl = document.getElementById('spotify-client-hint');
     var spotifyCallbackUriEl = document.getElementById('spotify-callback-uri');
     var spotifyConnectBtn = document.getElementById('spotify-connect');
+    var spotifyConnectLabel = document.getElementById('spotify-connect-label');
     var spotifyDisconnectBtn = document.getElementById('spotify-disconnect');
     var spotifyInfoEl = document.getElementById('spotify-info');
+    var spotifyAdvancedEl = document.getElementById('spotify-advanced');
     var spotifyClientIdTouched = false;
+    var spotifyHasClientId = false;
 
     spotifyClientIdInput.addEventListener('input', function () { spotifyClientIdTouched = true; });
 
     function updateSpotifyUi(st) {
         var connected = !!st.spotifyConnected;
+        spotifyHasClientId = !!st.spotifyHasClientId;
         spotifyDot.classList.toggle('on', connected);
         spotifyStatusText.textContent = connected
             ? 'Spotify connecté sur la TV ✓'
@@ -334,19 +362,22 @@
         if (st.spotifyCallbackUrl) {
             spotifyCallbackUriEl.textContent = st.spotifyCallbackUrl;
         }
-        if (!spotifyClientIdTouched && st.spotifyClientId) {
-            spotifyClientIdInput.value = st.spotifyClientId;
+        if (!spotifyClientIdTouched) {
+            spotifyClientIdInput.value = st.spotifyClientId || '';
+        }
+        if (st.spotifyUsingDefaultClientId) {
+            spotifyClientHintEl.textContent = 'Client ID intégré actif par défaut. Laisse vide sauf si tu utilises ton propre projet Spotify Developer.';
+        } else if (st.spotifyClientId) {
+            spotifyClientHintEl.textContent = 'Client ID personnalisé actif. Vide le champ et clique OK pour revenir au Client ID par défaut.';
+        } else {
+            spotifyClientHintEl.textContent = 'Aucun Client ID intégré dans cette version. Renseigne ton Client ID Spotify Developer ci-dessous.';
         }
         spotifyDisconnectBtn.style.display = connected ? 'block' : 'none';
-        spotifyConnectBtn.textContent = connected ? 'Reconnecter Spotify' : 'Connecter mon compte Spotify';
+        spotifyConnectLabel.textContent = connected ? 'Reconnecter Spotify' : 'Se connecter à Spotify';
     }
 
     function saveSpotifyClientId(thenStartAuth) {
         var cid = spotifyClientIdInput.value.trim();
-        if (!cid && thenStartAuth) {
-            location.href = base + '/spotify/start';
-            return;
-        }
         fetch(base + '/spotify/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -354,7 +385,9 @@
         }).then(function (r) {
             if (r.ok) {
                 spotifyClientIdTouched = false;
-                spotifyInfoEl.innerHTML = '<span class="ok-msg">✓ Client ID enregistré.</span>';
+                spotifyInfoEl.innerHTML = cid
+                    ? '<span class="ok-msg">✓ Client ID personnalisé enregistré.</span>'
+                    : '<span class="ok-msg">✓ Retour au Client ID intégré par défaut.</span>';
                 if (thenStartAuth) {
                     location.href = base + '/spotify/start';
                 } else {
@@ -376,11 +409,17 @@
 
     spotifyConnectBtn.addEventListener('click', function () {
         var cid = spotifyClientIdInput.value.trim();
-        if (cid) {
+        if (spotifyClientIdTouched) {
             saveSpotifyClientId(true);
-        } else {
-            location.href = base + '/spotify/start';
+            return;
         }
+        if (!spotifyHasClientId && !cid) {
+            spotifyAdvancedEl.open = true;
+            spotifyClientIdInput.focus();
+            spotifyInfoEl.innerHTML = '<span class="err">Aucun Client ID intégré n’est configuré — renseigne le tien dans « Options avancées ».</span>';
+            return;
+        }
+        location.href = base + '/spotify/start';
     });
 
     spotifyDisconnectBtn.addEventListener('click', function () {

@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "2.5.1",
-  "changelog": "Clarification de la distinction entre les éditions TV (TV Launcher · com.oledtv.launcher.tv) et OLED (OLED TV Launcher · com.oledtv.launcher) avec noms affichés explicites, OTA préservée et documentation ADB complète par flavor.",
+  "versionCode": 23,
+  "versionName": "2.5.2",
+  "changelog": "Connexion Spotify en un clic depuis le portail QR mobile (Client ID par défaut et relais HTTPS préconfigurés dans l'APK, sans saisie manuelle requise), avec option avancée pour un Client ID personnalisé.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

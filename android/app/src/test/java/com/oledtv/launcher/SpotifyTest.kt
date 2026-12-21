@@ -66,6 +66,17 @@ class SpotifyTest {
     }
 
     @Test
+    fun effectiveClientIdPrefersCustomOverrideAndFallsBackToDefault() {
+        val defaultId = "11111111111111111111111111111111"
+        val customId = "22222222222222222222222222222222"
+
+        assertEquals(defaultId, SpotifyAuthMath.resolveEffectiveClientId("", defaultId))
+        assertEquals(defaultId, SpotifyAuthMath.resolveEffectiveClientId("   ", " $defaultId "))
+        assertEquals(customId, SpotifyAuthMath.resolveEffectiveClientId(" $customId ", defaultId))
+        assertEquals("", SpotifyAuthMath.resolveEffectiveClientId(null, null))
+    }
+
+    @Test
     fun audioSourceNormalizationAndConflictSuppression() {
         assertEquals(LauncherPrefs.AUDIO_SOURCE_LOCAL, SpotifyAuthMath.normalizeAudioSource(null))
         assertEquals(LauncherPrefs.AUDIO_SOURCE_LOCAL, SpotifyAuthMath.normalizeAudioSource(""))
@@ -161,5 +172,47 @@ class SpotifyTest {
         assertEquals("", callback.token)
 
         assertEquals("&lt;script&gt;&quot;&#39;&amp;", LocalServerRoutes.escapeHtml("<script>\"'&"))
+    }
+
+    @Test
+    fun relayStateEncodingDecodingAndCsrfValidationWorkProperly() {
+        val tvIp = "192.168.1.42"
+        val tvPort = 8765
+        val localCallback = SpotifyAuthMath.buildCallbackUri(tvIp, tvPort)
+        val relayUrl = "https://spotify-relay.example.com/callback"
+        val nonce = SpotifyAuthMath.generateState()
+
+        // Sans relais configuré (ou URL non HTTPS) -> fallback sur l'IP locale + nonce brut
+        assertEquals("", SpotifyAuthMath.resolveRelayCallbackUrl(""))
+        assertEquals("", SpotifyAuthMath.resolveRelayCallbackUrl("http://insecure.example.com/callback"))
+        assertEquals(localCallback, SpotifyAuthMath.resolveEffectiveRedirectUri(tvIp, tvPort, ""))
+        assertEquals(nonce, SpotifyAuthMath.buildAuthorizeState(tvIp, tvPort, nonce, ""))
+
+        // Avec relais HTTPS actif -> redirect_uri = relais, state = Base64URL({"tv":..., "nonce":...})
+        assertEquals(relayUrl, SpotifyAuthMath.resolveRelayCallbackUrl("  $relayUrl  "))
+        assertEquals(relayUrl, SpotifyAuthMath.resolveEffectiveRedirectUri(tvIp, tvPort, relayUrl))
+
+        val encodedState = SpotifyAuthMath.buildAuthorizeState(tvIp, tvPort, nonce, relayUrl)
+        assertNotEquals(nonce, encodedState)
+        assertFalse(encodedState.contains('='))
+        assertFalse(encodedState.contains('+'))
+        assertFalse(encodedState.contains('/'))
+
+        val decoded = SpotifyAuthMath.decodeRelayState(encodedState)
+        assertNotNull(decoded)
+        assertEquals(localCallback, decoded!!.tvCallbackUrl)
+        assertEquals(nonce, decoded.nonce)
+
+        // Décodage rejette les entrées malformées ou incomplètes
+        assertNull(SpotifyAuthMath.decodeRelayState(null))
+        assertNull(SpotifyAuthMath.decodeRelayState(""))
+        assertNull(SpotifyAuthMath.decodeRelayState("%%%not-base64%%%"))
+        assertNull(SpotifyAuthMath.decodeRelayState(SpotifyAuthMath.encodeRelayState("", nonce)))
+
+        // Vérification anti-CSRF au retour sur /spotify/callback (le relais renvoie state=<nonce>)
+        assertTrue(SpotifyAuthMath.verifyCallbackState(nonce, decoded.nonce))
+        assertFalse(SpotifyAuthMath.verifyCallbackState(nonce, encodedState))
+        assertFalse(SpotifyAuthMath.verifyCallbackState(nonce, "00000000000000000000000000000000"))
+        assertFalse(SpotifyAuthMath.verifyCallbackState(nonce, null))
     }
 }

@@ -28,8 +28,32 @@ object SpotifyAuthMath {
     const val TOKEN_REFRESH_MARGIN_MS = 120_000L
     const val POLL_INTERVAL_MS = 7_000L
 
+    /**
+     * Client ID Spotify embarqué par défaut (fallback si `DEFAULT_SPOTIFY_CLIENT_ID` n'est pas
+     * injecté via `android/local.properties` ou variable d'environnement au moment du build).
+     */
+    const val DEFAULT_SPOTIFY_CLIENT_ID = ""
+
+    /**
+     * URL HTTPS du relais stateless de callback OAuth Spotify (fallback si `SPOTIFY_RELAY_CALLBACK_URL`
+     * n'est pas injecté via `android/local.properties` / `BuildConfig`).
+     * Vide par défaut = comportement historique en local (`http://<IP_TV>:<PORT>/spotify/callback`).
+     */
+    const val SPOTIFY_RELAY_CALLBACK_URL = ""
+
+    data class RelayStatePayload(
+        val tvCallbackUrl: String,
+        val nonce: String
+    )
+
     private const val PKCE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
     private val CLIENT_ID_REGEX = Regex("^[a-zA-Z0-9]{16,64}$")
+
+    fun resolveEffectiveClientId(customClientId: String?, defaultClientId: String?): String {
+        val custom = customClientId?.trim().orEmpty()
+        if (custom.isNotEmpty()) return custom
+        return defaultClientId?.trim().orEmpty()
+    }
 
     fun normalizeAudioSource(raw: String?): String = when (raw?.trim()?.lowercase()) {
         LauncherPrefs.AUDIO_SOURCE_SPOTIFY -> LauncherPrefs.AUDIO_SOURCE_SPOTIFY
@@ -79,6 +103,79 @@ object SpotifyAuthMath {
 
     fun buildCallbackUri(ip: String, port: Int): String =
         "http://${ip.trim()}:$port/spotify/callback"
+
+    /**
+     * Valide et normalise l'URL du relais HTTPS. Retourne "" si vide ou non-HTTPS.
+     */
+    fun resolveRelayCallbackUrl(rawUrl: String?): String {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        if (!trimmed.startsWith("https://") || trimmed.length <= "https://".length) return ""
+        if (trimmed.any { it.isWhitespace() }) return ""
+        return trimmed
+    }
+
+    /**
+     * Retourne le `redirect_uri` OAuth effectif : l'URL du relais HTTPS si actif,
+     * sinon l'URL de callback locale de la TV.
+     */
+    fun resolveEffectiveRedirectUri(ip: String, port: Int, relayCallbackUrl: String?): String {
+        val relay = resolveRelayCallbackUrl(relayCallbackUrl)
+        return if (relay.isNotEmpty()) relay else buildCallbackUri(ip, port)
+    }
+
+    /**
+     * Encode `{"tv":"http://<IP_TV>:<PORT>/spotify/callback","nonce":"<csrf>"}` en Base64URL sans padding.
+     */
+    fun encodeRelayState(tvCallbackUrl: String, nonce: String): String {
+        val json = MiniJson.encode(
+            mapOf("tv" to tvCallbackUrl.trim(), "nonce" to nonce.trim()),
+            indent = 0
+        )
+        return Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(json.toByteArray(Charsets.UTF_8))
+    }
+
+    /**
+     * Décode un `state` relais Base64URL vers `RelayStatePayload`, ou `null` si invalide.
+     */
+    fun decodeRelayState(encodedState: String?): RelayStatePayload? {
+        val clean = encodedState?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        val jsonText = runCatching {
+            String(Base64.getUrlDecoder().decode(clean), Charsets.UTF_8)
+        }.getOrNull() ?: return null
+        val obj = MiniJson.parseObject(jsonText) ?: return null
+        val tv = (obj["tv"] as? String)?.trim().orEmpty()
+        val nonce = (obj["nonce"] as? String)?.trim().orEmpty()
+        if (tv.isEmpty() || nonce.isEmpty()) return null
+        return RelayStatePayload(tvCallbackUrl = tv, nonce = nonce)
+    }
+
+    /**
+     * Construit le paramètre `state` envoyé à Spotify `/authorize` :
+     * - Relais actif : Base64URL(`{"tv":..., "nonce":...}`)
+     * - Mode local : `nonce` brut
+     */
+    fun buildAuthorizeState(
+        ip: String,
+        port: Int,
+        nonce: String,
+        relayCallbackUrl: String?
+    ): String {
+        val relay = resolveRelayCallbackUrl(relayCallbackUrl)
+        return if (relay.isNotEmpty()) {
+            encodeRelayState(buildCallbackUri(ip, port), nonce)
+        } else {
+            nonce
+        }
+    }
+
+    /**
+     * Vérifie le `state` retourné sur `/spotify/callback` contre le `nonce` CSRF attendu.
+     */
+    fun verifyCallbackState(expectedNonce: String?, receivedState: String?): Boolean =
+        constantTimeEquals(expectedNonce, receivedState)
 
     fun buildAuthorizeUrl(
         clientId: String,
@@ -259,8 +356,28 @@ class SpotifyController(
         }
     }
 
+    val defaultClientId: String
+        get() = BuildConfig.DEFAULT_SPOTIFY_CLIENT_ID
+            .ifBlank { SpotifyAuthMath.DEFAULT_SPOTIFY_CLIENT_ID }
+            .trim()
+
+    val relayCallbackUrl: String
+        get() = SpotifyAuthMath.resolveRelayCallbackUrl(
+            BuildConfig.SPOTIFY_RELAY_CALLBACK_URL
+                .ifBlank { SpotifyAuthMath.SPOTIFY_RELAY_CALLBACK_URL }
+        )
+
+    val isUsingRelay: Boolean
+        get() = relayCallbackUrl.isNotEmpty()
+
+    val customClientId: String
+        get() = prefs.spotifyClientId.trim()
+
     val effectiveClientId: String
-        get() = prefs.spotifyClientId.ifBlank { BuildConfig.SPOTIFY_CLIENT_ID }.trim()
+        get() = SpotifyAuthMath.resolveEffectiveClientId(customClientId, defaultClientId)
+
+    val isUsingDefaultClientId: Boolean
+        get() = customClientId.isEmpty() && SpotifyAuthMath.isValidClientId(defaultClientId)
 
     val hasValidClientId: Boolean
         get() = SpotifyAuthMath.isValidClientId(effectiveClientId)
@@ -273,17 +390,21 @@ class SpotifyController(
     fun beginPkceFlow(ip: String, port: Int): Result<String> {
         val clientId = effectiveClientId
         if (!SpotifyAuthMath.isValidClientId(clientId)) {
-            return Result.failure(IllegalStateException("Client ID Spotify manquant ou invalide."))
+            return Result.failure(
+                IllegalStateException("Client ID Spotify manquant. Ouvre « Options avancées » pour renseigner un Client ID.")
+            )
         }
         val verifier = SpotifyAuthMath.generateCodeVerifier()
         val challenge = SpotifyAuthMath.computeCodeChallenge(verifier)
-        val state = SpotifyAuthMath.generateState()
-        val redirectUri = SpotifyAuthMath.buildCallbackUri(ip, port)
+        val nonce = SpotifyAuthMath.generateState()
+        val activeRelayUrl = relayCallbackUrl
+        val redirectUri = SpotifyAuthMath.resolveEffectiveRedirectUri(ip, port, activeRelayUrl)
+        val authorizeState = SpotifyAuthMath.buildAuthorizeState(ip, port, nonce, activeRelayUrl)
         pendingPkce = PendingPkceSession(
             clientId = clientId,
             redirectUri = redirectUri,
             codeVerifier = verifier,
-            state = state,
+            state = nonce,
             createdAtMs = System.currentTimeMillis()
         )
         return Result.success(
@@ -291,7 +412,7 @@ class SpotifyController(
                 clientId = clientId,
                 redirectUri = redirectUri,
                 codeChallenge = challenge,
-                state = state
+                state = authorizeState
             )
         )
     }
@@ -306,7 +427,7 @@ class SpotifyController(
             pendingPkce = null
             return Result.failure(IllegalStateException("Session d’authentification expirée. Recommence depuis le portail."))
         }
-        if (!SpotifyAuthMath.constantTimeEquals(session.state, state)) {
+        if (!SpotifyAuthMath.verifyCallbackState(session.state, state)) {
             return Result.failure(IllegalArgumentException("Paramètre state OAuth invalide."))
         }
         val cleanCode = code?.trim().orEmpty()

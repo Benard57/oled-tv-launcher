@@ -3899,8 +3899,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             currentSeasonLabel = SeasonalCatalog.label(season),
             missingWinterSlots = ambientMusic.missingSlotsForSeason(Season.WINTER).map { it.title },
             spotifyConnected = spotifyController.isConnected,
-            spotifyClientId = spotifyController.effectiveClientId,
+            spotifyClientId = spotifyController.customClientId,
             spotifyHasClientId = spotifyController.hasValidClientId,
+            spotifyUsingDefaultClientId = spotifyController.isUsingDefaultClientId,
             audioSource = prefs.audioSource
         )
     }

@@ -18,9 +18,16 @@ val localProps = Properties().apply {
         localPropsFile.inputStream().use { load(it) }
     }
 }
-val spotifyClientId: String = (
-    localProps.getProperty("SPOTIFY_CLIENT_ID")
+val defaultSpotifyClientId: String = (
+    localProps.getProperty("DEFAULT_SPOTIFY_CLIENT_ID")
+        ?: localProps.getProperty("SPOTIFY_CLIENT_ID")
+        ?: System.getenv("DEFAULT_SPOTIFY_CLIENT_ID")
         ?: System.getenv("SPOTIFY_CLIENT_ID")
+        ?: ""
+    ).trim().replace("\"", "")
+val spotifyRelayCallbackUrl: String = (
+    localProps.getProperty("SPOTIFY_RELAY_CALLBACK_URL")
+        ?: System.getenv("SPOTIFY_RELAY_CALLBACK_URL")
         ?: ""
     ).trim().replace("\"", "")
 
@@ -32,9 +39,11 @@ android {
         applicationId = "com.oledtv.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "2.5.1"
-        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$spotifyClientId\"")
+        versionCode = 23
+        versionName = "2.5.2"
+        buildConfigField("String", "DEFAULT_SPOTIFY_CLIENT_ID", "\"$defaultSpotifyClientId\"")
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$defaultSpotifyClientId\"")
+        buildConfigField("String", "SPOTIFY_RELAY_CALLBACK_URL", "\"$spotifyRelayCallbackUrl\"")
     }
 
     flavorDimensions += "edition"

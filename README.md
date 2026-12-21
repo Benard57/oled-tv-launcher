@@ -93,4 +93,4 @@ Les APKs générés se trouvent dans :
 - `android/app/build/outputs/apk/oled/release/app-oled-release.apk` (**OLED TV Launcher**, `com.oledtv.launcher`)
 
 > - Pour la signature release locale, créez `android/keystore.properties` (non suivi par Git) contenant `storeFile`, `storePassword`, `keyAlias` et `keyPassword`.
-> - Pour pré-configurer un Client ID Spotify au build (optionnel, aussi saisissable via le portail QR), ajoutez `SPOTIFY_CLIENT_ID=<votre_client_id>` dans `android/local.properties` (non suivi par Git).
+> - Pour embarquer un Client ID Spotify par défaut dans l'APK (recommandé pour une connexion en 1 clic sans saisie), ajoutez `DEFAULT_SPOTIFY_CLIENT_ID=<votre_client_id>` dans `android/local.properties` (non suivi par Git) ou dans la variable d'environnement du même nom. Un Client ID personnalisé reste saisissable dans *Options avancées* du portail QR.
