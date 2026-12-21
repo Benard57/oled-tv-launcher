@@ -1,7 +1,7 @@
 {
-  "versionCode": 23,
-  "versionName": "2.5.2",
-  "changelog": "Connexion Spotify en un clic depuis le portail QR mobile (Client ID par défaut et relais HTTPS préconfigurés dans l'APK, sans saisie manuelle requise), avec option avancée pour un Client ID personnalisé.",
+  "versionCode": 24,
+  "versionName": "2.5.3",
+  "changelog": "Correction du chevauchement entre les pilules Spotify et Météo dans le header d'accueil (barre supérieure flexible, pilule Spotify compacte et masquée en mode Musiques locales) et onboarding audio 100 % optionnel et non bloquant.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

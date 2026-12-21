@@ -90,6 +90,12 @@ class SpotifyTest {
         assertTrue(SpotifyAuthMath.shouldSuppressLocalMusic(LauncherPrefs.AUDIO_SOURCE_SPOTIFY, spotifyIsPlaying = true))
         // Source LOCAL mais lecture Spotify active détectée : coupe immédiatement les musiques locales
         assertTrue(SpotifyAuthMath.shouldSuppressLocalMusic(LauncherPrefs.AUDIO_SOURCE_LOCAL, spotifyIsPlaying = true))
+
+        // Visibilité de la pilule Spotify : uniquement quand la source Spotify est active
+        assertFalse(SpotifyAuthMath.shouldShowSpotifyMiniBar(LauncherPrefs.AUDIO_SOURCE_LOCAL))
+        assertFalse(SpotifyAuthMath.shouldShowSpotifyMiniBar(""))
+        assertTrue(SpotifyAuthMath.shouldShowSpotifyMiniBar(LauncherPrefs.AUDIO_SOURCE_SPOTIFY))
+        assertTrue(SpotifyAuthMath.shouldShowSpotifyMiniBar("SPOTIFY"))
     }
 
     @Test
@@ -151,7 +157,7 @@ class SpotifyTest {
         val idle = SpotifyApiParser.parsePlaybackState("")
         assertFalse(idle.isPlaying)
         assertFalse(idle.hasTrack)
-        assertEquals("Rien en lecture · Ouvrir Spotify", SpotifyApiParser.formatCompactSubtitle(idle))
+        assertEquals("Ouvrir Spotify", SpotifyApiParser.formatCompactSubtitle(idle))
 
         assertEquals(
             "Player command failed: No active device found",

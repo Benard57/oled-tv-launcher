@@ -699,7 +699,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun renderSpotifyMiniController() {
         if (!::spotifyController.isInitialized) return
-        val showBar = prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY || spotifyController.isSpotifyPlaying()
+        val showBar = SpotifyAuthMath.shouldShowSpotifyMiniBar(prefs.audioSource)
         if (!showBar) {
             if (isDescendantOf(lastFocusedHomeView, b.spotifyMiniBar)) {
                 lastFocusedHomeView = null
@@ -712,7 +712,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         if (!spotifyController.isConnected) {
             b.spotifyTrackTitle.text = "Spotify"
-            b.spotifyTrackArtist.text = "OK pour connecter (QR)"
+            b.spotifyTrackArtist.text = "Connecter (QR)"
             b.btnSpotifyPlayPause.visibility = View.GONE
             b.btnSpotifyNext.visibility = View.GONE
             b.btnSpotifyOpen.nextFocusRightId = R.id.btnGear
@@ -3259,7 +3259,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         b.onboardingView.onboardingStepBadge.text = "ÉTAPE ${onboardingStep + 1} / 4"
         b.onboardingView.btnOnboardingPrev.visibility = if (onboardingStep > 0) View.VISIBLE else View.GONE
-        b.onboardingView.btnOnboardingNext.text = if (onboardingStep < 3) "Suivant ▶" else "Terminer ✓"
+        b.onboardingView.btnOnboardingNext.text = when (onboardingStep) {
+            2 -> "Continuer ▶"
+            3 -> "Terminer ✓"
+            else -> "Suivant ▶"
+        }
 
         fun bindOnboardingRowFocus(row: ItemSettingsRowBinding, tagKey: String, toggleChecked: Boolean? = null) {
             val hasValue = row.rowValue.visibility == View.VISIBLE ||
@@ -3501,14 +3505,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             2 -> {
                 b.onboardingView.onboardingTitle.text = "Musique d’ambiance"
                 b.onboardingView.onboardingSubtitle.text =
-                    "Choisis entre les musiques locales intégrées (par défaut) ou le contrôleur Spotify en haut de l’accueil."
+                    "Choisis ta source audio (modifiable à tout moment dans Paramètres). Aucune connexion n’est obligatoire."
 
                 val isSpotify = prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY
 
                 val localRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                localRow.rowLabel.text = "Musiques locales (recommandé)"
+                localRow.rowLabel.text = "Musiques locales (par défaut)"
                 localRow.rowSub.visibility = View.VISIBLE
-                localRow.rowSub.text = "Pistes saisonnières intégrées & playlist personnalisée hors-ligne"
+                localRow.rowSub.text = "Pistes saisonnières intégrées & playlist hors-ligne · aucune connexion requise"
+                localRow.rowValue.visibility = if (!isSpotify) View.VISIBLE else View.GONE
+                localRow.rowValue.text = "Actif"
                 localRow.rowCheck.visibility = if (!isSpotify) View.VISIBLE else View.GONE
                 localRow.root.setOnClickListener {
                     prefs.audioSource = LauncherPrefs.AUDIO_SOURCE_LOCAL
@@ -3525,9 +3531,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 spotifyRow.rowPreview.setPadding(spPad, spPad, spPad, spPad)
                 spotifyRow.rowPreview.setBackgroundColor(0x331ED760)
                 spotifyRow.rowPreview.setImageResource(R.drawable.ic_brand_spotify)
-                spotifyRow.rowLabel.text = "Spotify"
+                spotifyRow.rowLabel.text = "Spotify (optionnel)"
                 spotifyRow.rowSub.visibility = View.VISIBLE
-                spotifyRow.rowSub.text = "Mini-contrôleur en haut de l’accueil · coupe automatiquement les musiques locales"
+                spotifyRow.rowSub.text = "Mini-contrôleur dans le header · coupe automatiquement les musiques locales"
+                spotifyRow.rowValue.visibility = if (isSpotify) View.VISIBLE else View.GONE
+                spotifyRow.rowValue.text = "Actif"
                 spotifyRow.rowCheck.visibility = if (isSpotify) View.VISIBLE else View.GONE
                 spotifyRow.root.setOnClickListener {
                     prefs.audioSource = LauncherPrefs.AUDIO_SOURCE_SPOTIFY
@@ -3548,7 +3556,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     qrRow.rowSub.text = if (connected) {
                         "Prêt sur l’écran d’accueil · OK pour reconnecter via téléphone"
                     } else {
-                        "Scanne le QR code avec ton téléphone pour autoriser Spotify (OAuth PKCE)"
+                        "Optionnel · scanne le QR code avec ton téléphone (OAuth PKCE)"
                     }
                     qrRow.rowValue.visibility = View.VISIBLE
                     qrRow.rowValue.text = if (connected) "Connecté" else "QR ▶"
@@ -3562,6 +3570,23 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                     bindOnboardingRowFocus(qrRow, "onb_spotify_qr")
                     list.addView(qrRow.root)
+
+                    if (!connected) {
+                        val fallbackLocalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+                        fallbackLocalRow.rowLabel.text = "Passer · Utiliser les musiques locales"
+                        fallbackLocalRow.rowSub.visibility = View.VISIBLE
+                        fallbackLocalRow.rowSub.text = "Revient aux musiques locales et passe à l’étape suivante"
+                        fallbackLocalRow.rowValue.visibility = View.VISIBLE
+                        fallbackLocalRow.rowValue.text = "Continuer ▶"
+                        fallbackLocalRow.root.setOnClickListener {
+                            prefs.audioSource = LauncherPrefs.AUDIO_SOURCE_LOCAL
+                            syncAudioConflictAndSpotifyUi()
+                            onboardingStep = 3
+                            renderOnboardingStep(keepFocus = false)
+                        }
+                        bindOnboardingRowFocus(fallbackLocalRow, "onb_audio_fallback_local")
+                        list.addView(fallbackLocalRow.root)
+                    }
                 }
             }
 

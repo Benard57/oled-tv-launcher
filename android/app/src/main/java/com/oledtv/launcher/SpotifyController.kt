@@ -67,6 +67,13 @@ object SpotifyAuthMath {
     fun shouldSuppressLocalMusic(audioSource: String, spotifyIsPlaying: Boolean): Boolean =
         normalizeAudioSource(audioSource) == LauncherPrefs.AUDIO_SOURCE_SPOTIFY || spotifyIsPlaying
 
+    /**
+     * Retourne true si la pilule Spotify doit être affichée dans le header d'accueil :
+     * uniquement lorsque la source audio active est Spotify (masquée en mode LOCAL).
+     */
+    fun shouldShowSpotifyMiniBar(audioSource: String): Boolean =
+        normalizeAudioSource(audioSource) == LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+
     fun isValidClientId(raw: String?): Boolean {
         val trimmed = raw?.trim().orEmpty()
         return CLIENT_ID_REGEX.matches(trimmed)
@@ -294,7 +301,7 @@ object SpotifyApiParser {
         state.hasTrack && !state.artistName.isNullOrBlank() -> state.artistName
         state.hasTrack && !state.deviceName.isNullOrBlank() -> state.deviceName
         state.hasTrack -> if (state.isPlaying) "En lecture" else "En pause"
-        else -> "Rien en lecture · Ouvrir Spotify"
+        else -> "Ouvrir Spotify"
     }
 }
 
