@@ -1,86 +1,99 @@
+<div align="center">
+
 # OLED TV Launcher
 
-Launcher **Android TV / Google TV** ultra-léger (~2,1 Mo, Kotlin + XML / ViewBinding natif, sans Jetpack Compose), **zéro télémétrie**, **zéro service en arrière-plan**, **sans bandeau *Watch Next* ni publicités**, conçu pour redonner de la fluidité aux téléviseurs et box Android TV (Android 8.0+ / `minSdk = 26`), de l'entrée de gamme aux dalles OLED.
+[![GitHub Release](https://img.shields.io/github/v/release/Benard57/oled-tv-launcher?style=flat-square&label=Release)](https://github.com/Benard57/oled-tv-launcher/releases)
+[![Android TV](https://img.shields.io/badge/Android%20TV-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#installation)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Natif%20XML-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#compiler-depuis-les-sources)
+
+Un écran d'accueil Android TV / Google TV léger (~2 Mo), sans publicité, sans bandeau *Watch Next* et sans télémétrie.
+
+[Fonctionnalités](#fonctionnalités) • [Performances](#performances-ram) • [Installation](#installation) • [Spotify TV](#contrôle-spotify-tv)
+
+</div>
 
 ---
 
-## 2 éditions disponibles (`tv` & `oled`)
+## Fonctionnalités
 
-Les deux éditions conservent un `applicationId` et un nom affiché distincts (sans casser les mises à jour OTA existantes) :
-
-| Édition | Nom affiché sur la TV | Package ID (`applicationId`) | Composant `MainActivity` | Rôle `HOME` | Protection OLED |
-| :--- | :--- | :--- | :--- | :---: | :--- |
-| **`tv`** (LED / LCD) | **TV Launcher** | `com.oledtv.launcher.tv` | `com.oledtv.launcher.tv/com.oledtv.launcher.MainActivity` | Oui | Désactivée à la compilation (zéro option/clé OLED) |
-| **`oled`** (Dalle OLED) | **OLED TV Launcher** | `com.oledtv.launcher` | `com.oledtv.launcher/.MainActivity` | Oui | Complète (pixel shift + veille anti-burn-in, pilotable dans *Réglages → Système / OLED*) |
-
----
-
-## Fonctionnalités clés (`v2.5.1`)
-
-- **Assistant de premier démarrage (4 étapes au D-pad)** : Météo (& Protection OLED sur édition `oled`) → Applications favorites → Musique d'ambiance / Spotify → Rôle des ports HDMI.
-- **Intégration Spotify Web API (OAuth 2.0 PKCE)** : connexion directe via le portail QR local (`http://<IP_TV>:<PORT>/spotify/callback`, sans mot de passe sur la TV), mini-contrôleur en haut de l'écran d'accueil (**Play/Pause**, **Suivant**, **Spotify TV**), polling léger (7 s) uniquement lorsque la source Spotify est active et l'écran allumé.
-- **Gestion intelligente des conflits audio** : la source par défaut reste **Musiques locales** (`LOCAL`) ; dès que la source **Spotify** est sélectionnée ou qu'une lecture Spotify active est détectée, les musiques locales / de Noël sont automatiquement mises en pause.
-- **Détection HDMI-CEC & appareils externes** : résolution automatique et personnalisable sur 4 ports HDMI (**PlayStation 5**, **Nintendo Switch**, **Xbox**, **Blu-ray**, **Samsung**, **Orange TV**, **Bbox**, **Freebox**, **Canal+**, **Barre de son**).
-- **4 saisons, météo live & Mode Performance** : effets Canvas légers (zéro allocation par frame) actifs sur l'accueil et dans les Paramètres, météo **Open-Meteo** sans clé API, et **Mode Performance** en un clic.
-- **Portail téléphone via QR Code (100 % local, `NanoHTTPD`)** : transfert de photos 4K, musiques d'ambiance saisonnières, connexion Spotify PKCE, recherche météo et sauvegarde/restauration `.json`. Le serveur démarre uniquement à l'ouverture de la modale QR et s'arrête immédiatement à sa fermeture.
-- **Mises à jour OTA manuelles** : vérification et installation à la demande depuis *Réglages → Système* via **GitHub Releases**.
+- **Interface épurée au D-pad** : vos applications favorites, vos entrées HDMI-CEC (consoles, box TV, barre de son) et un tiroir complet, sans recommandations ni contenu sponsorisé.
+- **Deux éditions dédiées** : **TV Launcher** pour les TV LED/LCD et box Android TV, **OLED TV Launcher** avec protection anti-burn-in (pixel shift et veille noire) pour les dalles OLED.
+- **Fonds d'écran, diaporama 4K et saisons** : fonds animés légers, photos importées en 4K, effets météo/saisonniers désactivables en un clic via le **Mode Performance**.
+- **Musique d'ambiance & Spotify TV** : pistes locales hors-ligne ou mini-contrôleur Spotify TV intégré dans la barre supérieure, avec pause automatique en cas de conflit audio.
+- **Configuration depuis le téléphone (QR Code)** : portail web local (`NanoHTTPD`) pour envoyer des photos, importer des musiques, choisir la ville météo (Open-Meteo) ou sauvegarder sa configuration en `.json`. Le serveur s'arrête dès que la fenêtre est fermée.
+- **Mises à jour manuelles** : vérification et installation depuis *Paramètres → Système*, sans tâche de fond permanente.
 
 ---
 
-### ⚡ Performances & Mémoire (RAM)
+## Performances (RAM)
 
-Testé en conditions réelles sur une TV Android 14 / Google TV (2,7 Go de RAM) :
+Mesuré sur une TV Android 14 / Google TV (2,7 Go de RAM, `TOTAL PSS` au premier plan via ADB) :
 
-| Écran d'accueil | RAM utilisée | Comparé à Google TV |
+| Écran d'accueil | RAM utilisée | Écart |
 | :--- | :---: | :---: |
-| **Google TV d'origine** (avec services d'arrière-plan) | **149 Mo** | — |
-| **OLED TV Launcher `v2.5.1`** | **81 Mo** | **−68 Mo (−46 %)** |
-
-*(Mesure `TOTAL PSS` via ADB au premier plan. Même sans compter les services d'arrière-plan de Google TV qui tournent en continu, `OLED TV Launcher` reste **34 % plus léger** : 81 Mo contre 122 Mo.)*
+| **Google TV d'origine** | **149 Mo** | — |
+| **OLED TV Launcher** | **81 Mo** | **−68 Mo (−46 %)** |
 
 ---
 
-## Installation rapide
+## Installation
 
-### Option 1 : Directement sur la TV
-1. Télécharge **`app-tv-release.apk`** (**TV Launcher** pour TV LED/LCD) ou **`app-oled-release.apk`** (**OLED TV Launcher** pour TV OLED) depuis la page [Releases](https://github.com/Benard57/oled-tv-launcher/releases).
-2. Transfère et installe l'APK sur la TV avec **Send Files to TV** ou **Downloader** (autorise l'installation depuis des sources inconnues si demandé).
+Choisissez l'édition adaptée à votre téléviseur depuis la page [Releases](https://github.com/Benard57/oled-tv-launcher/releases) :
 
-### Option 2 : Via ADB (PC → TV)
+| Édition | Pour quel écran | Fichier APK |
+| :--- | :--- | :--- |
+| **TV Launcher** | TV LED / LCD, box Android TV, clé HDMI | `app-tv-release.apk` |
+| **OLED TV Launcher** | TV OLED (inclut la protection anti-burn-in) | `app-oled-release.apk` |
 
-#### Édition `tv` — **TV Launcher** (`com.oledtv.launcher.tv`)
+### Directement sur la TV
+
+1. Téléchargez l'APK correspondant depuis [Releases](https://github.com/Benard57/oled-tv-launcher/releases).
+2. Transférez-le sur la TV avec **Send Files to TV** ou **Downloader**, puis installez-le.
+3. Appuyez sur le bouton **Accueil (Home)** de la télécommande et sélectionnez le launcher → **Toujours**.
+
+### Via ADB (PC → TV)
+
+#### TV Launcher (LED / LCD)
+
 ```sh
-# Installer / mettre à jour
 adb install -r app-tv-release.apk
-
-# Définir comme launcher par défaut (bouton Home)
 adb shell cmd package set-home-activity com.oledtv.launcher.tv/com.oledtv.launcher.MainActivity
-
-# Lancer immédiatement le launcher
 adb shell am start -n com.oledtv.launcher.tv/com.oledtv.launcher.MainActivity
 ```
 
-#### Édition `oled` — **OLED TV Launcher** (`com.oledtv.launcher`)
+#### OLED TV Launcher (dalle OLED)
+
 ```sh
-# Installer / mettre à jour
 adb install -r app-oled-release.apk
-
-# Définir comme launcher par défaut (bouton Home)
 adb shell cmd package set-home-activity com.oledtv.launcher/.MainActivity
-
-# Lancer immédiatement le launcher
 adb shell am start -n com.oledtv.launcher/.MainActivity
 ```
 
-### Définir comme launcher par défaut depuis la TV
-- Appuie sur le bouton **Accueil (Home)** de la télécommande et sélectionne **TV Launcher** (édition `tv`) ou **OLED TV Launcher** (édition `oled`) → **Toujours**.
-- Ou dans Android TV : **Paramètres → Applications → Applications par défaut → Application d'accueil**.
+---
+
+## Contrôle Spotify TV
+
+Le mini-contrôleur Spotify affiche le titre, l'artiste et les boutons Lecture/Pause/Suivant directement depuis l'application **Spotify TV** installée sur la télé (via `MediaSessionManager`, sans compte tiers ni connexion cloud).
+
+1. Installez **Spotify TV** depuis le Play Store si ce n'est pas déjà fait.
+2. Activez **Spotify** comme source audio dans *Paramètres → Apparence & Effets → Musique d'ambiance*.
+3. Autorisez l'accès aux notifications lorsqu'il est demandé.
+
+Certaines versions d'Android TV masquent le menu d'accès aux notifications. Dans ce cas, activez-le une seule fois via ADB :
+
+```sh
+# Édition OLED TV Launcher
+adb shell cmd notification allow_listener com.oledtv.launcher/com.oledtv.launcher.MediaSessionListenerService
+
+# Édition TV Launcher
+adb shell cmd notification allow_listener com.oledtv.launcher.tv/com.oledtv.launcher.MediaSessionListenerService
+```
 
 ---
 
-## Compilation depuis les sources
+## Compiler depuis les sources
 
-Prérequis : **JDK 17** et **Android SDK** (API 35).
+Prérequis : **JDK 17** et **Android SDK (API 35)**.
 
 ```sh
 cd android
@@ -88,9 +101,4 @@ cd android
 ./gradlew assembleTvRelease assembleOledRelease
 ```
 
-Les APKs générés se trouvent dans :
-- `android/app/build/outputs/apk/tv/release/app-tv-release.apk` (**TV Launcher**, `com.oledtv.launcher.tv`)
-- `android/app/build/outputs/apk/oled/release/app-oled-release.apk` (**OLED TV Launcher**, `com.oledtv.launcher`)
-
-> - Pour la signature release locale, créez `android/keystore.properties` (non suivi par Git) contenant `storeFile`, `storePassword`, `keyAlias` et `keyPassword`.
-> - Pour embarquer un Client ID Spotify par défaut dans l'APK (recommandé pour une connexion en 1 clic sans saisie), ajoutez `DEFAULT_SPOTIFY_CLIENT_ID=<votre_client_id>` dans `android/local.properties` (non suivi par Git) ou dans la variable d'environnement du même nom. Un Client ID personnalisé reste saisissable dans *Options avancées* du portail QR.
+Les APK générés se trouvent dans `android/app/build/outputs/apk/tv/release/` et `android/app/build/outputs/apk/oled/release/`.

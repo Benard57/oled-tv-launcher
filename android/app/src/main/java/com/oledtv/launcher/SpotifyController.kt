@@ -335,6 +335,14 @@ class SpotifyController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val networkExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val tokenLock = Any()
+    private val mediaSessionBridge = MediaSessionSpotifyBridge(context).apply {
+        onPlaybackUpdated = { state ->
+            if (!isCloudOAuthMode) {
+                this@SpotifyController.lastPlaybackState = state
+                this@SpotifyController.onPlaybackUpdated?.invoke(state)
+            }
+        }
+    }
 
     @Volatile
     private var hostActive = false
@@ -389,10 +397,45 @@ class SpotifyController(
     val hasValidClientId: Boolean
         get() = SpotifyAuthMath.isValidClientId(effectiveClientId)
 
+    val isCloudOAuthMode: Boolean
+        get() = prefs.spotifyCloudOAuthEnabled
+
+    val isSpotifyTvInstalled: Boolean
+        get() = MediaSessionSpotifyBridge.isSpotifyTvInstalled(context)
+
+    val isNotificationAccessGranted: Boolean
+        get() = MediaSessionListenerService.isNotificationListenerEnabled(context)
+
+    val isReady: Boolean
+        get() = if (isCloudOAuthMode) isConnected else (isSpotifyTvInstalled && isNotificationAccessGranted)
+
     val isConnected: Boolean
         get() = prefs.spotifyRefreshToken.isNotBlank() || prefs.spotifyAccessToken.isNotBlank()
 
-    fun isSpotifyPlaying(): Boolean = isConnected && lastPlaybackState.isPlaying
+    fun isSpotifyPlaying(): Boolean = if (isCloudOAuthMode) {
+        isConnected && lastPlaybackState.isPlaying
+    } else {
+        mediaSessionBridge.lastPlaybackState.isPlaying
+    }
+
+    fun setCloudOAuthMode(enabled: Boolean) {
+        prefs.spotifyCloudOAuthEnabled = enabled
+        if (enabled) {
+            mediaSessionBridge.stopListening()
+            lastPlaybackState = SpotifyPlaybackState.IDLE
+            syncPolling()
+        } else {
+            stopPolling()
+            lastPlaybackState = mediaSessionBridge.lastPlaybackState
+            syncPolling()
+        }
+        onPlaybackUpdated?.invoke(lastPlaybackState)
+    }
+
+    fun openSpotifyPlayStore(): Boolean = MediaSessionSpotifyBridge.openSpotifyPlayStore(context)
+
+    fun openNotificationAccessSettings(): Boolean =
+        MediaSessionListenerService.openNotificationListenerSettings(context)
 
     fun beginPkceFlow(ip: String, port: Int): Result<String> {
         val clientId = effectiveClientId
@@ -489,20 +532,38 @@ class SpotifyController(
     fun onHostPause() {
         hostActive = false
         stopPolling()
+        mediaSessionBridge.stopListening()
     }
 
     fun onHostStop() {
         hostActive = false
         stopPolling()
+        mediaSessionBridge.stopListening()
     }
 
     fun onHostDestroy() {
         hostActive = false
         stopPolling()
+        mediaSessionBridge.stopListening()
         networkExecutor.shutdownNow()
     }
 
     fun syncPolling() {
+        if (!isCloudOAuthMode) {
+            stopPolling()
+            if (hostActive) {
+                mediaSessionBridge.startListening()
+                val current = mediaSessionBridge.lastPlaybackState
+                if (current != lastPlaybackState) {
+                    lastPlaybackState = current
+                    onPlaybackUpdated?.invoke(current)
+                }
+            } else {
+                mediaSessionBridge.stopListening()
+            }
+            return
+        }
+        mediaSessionBridge.stopListening()
         if (shouldPollNow()) {
             if (!pollingScheduled && !pollInFlight) {
                 fetchPlaybackAsync(scheduleNext = true)
@@ -513,7 +574,7 @@ class SpotifyController(
     }
 
     private fun shouldPollNow(): Boolean =
-        hostActive && isConnected && prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+        hostActive && isCloudOAuthMode && isConnected && prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY
 
     private fun stopPolling() {
         pollingScheduled = false
@@ -551,6 +612,15 @@ class SpotifyController(
     }
 
     fun togglePlayPauseAsync(onResult: (Result<Boolean>) -> Unit) {
+        if (!isCloudOAuthMode) {
+            val res = mediaSessionBridge.togglePlayPause()
+            res.onSuccess { playing ->
+                lastPlaybackState = lastPlaybackState.copy(isPlaying = playing)
+                onPlaybackUpdated?.invoke(lastPlaybackState)
+            }
+            onResult(res)
+            return
+        }
         val targetPlaying = !lastPlaybackState.isPlaying
         runCatching {
             networkExecutor.execute {
@@ -577,6 +647,10 @@ class SpotifyController(
     }
 
     fun skipNextAsync(onResult: (Result<Unit>) -> Unit) {
+        if (!isCloudOAuthMode) {
+            onResult(mediaSessionBridge.skipNext())
+            return
+        }
         runCatching {
             networkExecutor.execute {
                 val res = executeAuthorizedCommand("POST", "${SpotifyAuthMath.API_BASE}/me/player/next")

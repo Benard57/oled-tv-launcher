@@ -1,7 +1,7 @@
 {
-  "versionCode": 25,
-  "versionName": "2.5.3.1",
-  "changelog": "Volume de la musique d'ambiance réglable de 0 % (muet) à 100 % par paliers de 10 % au D-pad, incluant les correctifs v2.5.3 (header Spotify/Météo sans chevauchement et Spotify optionnel au démarrage).",
+  "versionCode": 27,
+  "versionName": "2.6.0",
+  "changelog": "Contrôle Spotify TV local via MediaSessionManager + NotificationListenerService (sans compte OAuth), détection et lien Play Store Spotify TV, mode Spotify Cloud (OAuth) en option avancée dans Paramètres → Système, et refonte complète du README.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

@@ -174,6 +174,12 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putString("audio_source", SpotifyAuthMath.normalizeAudioSource(value)).apply()
         }
 
+    var spotifyCloudOAuthEnabled: Boolean
+        get() = prefs.getBoolean("spotify_cloud_oauth_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("spotify_cloud_oauth_enabled", value).apply()
+        }
+
     var spotifyClientId: String
         get() = prefs.getString("spotify_client_id", "")?.trim().orEmpty()
         set(value) {

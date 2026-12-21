@@ -289,9 +289,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         updateSeasonalOverlayActive()
         oledProtection.start()
         slideshowController.resume()
-        syncAudioConflictAndSpotifyUi()
         spotifyController.onHostResume()
+        syncAudioConflictAndSpotifyUi()
         ambientMusic.onHostResume()
+        if (currentScreen == Screen.SETTINGS &&
+            (settingsSubmenu == SettingsSubmenu.APPEARANCE || settingsSubmenu == SettingsSubmenu.MAIN)
+        ) {
+            rebuildSettingsList(currentSettingsFocusKey)
+        } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 2) {
+            renderOnboardingStep(keepFocus = true)
+        }
         if (lastWeatherReading == null && weatherController.isConfigured) {
             lastWeatherReading = weatherController.getCachedReading()
             if (lastWeatherReading != null) {
@@ -626,22 +633,44 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         bindSpotifyIconButton(b.btnSpotifyNext, keepBrandGreen = false)
 
         b.btnSpotifyOpen.setOnClickListener {
-            if (!spotifyController.isConnected) {
-                openImportModal(
-                    anchor = b.btnSpotifyOpen,
-                    returnScreen = Screen.HOME,
-                    initialTab = "spotify"
-                )
+            if (spotifyController.isCloudOAuthMode) {
+                if (!spotifyController.isConnected) {
+                    openImportModal(
+                        anchor = b.btnSpotifyOpen,
+                        returnScreen = Screen.HOME,
+                        initialTab = "spotify"
+                    )
+                    return@setOnClickListener
+                }
+                ambientMusic.setSuppressedBySpotify(true)
+                if (!spotifyController.launchSpotifyTvApp()) {
+                    if (!spotifyController.openSpotifyPlayStore()) {
+                        showToast("Spotify TV n’est pas installé sur cet appareil")
+                    }
+                }
+                return@setOnClickListener
+            }
+
+            if (!spotifyController.isSpotifyTvInstalled) {
+                if (!spotifyController.openSpotifyPlayStore()) {
+                    showToast("Ouvre le Play Store pour installer Spotify TV")
+                }
+                return@setOnClickListener
+            }
+            if (!spotifyController.isNotificationAccessGranted) {
+                if (!spotifyController.openNotificationAccessSettings()) {
+                    showToast("Active l’accès notifications via ADB (cmd notification allow_listener)")
+                }
                 return@setOnClickListener
             }
             ambientMusic.setSuppressedBySpotify(true)
             if (!spotifyController.launchSpotifyTvApp()) {
-                showToast("Spotify TV n’est pas installé sur cet appareil")
+                spotifyController.openSpotifyPlayStore()
             }
         }
 
         b.btnSpotifyPlayPause.setOnClickListener {
-            if (!spotifyController.isConnected) return@setOnClickListener
+            if (!spotifyController.isReady) return@setOnClickListener
             val willPlay = !spotifyController.lastPlaybackState.isPlaying
             if (willPlay) {
                 ambientMusic.setSuppressedBySpotify(true)
@@ -654,7 +683,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
 
         b.btnSpotifyNext.setOnClickListener {
-            if (!spotifyController.isConnected) return@setOnClickListener
+            if (!spotifyController.isReady) return@setOnClickListener
             spotifyController.skipNextAsync { res ->
                 res.onFailure { err ->
                     showToast(err.message ?: "Impossible de passer au titre suivant")
@@ -710,16 +739,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.spotifyMiniBar.visibility = View.VISIBLE
         applySpotifyPillStyle(isLightHeader)
 
-        if (!spotifyController.isConnected) {
+        val st = spotifyController.lastPlaybackState
+        val subtitle = MediaSessionSpotifyMath.resolveMiniBarSubtitle(
+            state = st,
+            spotifyInstalled = spotifyController.isSpotifyTvInstalled,
+            listenerGranted = spotifyController.isNotificationAccessGranted,
+            cloudOAuthMode = spotifyController.isCloudOAuthMode,
+            cloudConnected = spotifyController.isConnected
+        )
+
+        if (!spotifyController.isReady) {
             b.spotifyTrackTitle.text = "Spotify"
-            b.spotifyTrackArtist.text = "Connecter (QR)"
+            b.spotifyTrackArtist.text = subtitle
             b.btnSpotifyPlayPause.visibility = View.GONE
             b.btnSpotifyNext.visibility = View.GONE
             b.btnSpotifyOpen.nextFocusRightId = R.id.btnGear
         } else {
-            val st = spotifyController.lastPlaybackState
             b.spotifyTrackTitle.text = st.trackTitle ?: "Spotify"
-            b.spotifyTrackArtist.text = SpotifyApiParser.formatCompactSubtitle(st)
+            b.spotifyTrackArtist.text = subtitle
             b.btnSpotifyPlayPause.visibility = View.VISIBLE
             b.btnSpotifyNext.visibility = View.VISIBLE
             b.btnSpotifyOpen.nextFocusRightId = R.id.btnSpotifyPlayPause
@@ -1392,7 +1429,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
         }
         val audioSummary = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
-            if (spotifyController.isConnected) "Spotify ✓" else "Spotify"
+            if (spotifyController.isReady) "Spotify ✓" else "Spotify"
         } else {
             "Musique"
         }
@@ -1914,32 +1951,74 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         spotifyAccountRow.rowPreview.setPadding(spPad, spPad, spPad, spPad)
         spotifyAccountRow.rowPreview.setBackgroundColor(0x331ED760)
         spotifyAccountRow.rowPreview.setImageResource(R.drawable.ic_brand_spotify)
-        val spotifyConnected = spotifyController.isConnected
-        spotifyAccountRow.rowLabel.text = if (spotifyConnected) "Spotify connecté" else "Connecter Spotify"
         spotifyAccountRow.rowSub.visibility = View.VISIBLE
-        spotifyAccountRow.rowSub.text = if (spotifyConnected) {
-            "OK pour déconnecter · Mini-contrôleur en haut de l’accueil"
-        } else {
-            "OAuth 2.0 PKCE via QR code téléphone (sans mot de passe TV)"
-        }
         spotifyAccountRow.rowValue.visibility = View.VISIBLE
-        spotifyAccountRow.rowValue.text = if (spotifyConnected) "Déconnecter" else "QR ▶"
-        spotifyAccountRow.root.setOnClickListener {
-            if (spotifyController.isConnected) {
-                spotifyController.disconnect()
-                showToast("Spotify déconnecté")
-                rebuildSettingsAppearanceList("spotify_account")
+
+        if (spotifyController.isCloudOAuthMode) {
+            val spotifyConnected = spotifyController.isConnected
+            spotifyAccountRow.rowLabel.text = if (spotifyConnected) "Spotify Cloud connecté" else "Connecter Spotify Cloud"
+            spotifyAccountRow.rowSub.text = if (spotifyConnected) {
+                "Mode OAuth avancé · OK pour déconnecter"
             } else {
-                openImportModal(
-                    anchor = spotifyAccountRow.root,
-                    returnScreen = Screen.SETTINGS,
-                    returnSubmenu = SettingsSubmenu.APPEARANCE,
-                    returnFocusKey = "spotify_account",
-                    initialTab = "spotify"
-                )
+                "Mode OAuth avancé via QR code téléphone"
+            }
+            spotifyAccountRow.rowValue.text = if (spotifyConnected) "Déconnecter" else "QR ▶"
+            spotifyAccountRow.root.setOnClickListener {
+                if (spotifyController.isConnected) {
+                    spotifyController.disconnect()
+                    showToast("Spotify déconnecté")
+                    rebuildSettingsAppearanceList("spotify_account")
+                } else {
+                    openImportModal(
+                        anchor = spotifyAccountRow.root,
+                        returnScreen = Screen.SETTINGS,
+                        returnSubmenu = SettingsSubmenu.APPEARANCE,
+                        returnFocusKey = "spotify_account",
+                        initialTab = "spotify"
+                    )
+                }
+            }
+            bindRowFocus(spotifyAccountRow, "spotify_account", isAction = !spotifyConnected)
+        } else {
+            val spotifyInstalled = spotifyController.isSpotifyTvInstalled
+            val notifGranted = spotifyController.isNotificationAccessGranted
+            when {
+                !spotifyInstalled -> {
+                    spotifyAccountRow.rowLabel.text = "Installer Spotify TV"
+                    spotifyAccountRow.rowSub.text = "Requis pour contrôler Spotify localement sans compte OAuth"
+                    spotifyAccountRow.rowValue.text = "Play Store ▶"
+                    spotifyAccountRow.root.setOnClickListener {
+                        if (!spotifyController.openSpotifyPlayStore()) {
+                            showToast("Play Store indisponible — installe Spotify TV")
+                        }
+                    }
+                    bindRowFocus(spotifyAccountRow, "spotify_account", isAction = true)
+                }
+                !notifGranted -> {
+                    spotifyAccountRow.rowLabel.text = "Accès notifications Spotify"
+                    spotifyAccountRow.rowSub.text = "Autorise la lecture du titre et des commandes MediaSession"
+                    spotifyAccountRow.rowValue.text = "Autoriser ▶"
+                    spotifyAccountRow.root.setOnClickListener {
+                        if (!spotifyController.openNotificationAccessSettings()) {
+                            showToast("Menu masqué sur cette TV — active via ADB (allow_listener)")
+                        }
+                    }
+                    bindRowFocus(spotifyAccountRow, "spotify_account", isAction = true)
+                }
+                else -> {
+                    spotifyAccountRow.rowLabel.text = "Spotify TV prêt"
+                    spotifyAccountRow.rowSub.text = "Contrôle local actif (MediaSession) · OK pour ouvrir Spotify TV"
+                    spotifyAccountRow.rowValue.text = "Actif ✓"
+                    spotifyAccountRow.root.setOnClickListener {
+                        ambientMusic.setSuppressedBySpotify(true)
+                        if (!spotifyController.launchSpotifyTvApp()) {
+                            spotifyController.openSpotifyPlayStore()
+                        }
+                    }
+                    bindRowFocus(spotifyAccountRow, "spotify_account", isAction = false)
+                }
             }
         }
-        bindRowFocus(spotifyAccountRow, "spotify_account", isAction = !spotifyConnected)
         list.addView(spotifyAccountRow.root)
 
         val activeMusicSeason = ambientMusic.activeSeason()
@@ -2305,6 +2384,27 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 .onFailure { showToast("Paramètres système indisponibles") }
         }
         list.addView(tvSettingsRow.root)
+
+        val spotifyCloudRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        spotifyCloudRow.rowLabel.text = "Mode Spotify Cloud (OAuth avancé)"
+        spotifyCloudRow.rowSub.visibility = View.VISIBLE
+        spotifyCloudRow.rowSub.text = "Option avancée · Par défaut : contrôle local MediaSession"
+        val toggleSpotifyCloud = {
+            val next = !prefs.spotifyCloudOAuthEnabled
+            spotifyController.setCloudOAuthMode(next)
+            syncAudioConflictAndSpotifyUi()
+            updateSquishyToggleInPlace(spotifyCloudRow, next, animate = true)
+            showToast(
+                if (next) "Mode Spotify Cloud (OAuth) activé" else "Mode Spotify local (MediaSession) activé"
+            )
+        }
+        bindSquishyToggleRow(
+            spotifyCloudRow,
+            "sys_spotify_cloud_oauth",
+            { prefs.spotifyCloudOAuthEnabled },
+            toggleSpotifyCloud
+        )
+        list.addView(spotifyCloudRow.root)
 
         focusSettingsRowByTag(list, focusKey)
     }
@@ -3547,31 +3647,63 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
                 if (isSpotify) {
                     val qrRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                    val connected = spotifyController.isConnected
-                    if (!connected) {
-                        qrRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-                    }
-                    qrRow.rowLabel.text = if (connected) "Spotify connecté ✓" else "Connecter mon compte Spotify (QR Code)"
                     qrRow.rowSub.visibility = View.VISIBLE
-                    qrRow.rowSub.text = if (connected) {
-                        "Prêt sur l’écran d’accueil · OK pour reconnecter via téléphone"
-                    } else {
-                        "Optionnel · scanne le QR code avec ton téléphone (OAuth PKCE)"
-                    }
                     qrRow.rowValue.visibility = View.VISIBLE
-                    qrRow.rowValue.text = if (connected) "Connecté" else "QR ▶"
-                    qrRow.root.setOnClickListener {
-                        openImportModal(
-                            anchor = qrRow.root,
-                            returnScreen = Screen.ONBOARDING,
-                            returnFocusKey = "onb_spotify_qr",
-                            initialTab = "spotify"
-                        )
+                    val ready = spotifyController.isReady
+
+                    if (spotifyController.isCloudOAuthMode) {
+                        val connected = spotifyController.isConnected
+                        if (!connected) {
+                            qrRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+                        }
+                        qrRow.rowLabel.text = if (connected) "Spotify connecté ✓" else "Connecter mon compte Spotify (QR Code)"
+                        qrRow.rowSub.text = if (connected) {
+                            "Prêt sur l’écran d’accueil · OK pour reconnecter via téléphone"
+                        } else {
+                            "Optionnel · scanne le QR code avec ton téléphone (OAuth PKCE)"
+                        }
+                        qrRow.rowValue.text = if (connected) "Connecté" else "QR ▶"
+                        qrRow.root.setOnClickListener {
+                            openImportModal(
+                                anchor = qrRow.root,
+                                returnScreen = Screen.ONBOARDING,
+                                returnFocusKey = "onb_spotify_qr",
+                                initialTab = "spotify"
+                            )
+                        }
+                    } else if (!spotifyController.isSpotifyTvInstalled) {
+                        qrRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+                        qrRow.rowLabel.text = "Installer Spotify TV"
+                        qrRow.rowSub.text = "Ouvre le Play Store pour installer l’application Spotify TV"
+                        qrRow.rowValue.text = "Play Store ▶"
+                        qrRow.root.setOnClickListener {
+                            if (!spotifyController.openSpotifyPlayStore()) {
+                                showToast("Play Store indisponible — installe Spotify TV")
+                            }
+                        }
+                    } else if (!spotifyController.isNotificationAccessGranted) {
+                        qrRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+                        qrRow.rowLabel.text = "Autoriser l’accès aux notifications"
+                        qrRow.rowSub.text = "Requis pour lire titre, artiste et piloter Spotify TV (ou via ADB)"
+                        qrRow.rowValue.text = "Autoriser ▶"
+                        qrRow.root.setOnClickListener {
+                            if (!spotifyController.openNotificationAccessSettings()) {
+                                showToast("Menu masqué sur cette TV — active via ADB (allow_listener)")
+                            }
+                        }
+                    } else {
+                        qrRow.rowLabel.text = "Spotify TV prêt ✓"
+                        qrRow.rowSub.text = "Contrôle local actif (MediaSession) sur l’écran d’accueil"
+                        qrRow.rowValue.text = "Actif"
+                        qrRow.root.setOnClickListener {
+                            ambientMusic.setSuppressedBySpotify(true)
+                            spotifyController.launchSpotifyTvApp()
+                        }
                     }
                     bindOnboardingRowFocus(qrRow, "onb_spotify_qr")
                     list.addView(qrRow.root)
 
-                    if (!connected) {
+                    if (!ready) {
                         val fallbackLocalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
                         fallbackLocalRow.rowLabel.text = "Passer · Utiliser les musiques locales"
                         fallbackLocalRow.rowSub.visibility = View.VISIBLE

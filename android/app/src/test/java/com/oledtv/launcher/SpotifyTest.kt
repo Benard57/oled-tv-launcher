@@ -221,4 +221,117 @@ class SpotifyTest {
         assertFalse(SpotifyAuthMath.verifyCallbackState(nonce, "00000000000000000000000000000000"))
         assertFalse(SpotifyAuthMath.verifyCallbackState(nonce, null))
     }
+
+    @Test
+    fun mediaSessionSpotifyPicksTvPackageFirstAndParsesListenerSettings() {
+        assertTrue(MediaSessionSpotifyMath.isSpotifyPackage("com.spotify.tv.android"))
+        assertTrue(MediaSessionSpotifyMath.isSpotifyPackage("com.spotify.music"))
+        assertFalse(MediaSessionSpotifyMath.isSpotifyPackage("com.google.android.youtube.tv"))
+        assertFalse(MediaSessionSpotifyMath.isSpotifyPackage(null))
+
+        // Préfère com.spotify.tv.android en lecture sur tout le reste
+        val idx1 = MediaSessionSpotifyMath.pickBestSpotifySessionIndex(
+            packages = listOf("com.spotify.music", "com.spotify.tv.android"),
+            playingFlags = listOf(true, true)
+        )
+        assertEquals(1, idx1)
+
+        // Préfère com.spotify.tv.android même en pause face à com.spotify.music
+        val idx2 = MediaSessionSpotifyMath.pickBestSpotifySessionIndex(
+            packages = listOf("com.youtube.tv", "com.spotify.music", "com.spotify.tv.android"),
+            playingFlags = listOf(true, true, false)
+        )
+        assertEquals(2, idx2)
+
+        // Aucune session Spotify -> -1
+        assertEquals(
+            -1,
+            MediaSessionSpotifyMath.pickBestSpotifySessionIndex(
+                packages = listOf("com.netflix.ninja", "com.google.android.youtube.tv"),
+                playingFlags = listOf(true, false)
+            )
+        )
+
+        // Détection enabled_notification_listeners (édition oled + édition tv + forme courte)
+        val flatOled = "com.other.app/.Svc:com.oledtv.launcher/com.oledtv.launcher.MediaSessionListenerService"
+        assertTrue(MediaSessionSpotifyMath.isListenerEnabledInFlatSetting(flatOled, "com.oledtv.launcher"))
+        assertFalse(MediaSessionSpotifyMath.isListenerEnabledInFlatSetting(flatOled, "com.oledtv.launcher.tv"))
+
+        val flatShort = "com.oledtv.launcher/.MediaSessionListenerService"
+        assertTrue(MediaSessionSpotifyMath.isListenerEnabledInFlatSetting(flatShort, "com.oledtv.launcher"))
+
+        val flatTv = "com.oledtv.launcher.tv/com.oledtv.launcher.MediaSessionListenerService"
+        assertTrue(MediaSessionSpotifyMath.isListenerEnabledInFlatSetting(flatTv, "com.oledtv.launcher.tv"))
+        assertFalse(MediaSessionSpotifyMath.isListenerEnabledInFlatSetting("", "com.oledtv.launcher"))
+        assertFalse(MediaSessionSpotifyMath.isListenerEnabledInFlatSetting(null, "com.oledtv.launcher"))
+
+        assertEquals(
+            "adb shell cmd notification allow_listener com.oledtv.launcher/com.oledtv.launcher.MediaSessionListenerService",
+            MediaSessionSpotifyMath.buildAdbEnableCommand("com.oledtv.launcher")
+        )
+    }
+
+    @Test
+    fun mediaSessionPlaybackStateAndMiniBarSubtitleWorkAcrossModes() {
+        val active = MediaSessionSpotifyMath.buildPlaybackState(
+            isPlaying = true,
+            title = "Veridis Quo",
+            artist = "Daft Punk",
+            album = "Discovery",
+            hasSession = true
+        )
+        assertTrue(active.isPlaying)
+        assertTrue(active.hasActiveDevice)
+        assertEquals("Veridis Quo", active.trackTitle)
+        assertEquals("Daft Punk", active.artistName)
+
+        assertEquals(
+            SpotifyPlaybackState.IDLE,
+            MediaSessionSpotifyMath.buildPlaybackState(true, "X", "Y", "Z", hasSession = false)
+        )
+
+        // Mode local MediaSession (par défaut)
+        assertEquals(
+            "Installer Spotify TV",
+            MediaSessionSpotifyMath.resolveMiniBarSubtitle(
+                state = SpotifyPlaybackState.IDLE,
+                spotifyInstalled = false,
+                listenerGranted = false,
+                cloudOAuthMode = false,
+                cloudConnected = false
+            )
+        )
+        assertEquals(
+            "Autoriser l’accès",
+            MediaSessionSpotifyMath.resolveMiniBarSubtitle(
+                state = SpotifyPlaybackState.IDLE,
+                spotifyInstalled = true,
+                listenerGranted = false,
+                cloudOAuthMode = false,
+                cloudConnected = false
+            )
+        )
+        assertEquals(
+            "Daft Punk",
+            MediaSessionSpotifyMath.resolveMiniBarSubtitle(
+                state = active,
+                spotifyInstalled = true,
+                listenerGranted = true,
+                cloudOAuthMode = false,
+                cloudConnected = false
+            )
+        )
+
+        // Mode Cloud OAuth avancé
+        assertEquals(
+            "Connecter (QR)",
+            MediaSessionSpotifyMath.resolveMiniBarSubtitle(
+                state = SpotifyPlaybackState.IDLE,
+                spotifyInstalled = false,
+                listenerGranted = false,
+                cloudOAuthMode = true,
+                cloudConnected = false
+            )
+        )
+    }
 }
