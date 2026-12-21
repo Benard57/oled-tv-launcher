@@ -27,6 +27,25 @@ Les deux éditions conservent un `applicationId` et un nom affiché distincts (s
 
 ---
 
+## Empreinte RAM mesurée
+
+Benchmark réel via `adb shell dumpsys meminfo` au premier plan sur **Philips Google TV TA5** (Android 14 / API 34 · `MemTotal = 2 786,1 Mo` · `MemAvailable = 837,6 Mo` avec Google TV Home / `855,9 Mo` avec OLED TV Launcher · `1 Mo = 1 024 kB`) :
+
+| Launcher | `TOTAL PSS` | `TOTAL RSS` | Java Heap | Code | Private Other |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Google TV Home** (`launcherx` seul) | **122,0 Mo** | **195,4 Mo** | 18,8 Mo | 13,1 Mo | 13,7 Mo |
+| **Google TV Home** (`launcherx` + `:coreservices`) | **149,2 Mo** | **287,8 Mo** | 24,9 Mo | 13,5 Mo | 15,5 Mo |
+| **OLED TV Launcher `v2.5.1`** (`com.oledtv.launcher`) | **80,7 Mo** | **164,1 Mo** | 5,2 Mo | 21,1 Mo | 1,3 Mo |
+| **Gain vs `launcherx` seul** | **−41,3 Mo (−33,8 %)** | **−31,3 Mo (−16,0 %)** | −13,6 Mo | +7,9 Mo | −12,4 Mo |
+| **Gain vs Google TV complet (`+ :coreservices`)** | **−68,5 Mo (−45,9 %)** | **−123,7 Mo (−43,0 %)** | −19,7 Mo | +7,5 Mo | −14,2 Mo |
+
+> *Notes* :
+> - Mesure `v2.5.1` prise à chaud peu après l'installation (`Swap PSS` : `0,1 Mo` pour OLED TV Launcher vs `11,7 Mo` pour `launcherx` seul / `16,4 Mo` avec `:coreservices`), d'où les pages `Code` encore résidentes en RAM (`21,1 Mo` vs `2,9 Mo` mesurés sur une `v2.4.1` stabilisée à `67,3 Mo` PSS).
+> - Le `TOTAL PSS` Android 14 inclut déjà le `Swap PSS`.
+> - Le `Native Heap` (`43,0 Mo` pour OLED TV Launcher vs `47,6 Mo` pour `launcherx` seul) inclut le fond d'écran haute résolution et le rendu Canvas actif.
+
+---
+
 ## Installation rapide
 
 ### Option 1 : Directement sur la TV
