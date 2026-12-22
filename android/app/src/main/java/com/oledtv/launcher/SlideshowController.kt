@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Handler
+import android.util.Log
 import android.view.View
 import android.widget.ImageView
 import java.io.File
@@ -116,6 +117,7 @@ class SlideshowController(
     private var currentBitmap: Bitmap? = null
     private var transitionBitmap: Bitmap? = null
     private var loadGeneration = 0
+    private var loadingInFlight = false
 
     var onTopLuminanceChanged: ((Float) -> Unit)? = null
     var onHeaderLuminanceChanged: ((HeaderLuminance) -> Unit)? = null
@@ -145,15 +147,25 @@ class SlideshowController(
             stop(clearViews = false)
             return false
         }
-        if (active && !resetIndex && latest == photos && currentBitmap != null && !currentBitmap!!.isRecycled) {
-            bgImage.visibility = View.VISIBLE
-            bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
-            bgImage.scaleX = 1f
-            bgImage.scaleY = 1f
-            bgImage.translationX = 0f
-            bgImage.translationY = 0f
-            scheduleNext()
-            return true
+        if (active && !resetIndex && latest == photos) {
+            val bmp = currentBitmap
+            if (bmp != null && !bmp.isRecycled) {
+                bgImage.animate().cancel()
+                bgImage.alpha = 1f
+                bgImage.visibility = View.VISIBLE
+                bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
+                bgImage.scaleX = 1f
+                bgImage.scaleY = 1f
+                bgImage.translationX = 0f
+                bgImage.translationY = 0f
+                bgImage.setImageBitmap(bmp)
+                scheduleNext()
+                return true
+            }
+            if (loadingInFlight) {
+                bgImage.visibility = View.VISIBLE
+                return true
+            }
         }
         photos = latest
         if (resetIndex || currentIndex >= photos.size) {
@@ -184,8 +196,11 @@ class SlideshowController(
 
     fun stop(clearViews: Boolean = false) {
         active = false
+        loadingInFlight = false
         loadGeneration++
         mainHandler.removeCallbacks(advanceRunnable)
+        bgImage.animate().cancel()
+        bgImage.alpha = 1f
         bgImageNext.animate().cancel()
         bgImageNext.visibility = View.GONE
         bgImageNext.alpha = 0f
@@ -213,19 +228,30 @@ class SlideshowController(
     private fun showPhotoAt(index: Int, crossfade: Boolean) {
         val file = photos.getOrNull(index) ?: return
         val gen = ++loadGeneration
+        loadingInFlight = true
         val dm = context.resources.displayMetrics
         val (reqW, reqH) = SlideshowMath.capTargetDimensions(
             reqWidth = maxOf(bgImage.width, dm.widthPixels),
             reqHeight = maxOf(bgImage.height, dm.heightPixels)
         )
         executor.execute {
-            val bmp = decodeScaled(file, reqW, reqH) ?: return@execute
+            val bmp = decodeScaled(file, reqW, reqH)
+            if (bmp == null) {
+                Log.w("Slideshow", "decodeScaled returned null for ${file.name} (${file.length()} bytes)")
+                mainHandler.post {
+                    if (gen == loadGeneration) {
+                        loadingInFlight = false
+                    }
+                }
+                return@execute
+            }
             val headerLum = WallpaperReadability.sampleHeaderLuminance(bmp)
             mainHandler.post {
                 if (!active || gen != loadGeneration) {
                     recycleBitmap(bmp)
                     return@post
                 }
+                loadingInFlight = false
                 onTopLuminanceChanged?.invoke(headerLum.topOverall)
                 onHeaderLuminanceChanged?.invoke(headerLum)
                 if (!crossfade || currentBitmap == null || UiMotion.reducedMotion) {
@@ -238,6 +264,7 @@ class SlideshowController(
                     val prev = currentBitmap
                     currentBitmap = bmp
                     bgImage.animate().cancel()
+                    bgImage.visibility = View.VISIBLE
                     bgImage.scaleType = ImageView.ScaleType.CENTER_CROP
                     bgImage.scaleX = 1f
                     bgImage.scaleY = 1f
@@ -310,7 +337,7 @@ class SlideshowController(
             inPreferredConfig = preferredConfig
             inSampleSize = sampleSize
         }
-        val decoded = try {
+        var decoded = try {
             BitmapFactory.decodeFile(file.absolutePath, opts)
         } catch (_: OutOfMemoryError) {
             val fallbackOpts = BitmapFactory.Options().apply {
@@ -320,18 +347,27 @@ class SlideshowController(
             runCatching { BitmapFactory.decodeFile(file.absolutePath, fallbackOpts) }.getOrNull()
         } catch (_: Throwable) {
             null
-        } ?: return null
+        }
+        // Fallback ARGB_8888 si le codec natif échoue sur RGB_565 (ex. certains JPEG/PNG/WebP)
+        if (decoded == null && preferredConfig == Bitmap.Config.RGB_565) {
+            val argbOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inSampleSize = sampleSize
+            }
+            decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, argbOpts) }.getOrNull()
+        }
+        val validDecoded = decoded ?: return null
 
-        val needsResize = decoded.width > cappedW || decoded.height > cappedH
+        val needsResize = validDecoded.width > cappedW || validDecoded.height > cappedH
         val needsConfigDowncast = preferredConfig == Bitmap.Config.RGB_565 &&
-            decoded.config != Bitmap.Config.RGB_565
+            validDecoded.config != Bitmap.Config.RGB_565
         if (!needsResize && !needsConfigDowncast) {
-            return decoded
+            return validDecoded
         }
 
         val (targetW, targetH) = SlideshowMath.computeCappedDimensions(
-            srcWidth = decoded.width,
-            srcHeight = decoded.height,
+            srcWidth = validDecoded.width,
+            srcHeight = validDecoded.height,
             maxWidth = cappedW,
             maxHeight = cappedH
         )
@@ -339,11 +375,11 @@ class SlideshowController(
             val compact = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
             val canvas = Canvas(compact)
             val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(decoded, null, Rect(0, 0, targetW, targetH), paint)
-            recycleBitmap(decoded)
+            canvas.drawBitmap(validDecoded, null, Rect(0, 0, targetW, targetH), paint)
+            recycleBitmap(validDecoded)
             compact
         } catch (_: Throwable) {
-            decoded
+            validDecoded
         }
     }
 

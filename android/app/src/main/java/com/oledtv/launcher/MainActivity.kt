@@ -68,8 +68,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         AUDIO_PICKER,
         HDMI_OVERRIDES,
         WEATHER_SEARCH,
-        SPORTS_LEAGUES,
-        DAY_NIGHT,
         TV_HEALTH
     }
 
@@ -77,7 +75,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private lateinit var prefs: LauncherPrefs
     private lateinit var hdmiController: HdmiController
     private lateinit var weatherController: WeatherController
-    private lateinit var sportsController: SportsController
     private lateinit var tvHealthMonitor: TvHealthMonitor
     private lateinit var oledProtection: OledProtectionController
     private lateinit var ambientMusic: AmbientMusicController
@@ -99,11 +96,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var hdmiStates: Map<Int, HdmiController.HdmiPortState> = emptyMap()
 
     private var auroraBitmap: Bitmap? = null
+    private var auroraLoadGen = 0
     private var lastWeatherReading: WeatherController.WeatherReading? = null
-    private var sportsHighlights: List<SportsMatchItem> = emptyList()
-    private var sportsHighlightIndex = 0
     private var welcomePlaying = false
-    private var eveningModeActive = false
+    private var wasStopped = false
     private var isLightHeader = false
     private var isLightWeatherHeader = false
     private var pureModeConsumedKeyCode: Int? = null
@@ -226,7 +222,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         prefs = LauncherPrefs(this)
         hdmiController = HdmiController(this)
         weatherController = WeatherController(this, prefs)
-        sportsController = SportsController(this, prefs)
         tvHealthMonitor = TvHealthMonitor(this)
         ambientMusic = AmbientMusicController(this, prefs)
         spotifyController = SpotifyController(this, prefs).apply {
@@ -287,8 +282,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         updateDateText()
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
-        sportsHighlights = sportsController.getCachedHighlights()
-        renderSportsWidget()
         applyBackground()
         applySeasonalOverlay()
         syncAudioConflictAndSpotifyUi()
@@ -309,7 +302,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         })
 
         refreshWeatherAsync(force = false)
-        refreshSportsAsync(force = false)
         refreshAppsAndHdmi()
     }
 
@@ -351,7 +343,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         applyBackground()
         refreshWeatherAsync(force = false)
-        refreshSportsAsync(force = false)
         if (installedApps.isEmpty()) {
             refreshAppsAndHdmi()
         } else {
@@ -359,6 +350,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.TV_HEALTH) {
             startHealthMonitoring()
+        }
+        val returningFromStop = wasStopped
+        wasStopped = false
+        if (returningFromStop && currentScreen == Screen.HOME) {
+            maybePlayWelcomeAnimation(triggerSource = "resume")
         }
     }
 
@@ -388,6 +384,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     override fun onStop() {
         super.onStop()
+        wasStopped = true
         activityResumed = false
         stopHealthMonitoring()
         runCatching { unregisterReceiver(clockReceiver) }
@@ -434,9 +431,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val raw = fmt.format(Date())
         b.clockDate.text = raw.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(locale) else it.toString()
-        }
-        if (prefs.dayNightMode != LauncherPrefs.DAY_NIGHT_OFF && !eveningModeActive) {
-            applyBackground()
         }
         applySeasonalOverlay()
         if (::ambientMusic.isInitialized) {
@@ -521,10 +515,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         weatherController.clearFailureBackoff()
                         refreshWeatherAsync(force = false)
                     }
-                    if (!isDestroyed && sportsController.isEnabledAndConfigured()) {
-                        sportsController.clearFailureBackoff()
-                        refreshSportsAsync(force = false)
-                    }
                 }
             }
         }.also { networkCallback = it }
@@ -588,7 +578,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.clockDate.setShadowLayer(10f, 0f, 1f, shadowLeft)
 
         applyWeatherPillStyle(isLightRight)
-        applySportsPillStyle(isLightRight)
         applySpotifyPillStyle(isLightLeft)
 
         val gearUnfocused = if (isLightRight) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
@@ -597,9 +586,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         if (!b.btnSearch.isFocused) {
             b.btnSearch.setColorFilter(gearUnfocused)
-        }
-        if (!b.btnAmbientMode.isFocused) {
-            b.btnAmbientMode.setColorFilter(if (eveningModeActive) 0xFF93C5FD.toInt() else gearUnfocused)
         }
     }
 
@@ -625,28 +611,20 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun applyBackground() {
-        val weatherPreset = WeatherCities.resolveFromPrefs(prefs)
-        var mode = if (eveningModeActive) {
-            LauncherPrefs.BG_BLACK
-        } else {
-            DayNightScheduler.resolveEffectiveBgMode(
-                prefs = prefs,
-                latDeg = weatherPreset.lat ?: 48.8566,
-                lonDeg = weatherPreset.lon ?: 2.3522
-            )
-        }
+        var mode = prefs.bgMode
         if (mode == LauncherPrefs.BG_PHOTO && !prefs.hasCustomPhoto(this)) {
             mode = LauncherPrefs.BG_AURORA
-            if (prefs.dayNightMode == LauncherPrefs.DAY_NIGHT_OFF) {
-                prefs.bgMode = mode
-            }
+            prefs.bgMode = mode
         }
 
         when (mode) {
             LauncherPrefs.BG_BLACK -> {
+                auroraLoadGen++
                 slideshowController.stop(clearViews = true)
                 releaseAuroraBitmap()
                 oledProtection.setPhotoMode(false)
+                b.bgImage.animate().cancel()
+                b.bgImage.alpha = 1f
                 b.bgImage.setImageDrawable(null)
                 b.bgImage.visibility = View.GONE
                 b.bgVeil.visibility = View.GONE
@@ -654,9 +632,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setBackgroundAnimated(false)
             }
             LauncherPrefs.BG_STARS -> {
+                auroraLoadGen++
                 slideshowController.stop(clearViews = true)
                 releaseAuroraBitmap()
                 oledProtection.setPhotoMode(false)
+                b.bgImage.animate().cancel()
+                b.bgImage.alpha = 1f
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
                 applyHeaderReadability(false)
@@ -664,6 +645,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setBackgroundAnimated(true)
             }
             LauncherPrefs.BG_PHOTO -> {
+                auroraLoadGen++
                 releaseAuroraBitmap()
                 oledProtection.setPhotoMode(true)
                 oledProtection.setBackgroundAnimated(false)
@@ -674,6 +656,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             else -> {
                 slideshowController.stop(clearViews = true)
                 oledProtection.setPhotoMode(false)
+                b.bgImage.animate().cancel()
+                b.bgImage.alpha = 1f
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
                 applyHeaderReadability(false)
@@ -682,12 +666,25 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 if (cached != null && !cached.isRecycled) {
                     b.bgImage.setImageBitmap(cached)
                 } else {
+                    val gen = ++auroraLoadGen
                     executor.execute {
                         val bmp = AuroraRenderer.loadOrGenerate(applicationContext)
-                        auroraBitmap = bmp
                         mainHandler.post {
-                            if (prefs.bgMode == LauncherPrefs.BG_AURORA && !oledProtection.isPureModeActive && !eveningModeActive) {
-                                b.bgImage.setImageBitmap(bmp)
+                            if (gen != auroraLoadGen || isDestroyed ||
+                                prefs.bgMode != LauncherPrefs.BG_AURORA ||
+                                oledProtection.isPureModeActive
+                            ) {
+                                if (!bmp.isRecycled) runCatching { bmp.recycle() }
+                                return@post
+                            }
+                            val prev = auroraBitmap
+                            auroraBitmap = bmp
+                            b.bgImage.animate().cancel()
+                            b.bgImage.alpha = 1f
+                            b.bgImage.visibility = View.VISIBLE
+                            b.bgImage.setImageBitmap(bmp)
+                            if (prev != null && prev !== bmp && !prev.isRecycled) {
+                                runCatching { prev.recycle() }
                             }
                         }
                     }
@@ -927,7 +924,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.btnGear.setColorFilter(if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt())
     }
 
-    // ---------- v3.0 : Animation bienvenue, Sports, Recherche & Mode Soirée ----------
+    // ---------- v3.0 : Animation bienvenue & Recherche ----------
 
     private fun setupHeaderQuickActions() {
         fun bindHeaderIconBtn(btn: android.widget.ImageButton, isActive: () -> Boolean = { false }) {
@@ -958,32 +955,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
 
         bindHeaderIconBtn(b.btnSearch)
-        bindHeaderIconBtn(b.btnAmbientMode) { eveningModeActive }
 
         b.btnSearch.setOnClickListener { openSearchOverlay(b.btnSearch) }
-        b.btnAmbientMode.setOnClickListener { toggleEveningAmbientMode() }
-
-        b.sportsContainer.setOnClickListener {
-            if (sportsHighlights.size > 1) {
-                sportsHighlightIndex = (sportsHighlightIndex + 1) % sportsHighlights.size
-                renderSportsWidget()
-            } else {
-                refreshSportsAsync(force = true)
-                showToast("Actualisation des scores…")
-            }
-        }
-        b.sportsContainer.setOnFocusChangeListener { v, hasFocus ->
-            v.animate().cancel()
-            val scale = if (hasFocus) 1.04f else 1f
-            if (UiMotion.reducedMotion) {
-                v.scaleX = scale
-                v.scaleY = scale
-            } else {
-                v.animate().scaleX(scale).scaleY(scale).setDuration(130L).setInterpolator(UiMotion.EASE_OUT).start()
-            }
-            applySportsPillStyle(isLightWeatherHeader)
-            if (hasFocus) lastFocusedHomeView = v
-        }
     }
 
     private fun scheduleCalmPerfCalibration(delayMs: Long = 1400L) {
@@ -991,9 +964,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         mainHandler.postDelayed(calmPerfCalibrateRunnable, delayMs)
     }
 
-    private fun maybePlayWelcomeAnimation(forcedDecision: WelcomeAnimDecision? = null) {
+    private fun maybePlayWelcomeAnimation(
+        forcedDecision: WelcomeAnimDecision? = null,
+        triggerSource: String = "boot"
+    ) {
         val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
-        val source = if (forcedDecision != null) "replay" else "boot"
+        val source = if (forcedDecision != null) "replay" else triggerSource
         if (forcedDecision == null) {
             when (prefs.welcomeAnimTrigger) {
                 LauncherPrefs.WELCOME_TRIGGER_OFF -> {
@@ -1001,7 +977,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     b.welcomeOverlay.visibility = View.GONE
                     Log.i(
                         "WelcomeAnim",
-                        "mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=trigger_off source=$source"
+                        "trigger=$source mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=trigger_off"
                     )
                     scheduleCalmPerfCalibration(2000L)
                     return
@@ -1012,7 +988,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         b.welcomeOverlay.visibility = View.GONE
                         Log.i(
                             "WelcomeAnim",
-                            "mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=already_played_once source=$source"
+                            "trigger=$source mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=already_played_once"
                         )
                         scheduleCalmPerfCalibration(2000L)
                         return
@@ -1027,14 +1003,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
         Log.i(
             "WelcomeAnim",
-            "mode=${decision.name} score=${autoResult.score}/${autoResult.maxScore} " +
-                "reason=\"${autoResult.reason}\" source=$source userMode=${prefs.welcomeAnimMode} gpu=${autoResult.glRenderer}"
+            "trigger=$source mode=${decision.name} score=${autoResult.score}/${autoResult.maxScore} " +
+                "reason=\"${autoResult.reason}\" userMode=${prefs.welcomeAnimMode} gpu=${autoResult.glRenderer}"
         )
         if (decision == WelcomeAnimDecision.SKIP) {
             welcomePlaying = false
             b.welcomeOverlay.visibility = View.GONE
             scheduleCalmPerfCalibration(2000L)
             return
+        }
+        if (source == "resume") {
+            b.seasonalOverlay.resetParticles()
         }
         prefs.welcomePlayedOnce = true
         welcomePlaying = true
@@ -1045,81 +1024,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 scheduleCalmPerfCalibration(1400L)
             }
         }
-    }
-
-    private fun refreshSportsAsync(force: Boolean) {
-        if (!sportsController.isEnabledAndConfigured()) {
-            sportsHighlights = emptyList()
-            renderSportsWidget()
-            return
-        }
-        if (!force && (!activityResumed || oledProtection.isPureModeActive)) {
-            return
-        }
-        weatherExecutor.execute {
-            val items = sportsController.fetchIfNeeded(force = force)
-            mainHandler.post {
-                sportsHighlights = items
-                if (sportsHighlightIndex >= items.size) sportsHighlightIndex = 0
-                renderSportsWidget()
-            }
-        }
-    }
-
-    private fun renderSportsWidget() {
-        if (!sportsController.isEnabledAndConfigured() || sportsHighlights.isEmpty()) {
-            b.sportsContainer.visibility = View.GONE
-            return
-        }
-        val item = sportsHighlights[sportsHighlightIndex.coerceIn(0, sportsHighlights.lastIndex)]
-        b.sportsLeagueBadge.text = item.leagueBadge
-        b.sportsHeadline.text = item.headlineText()
-        val countHint = if (sportsHighlights.size > 1) {
-            " · ${sportsHighlightIndex + 1}/${sportsHighlights.size}"
-        } else {
-            ""
-        }
-        b.sportsSubtitle.text = item.subtitleText() + countHint
-        applySportsPillStyle(isLightWeatherHeader)
-        b.sportsContainer.visibility = View.VISIBLE
-    }
-
-    private fun applySportsPillStyle(isLightRight: Boolean) {
-        val density = resources.displayMetrics.density
-        val strokePx = ((if (b.sportsContainer.isFocused) 2f else 1f) * density).toInt().coerceAtLeast(1)
-        val pillBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 16f * density
-            when {
-                b.sportsContainer.isFocused -> {
-                    setColor(0xE8F4F5F7.toInt())
-                    setStroke(strokePx, Color.WHITE)
-                }
-                isLightRight -> {
-                    setColor(Color.argb(198, 255, 255, 255))
-                    setStroke(strokePx, Color.argb(72, 17, 17, 17))
-                }
-                else -> {
-                    setColor(Color.argb(156, 10, 12, 18))
-                    setStroke(strokePx, Color.argb(56, 255, 255, 255))
-                }
-            }
-        }
-        b.sportsContainer.background = pillBg
-
-        val badgeBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 6f * density
-            setColor(if (b.sportsContainer.isFocused) 0x260B0E14 else 0x2638BDF8)
-        }
-        b.sportsLeagueBadge.background = badgeBg
-        b.sportsLeagueBadge.setTextColor(
-            if (b.sportsContainer.isFocused) 0xFF0B0E14.toInt() else 0xFF93C5FD.toInt()
-        )
-        val primaryColor = if (b.sportsContainer.isFocused || isLightRight) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
-        val secondaryColor = if (b.sportsContainer.isFocused || isLightRight) 0xBF1E1E1E.toInt() else 0xB8F4F5F7.toInt()
-        b.sportsHeadline.setTextColor(primaryColor)
-        b.sportsSubtitle.setTextColor(secondaryColor)
     }
 
     // ---------- Modale de recherche sombre OLED (100 % en mémoire, zéro freeze) ----------
@@ -1279,41 +1183,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         setScreen(Screen.HOME)
         if (restoreFocus && targetFocus != null && targetFocus.isAttachedToWindow) {
             targetFocus.post { targetFocus.requestFocus() }
-        }
-    }
-
-    private fun toggleEveningAmbientMode() {
-        eveningModeActive = !eveningModeActive
-        if (eveningModeActive) {
-            applyBackground()
-            if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY && spotifyController.isReady) {
-                if (!spotifyController.lastPlaybackState.isPlaying) {
-                    spotifyController.togglePlayPauseAsync {}
-                }
-            } else {
-                prefs.ambientMusicEnabled = true
-                ambientMusic.refreshFromPrefs(userInitiated = true)
-            }
-            if (FlavorConfig.ENABLE_OLED_FEATURES) {
-                oledProtection.enterManualPureMode()
-            } else {
-                b.appsSection.animate().alpha(0.18f).setDuration(260L).start()
-                b.consolesSection.animate().alpha(0.18f).setDuration(260L).start()
-            }
-            showToast("Mode Soirée / Ambiance activé")
-        } else {
-            applyBackground()
-            b.appsSection.animate().alpha(1f).setDuration(200L).start()
-            b.consolesSection.animate().alpha(1f).setDuration(200L).start()
-            showToast("Mode Soirée désactivé")
-        }
-        val unfocusedColor = when {
-            eveningModeActive -> 0xFF93C5FD.toInt()
-            isLightWeatherHeader -> 0xD9111111.toInt()
-            else -> 0x99F4F5F7.toInt()
-        }
-        if (!b.btnAmbientMode.isFocused) {
-            b.btnAmbientMode.setColorFilter(unfocusedColor)
         }
     }
 
@@ -1984,8 +1853,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             SettingsSubmenu.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
             SettingsSubmenu.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
             SettingsSubmenu.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
-            SettingsSubmenu.SPORTS_LEAGUES -> rebuildSportsLeaguesList(focusKey)
-            SettingsSubmenu.DAY_NIGHT -> rebuildDayNightList(focusKey)
             SettingsSubmenu.TV_HEALTH -> rebuildTvHealthList(focusKey)
         }
     }
@@ -2143,43 +2010,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         bindRowFocus(favAppsRow, "home_apps_menu", isAction = false)
         list.addView(favAppsRow.root)
 
-        // Widget Sports (prochains matchs & résultats)
-        val sportsToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        sportsToggleRow.rowLabel.text = "Widget Sports"
-        sportsToggleRow.rowSub.visibility = View.VISIBLE
-        sportsToggleRow.rowSub.text = "Affiche le prochain match ou score en direct dans le header"
-        val toggleSports = {
-            prefs.sportsWidgetEnabled = !prefs.sportsWidgetEnabled
-            updateSquishyToggleInPlace(sportsToggleRow, prefs.sportsWidgetEnabled, animate = true)
-            if (prefs.sportsWidgetEnabled) {
-                sportsHighlights = sportsController.getCachedHighlights()
-                renderSportsWidget()
-                refreshSportsAsync(force = false)
-            } else {
-                sportsHighlights = emptyList()
-                renderSportsWidget()
-            }
-        }
-        bindSquishyToggleRow(sportsToggleRow, "sports_widget_toggle", { prefs.sportsWidgetEnabled }, toggleSports)
-        list.addView(sportsToggleRow.root)
-
-        val sportsLeaguesRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        val selectedLeagues = sportsController.selectedLeagues()
-        sportsLeaguesRow.rowLabel.text = "Championnats suivis"
-        sportsLeaguesRow.rowSub.visibility = View.VISIBLE
-        sportsLeaguesRow.rowSub.text = if (selectedLeagues.isEmpty()) {
-            "Aucun championnat sélectionné"
-        } else {
-            selectedLeagues.joinToString(" · ") { it.badge }
-        }
-        sportsLeaguesRow.rowValue.visibility = View.VISIBLE
-        sportsLeaguesRow.rowValue.text = "${selectedLeagues.size} ▶"
-        sportsLeaguesRow.root.setOnClickListener {
-            navigateSettingsSubmenu(SettingsSubmenu.SPORTS_LEAGUES, "sports_leagues_back", forward = true, anchorView = sportsLeaguesRow.root)
-        }
-        bindRowFocus(sportsLeaguesRow, "sports_leagues_menu", isAction = false)
-        list.addView(sportsLeaguesRow.root)
-
         // Météo (visible par défaut, désactivable)
         val weatherToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         weatherToggleRow.rowLabel.text = "Afficher la météo"
@@ -2333,7 +2163,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             else -> {
                 preview.setBackgroundColor(Color.TRANSPARENT)
                 val cached = auroraBitmap
-                if (cached != null) preview.setImageBitmap(cached)
+                if (cached != null && !cached.isRecycled) preview.setImageBitmap(cached)
                 else preview.setImageDrawable(
                     GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
@@ -2402,26 +2232,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         bindRowFocus(bgRow, "bg_mode_cycle", isAction = false)
         list.addView(bgRow.root)
-
-        // Planificateur de thème Jour / Nuit (v3.0)
-        val dayNightRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        dayNightRow.rowLabel.text = "Planificateur Jour / Nuit"
-        dayNightRow.rowSub.visibility = View.VISIBLE
-        dayNightRow.rowSub.text = when (prefs.dayNightMode) {
-            LauncherPrefs.DAY_NIGHT_SCHEDULED ->
-                "Jour ${DayNightScheduler.formatMinutes(prefs.dayStartMinutes)} · Noir pur OLED ${DayNightScheduler.formatMinutes(prefs.nightStartMinutes)}"
-            LauncherPrefs.DAY_NIGHT_SUN ->
-                "Bascule auto lever / coucher du soleil vers Noir pur OLED"
-            else ->
-                "Bascule automatique vers #000000 le soir"
-        }
-        dayNightRow.rowValue.visibility = View.VISIBLE
-        dayNightRow.rowValue.text = "${DayNightScheduler.formatModeLabel(prefs.dayNightMode)} ▶"
-        dayNightRow.root.setOnClickListener {
-            navigateSettingsSubmenu(SettingsSubmenu.DAY_NIGHT, "day_night_back", forward = true, anchorView = dayNightRow.root)
-        }
-        bindRowFocus(dayNightRow, "day_night_menu", isAction = false)
-        list.addView(dayNightRow.root)
 
         if (photoCount > 0) {
             val intervalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
@@ -3186,172 +2996,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             toggleSpotifyCloud
         )
         list.addView(spotifyCloudRow.root)
-
-        focusSettingsRowByTag(list, focusKey)
-    }
-
-    private fun rebuildSportsLeaguesList(focusKey: String? = "sports_leagues_back") {
-        setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Accueil  ›  Sports",
-            title = "Championnats suivis",
-            subtitle = "OK pour activer ou désactiver chaque championnat (cache local 15–30 min)"
-        )
-        val list = b.settingsView.settingsList
-        list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
-
-        addSettingsBackRow(list, "sports_leagues_back", "Écran d’accueil") {
-            navigateSettingsSubmenu(SettingsSubmenu.HOME, "sports_leagues_menu", forward = false)
-        }
-
-        val currentIds = prefs.selectedSportsLeagues.toSet()
-        for (league in SportsLeague.entries) {
-            val rowKey = "league_${league.id}"
-            val selected = league.id in currentIds
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            row.rowLabel.text = league.label
-            row.rowSub.visibility = View.VISIBLE
-            row.rowSub.text = "Badge : ${league.badge}"
-            row.rowCheck.visibility = if (selected) View.VISIBLE else View.GONE
-            row.root.setOnClickListener {
-                val updated = prefs.selectedSportsLeagues.toMutableList()
-                if (league.id in updated) updated.remove(league.id) else updated.add(league.id)
-                prefs.selectedSportsLeagues = updated
-                sportsController.clearFailureBackoff()
-                sportsHighlights = sportsController.getCachedHighlights()
-                renderSportsWidget()
-                refreshSportsAsync(force = true)
-                rebuildSportsLeaguesList(rowKey)
-            }
-            bindRowFocus(row, rowKey, isAction = false)
-            list.addView(row.root)
-        }
-
-        focusSettingsRowByTag(list, focusKey)
-    }
-
-    private fun rebuildDayNightList(focusKey: String? = "day_night_back") {
-        setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Apparence  ›  Jour / Nuit",
-            title = "Planificateur Jour / Nuit",
-            subtitle = "Bascule automatiquement vers le noir pur OLED (#000000) le soir"
-        )
-        val list = b.settingsView.settingsList
-        list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
-
-        addSettingsBackRow(list, "day_night_back", "Apparence & Effets") {
-            navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "day_night_menu", forward = false)
-        }
-
-        val modeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        modeRow.rowLabel.text = "Mode de planification"
-        modeRow.rowSub.visibility = View.VISIBLE
-        modeRow.rowSub.text = "Horaire fixe ou calcul local lever / coucher du soleil"
-        modeRow.rowArrowLeft.visibility = View.VISIBLE
-        modeRow.rowValue.visibility = View.VISIBLE
-        modeRow.rowArrowRight.visibility = View.VISIBLE
-        modeRow.rowValue.text = DayNightScheduler.formatModeLabel(prefs.dayNightMode)
-        val cycleMode = { delta: Int ->
-            val modes = LauncherPrefs.DAY_NIGHT_MODES
-            val idx = modes.indexOf(prefs.dayNightMode).coerceAtLeast(0)
-            val next = modes[((idx + delta) % modes.size + modes.size) % modes.size]
-            prefs.dayNightMode = next
-            applyBackground()
-            rebuildDayNightList("dn_mode")
-        }
-        modeRow.root.setOnClickListener { cycleMode(1) }
-        modeRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { cycleMode(-1); return@setOnKeyListener true }
-                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleMode(1); return@setOnKeyListener true }
-            }
-            false
-        }
-        bindRowFocus(modeRow, "dn_mode", isAction = false)
-        list.addView(modeRow.root)
-
-        if (prefs.dayNightMode != LauncherPrefs.DAY_NIGHT_OFF) {
-            val dayBgOptions = buildList {
-                add(LauncherPrefs.BG_AURORA to "Aurore boréale")
-                add(LauncherPrefs.BG_STARS to "Espace étoilé")
-                if (slideshowController.currentPhotoCount() > 0) {
-                    add(LauncherPrefs.BG_PHOTO to "Photo / Diaporama")
-                }
-            }
-            val dayBgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            dayBgRow.rowLabel.text = "Fond de journée"
-            dayBgRow.rowSub.visibility = View.VISIBLE
-            dayBgRow.rowSub.text = "Appliqué en journée · Noir pur OLED (#000000) la nuit"
-            dayBgRow.rowArrowLeft.visibility = View.VISIBLE
-            dayBgRow.rowValue.visibility = View.VISIBLE
-            dayBgRow.rowArrowRight.visibility = View.VISIBLE
-            val curBgIdx = dayBgOptions.indexOfFirst { it.first == prefs.dayBgMode }.coerceAtLeast(0)
-            dayBgRow.rowValue.text = dayBgOptions[curBgIdx].second
-            val cycleDayBg = { delta: Int ->
-                val idx = dayBgOptions.indexOfFirst { it.first == prefs.dayBgMode }.coerceAtLeast(0)
-                val next = dayBgOptions[((idx + delta) % dayBgOptions.size + dayBgOptions.size) % dayBgOptions.size]
-                prefs.dayBgMode = next.first
-                applyBackground()
-                rebuildDayNightList("dn_day_bg")
-            }
-            dayBgRow.root.setOnClickListener { cycleDayBg(1) }
-            dayBgRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { cycleDayBg(-1); return@setOnKeyListener true }
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleDayBg(1); return@setOnKeyListener true }
-                }
-                false
-            }
-            bindRowFocus(dayBgRow, "dn_day_bg", isAction = false)
-            list.addView(dayBgRow.root)
-        }
-
-        if (prefs.dayNightMode == LauncherPrefs.DAY_NIGHT_SCHEDULED) {
-            val dayTimeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            dayTimeRow.rowLabel.text = "Début journée"
-            dayTimeRow.rowArrowLeft.visibility = View.VISIBLE
-            dayTimeRow.rowValue.visibility = View.VISIBLE
-            dayTimeRow.rowArrowRight.visibility = View.VISIBLE
-            dayTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.dayStartMinutes)
-            val stepDay = { delta: Int ->
-                prefs.dayStartMinutes = DayNightScheduler.stepMinutes(prefs.dayStartMinutes, delta)
-                dayTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.dayStartMinutes)
-                applyBackground()
-            }
-            dayTimeRow.root.setOnClickListener { stepDay(30) }
-            dayTimeRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { stepDay(-30); return@setOnKeyListener true }
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { stepDay(30); return@setOnKeyListener true }
-                }
-                false
-            }
-            bindRowFocus(dayTimeRow, "dn_day_start", isAction = false)
-            list.addView(dayTimeRow.root)
-
-            val nightTimeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            nightTimeRow.rowLabel.text = "Début nuit (Noir pur OLED)"
-            nightTimeRow.rowArrowLeft.visibility = View.VISIBLE
-            nightTimeRow.rowValue.visibility = View.VISIBLE
-            nightTimeRow.rowArrowRight.visibility = View.VISIBLE
-            nightTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.nightStartMinutes)
-            val stepNight = { delta: Int ->
-                prefs.nightStartMinutes = DayNightScheduler.stepMinutes(prefs.nightStartMinutes, delta)
-                nightTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.nightStartMinutes)
-                applyBackground()
-            }
-            nightTimeRow.root.setOnClickListener { stepNight(30) }
-            nightTimeRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { stepNight(-30); return@setOnKeyListener true }
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { stepNight(30); return@setOnKeyListener true }
-                }
-                false
-            }
-            bindRowFocus(nightTimeRow, "dn_night_start", isAction = false)
-            list.addView(nightTimeRow.root)
-        }
 
         focusSettingsRowByTag(list, focusKey)
     }
@@ -4322,10 +3966,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
         refreshWeatherAsync(force = true)
-        sportsController.clearFailureBackoff()
-        sportsHighlights = sportsController.getCachedHighlights()
-        renderSportsWidget()
-        refreshSportsAsync(force = true)
         syncAudioConflictAndSpotifyUi()
         ambientMusic.refreshFromPrefs(userInitiated = false)
     }
@@ -4384,10 +4024,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
         refreshWeatherAsync(force = true)
-        sportsController.clearFailureBackoff()
-        sportsHighlights = sportsController.getCachedHighlights()
-        renderSportsWidget()
-        refreshSportsAsync(force = true)
         renderHomeApps()
         renderConsoles()
         applySeasonalOverlay()
@@ -5296,12 +4932,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     SettingsSubmenu.WEATHER_SEARCH -> {
                         navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
                     }
-                    SettingsSubmenu.SPORTS_LEAGUES -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "sports_leagues_menu", forward = false)
-                    }
-                    SettingsSubmenu.DAY_NIGHT -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "day_night_menu", forward = false)
-                    }
                     SettingsSubmenu.TV_HEALTH -> {
                         stopHealthMonitoring()
                         navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_tv_health", forward = false)
@@ -5414,8 +5044,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 return true
             }
             if (currentScreen == Screen.HOME &&
-                (b.btnGear.isFocused || b.btnSearch.isFocused || b.btnAmbientMode.isFocused ||
-                    b.sportsContainer.isFocused || isDescendantOf(currentFocus, b.spotifyMiniBar)) &&
+                (b.btnGear.isFocused || b.btnSearch.isFocused ||
+                    isDescendantOf(currentFocus, b.spotifyMiniBar)) &&
                 event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             ) {
                 (lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()

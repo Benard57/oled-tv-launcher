@@ -55,6 +55,7 @@ interface SeasonalEffect {
         tileTargets: Array<SnowTileTarget> = emptyArray(),
         tileCount: Int = 0
     )
+    fun resetFromTop(width: Int, height: Int) {}
     fun release() {}
 }
 
@@ -320,6 +321,20 @@ class WinterSnowEffect(
         if (crystalFineBitmap == null || crystalFineBitmap?.isRecycled == true) {
             buildCrystalSprites()
         }
+    }
+
+    override fun resetFromTop(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        lastWidth = w
+        elapsed = 0f
+        landingBonus = 0f
+        for (i in 0 until flakeCount) {
+            resetFlake(i, w, h, randomY = false)
+            y[i] = -(rng.nextFloat() * h * 0.65f + 14f * density)
+        }
+        initialized = true
     }
 
     override fun release() {

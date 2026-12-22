@@ -33,15 +33,9 @@ data class LauncherConfigSnapshot(
     val hdmiPorts: Map<String, Int> = emptyMap(),
     val hdmiStyleOverrides: Map<String, String> = emptyMap(),
     val onboardingCompleted: Boolean = true,
-    val sportsWidgetEnabled: Boolean = false,
-    val selectedSportsLeagues: List<String> = LauncherPrefs.DEFAULT_SPORTS_LEAGUES,
     val showWeatherWidget: Boolean = true,
     val welcomeAnimMode: String = LauncherPrefs.WELCOME_MODE_AUTO,
-    val welcomeAnimTrigger: String = LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH,
-    val dayNightMode: String = LauncherPrefs.DAY_NIGHT_OFF,
-    val dayStartMinutes: Int = LauncherPrefs.DEFAULT_DAY_START_MINUTES,
-    val nightStartMinutes: Int = LauncherPrefs.DEFAULT_NIGHT_START_MINUTES,
-    val dayBgMode: String = LauncherPrefs.BG_AURORA
+    val welcomeAnimTrigger: String = LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH
 )
 
 /**
@@ -93,15 +87,9 @@ object ConfigBackupSerializer {
         root["hdmiPorts"] = snapshot.hdmiPorts
         root["hdmiStyleOverrides"] = snapshot.hdmiStyleOverrides
         root["onboardingCompleted"] = snapshot.onboardingCompleted
-        root["sportsWidgetEnabled"] = snapshot.sportsWidgetEnabled
-        root["selectedSportsLeagues"] = snapshot.selectedSportsLeagues
         root["showWeatherWidget"] = snapshot.showWeatherWidget
         root["welcomeAnimMode"] = snapshot.welcomeAnimMode
         root["welcomeAnimTrigger"] = snapshot.welcomeAnimTrigger
-        root["dayNightMode"] = snapshot.dayNightMode
-        root["dayStartMinutes"] = snapshot.dayStartMinutes
-        root["nightStartMinutes"] = snapshot.nightStartMinutes
-        root["dayBgMode"] = snapshot.dayBgMode
         return MiniJson.encode(root, indent = 2)
     }
 
@@ -176,15 +164,6 @@ object ConfigBackupSerializer {
         }
 
         val onboardingDone = (root["onboardingCompleted"] as? Boolean) ?: true
-        val sportsEnabled = (root["sportsWidgetEnabled"] as? Boolean) ?: false
-        val sportsLeagues = if (root.containsKey("selectedSportsLeagues")) {
-            (root["selectedSportsLeagues"] as? List<*>)
-                ?.mapNotNull { (it as? String)?.trim()?.lowercase()?.takeIf { s -> s.isNotEmpty() } }
-                ?.distinct()
-                ?: emptyList()
-        } else {
-            LauncherPrefs.DEFAULT_SPORTS_LEAGUES
-        }
         val showWeather = (root["showWeatherWidget"] as? Boolean) ?: true
         val welcomeMode = (root["welcomeAnimMode"] as? String)
             ?.takeIf { it in LauncherPrefs.WELCOME_MODES }
@@ -192,18 +171,6 @@ object ConfigBackupSerializer {
         val welcomeTrigger = (root["welcomeAnimTrigger"] as? String)
             ?.takeIf { it in LauncherPrefs.WELCOME_TRIGGERS }
             ?: LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH
-        val dayNightMode = (root["dayNightMode"] as? String)
-            ?.takeIf { it in LauncherPrefs.DAY_NIGHT_MODES }
-            ?: LauncherPrefs.DAY_NIGHT_OFF
-        val dayStart = ((root["dayStartMinutes"] as? Number)?.toInt()
-            ?: LauncherPrefs.DEFAULT_DAY_START_MINUTES).coerceIn(0, 23 * 60 + 59)
-        val nightStart = ((root["nightStartMinutes"] as? Number)?.toInt()
-            ?: LauncherPrefs.DEFAULT_NIGHT_START_MINUTES).coerceIn(0, 23 * 60 + 59)
-        val dayBgMode = when (root["dayBgMode"] as? String) {
-            LauncherPrefs.BG_STARS -> LauncherPrefs.BG_STARS
-            LauncherPrefs.BG_PHOTO -> LauncherPrefs.BG_PHOTO
-            else -> LauncherPrefs.BG_AURORA
-        }
 
         LauncherConfigSnapshot(
             bgMode = bgMode,
@@ -230,15 +197,9 @@ object ConfigBackupSerializer {
             hdmiPorts = hdmiPorts,
             hdmiStyleOverrides = hdmiStyles,
             onboardingCompleted = onboardingDone,
-            sportsWidgetEnabled = sportsEnabled,
-            selectedSportsLeagues = sportsLeagues,
             showWeatherWidget = showWeather,
             welcomeAnimMode = welcomeMode,
-            welcomeAnimTrigger = welcomeTrigger,
-            dayNightMode = dayNightMode,
-            dayStartMinutes = dayStart,
-            nightStartMinutes = nightStart,
-            dayBgMode = dayBgMode
+            welcomeAnimTrigger = welcomeTrigger
         )
     }
 }
@@ -289,15 +250,9 @@ object ConfigBackupManager {
             hdmiPorts = ports,
             hdmiStyleOverrides = styles,
             onboardingCompleted = prefs.onboardingCompleted,
-            sportsWidgetEnabled = prefs.sportsWidgetEnabled,
-            selectedSportsLeagues = prefs.selectedSportsLeagues,
             showWeatherWidget = prefs.showWeatherWidget,
             welcomeAnimMode = prefs.welcomeAnimMode,
-            welcomeAnimTrigger = prefs.welcomeAnimTrigger,
-            dayNightMode = prefs.dayNightMode,
-            dayStartMinutes = prefs.dayStartMinutes,
-            nightStartMinutes = prefs.nightStartMinutes,
-            dayBgMode = prefs.dayBgMode
+            welcomeAnimTrigger = prefs.welcomeAnimTrigger
         )
     }
 
@@ -344,15 +299,9 @@ object ConfigBackupManager {
             prefs.setHdmiStyleOverride(consoleId, styleKey)
         }
         prefs.onboardingCompleted = snapshot.onboardingCompleted
-        prefs.sportsWidgetEnabled = snapshot.sportsWidgetEnabled
-        prefs.selectedSportsLeagues = snapshot.selectedSportsLeagues
         prefs.showWeatherWidget = snapshot.showWeatherWidget
         prefs.welcomeAnimMode = snapshot.welcomeAnimMode
         prefs.welcomeAnimTrigger = snapshot.welcomeAnimTrigger
-        prefs.dayNightMode = snapshot.dayNightMode
-        prefs.dayStartMinutes = snapshot.dayStartMinutes
-        prefs.nightStartMinutes = snapshot.nightStartMinutes
-        prefs.dayBgMode = snapshot.dayBgMode
     }
 
     fun exportToJsonString(prefs: LauncherPrefs): String =

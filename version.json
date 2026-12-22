@@ -1,7 +1,7 @@
 {
-  "versionCode": 29,
-  "versionName": "3.0.2",
-  "changelog": "Animation de bienvenue cinématographique étendue à 8,8 s (tracé lent du Prisme 0,0–2,8 s, montée et respiration lumineuse OLED + texte 2,4–5,2 s, maintien lisible 5,2–7,5 s, extinction progressive vers #000000 7,5–8,8 s), toujours interruptible instantanément sur n'importe quelle touche de la télécommande.",
+  "versionCode": 31,
+  "versionName": "3.0.4",
+  "changelog": "Correctif fond d'écran Diaporama / Aurore boréale (rechargement immédiat depuis Paramètres, protection anti-race et fallback décodage), relance de l'animation de bienvenue et réinitialisation des flocons au retour sur le launcher, et allègement de l'interface (suppression du widget Sports, du Planificateur Jour/Nuit et du Mode Soirée).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

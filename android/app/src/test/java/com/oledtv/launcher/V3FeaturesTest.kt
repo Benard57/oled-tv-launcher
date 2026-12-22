@@ -118,111 +118,7 @@ class V3FeaturesTest {
         assertTrue(WelcomeOverlayView.FULL_DURATION_MS in 8500L..9000L)
     }
 
-    // ---------- 2. SportsParser & SportsRefreshPolicy ----------
-
-    @Test
-    fun `SportsLeague catalog includes all 7 requested leagues`() {
-        val ids = SportsLeague.entries.map { it.id }.toSet()
-        assertTrue(ids.containsAll(listOf("nba", "ligue1", "ucl", "epl", "laliga", "seriea", "bundesliga")))
-        assertTrue(SportsLeague.UCL.scoreboardUrl().contains("uefa.champions/scoreboard"))
-        assertTrue(SportsLeague.NBA.scoreboardUrl().contains("basketball/nba/scoreboard"))
-    }
-
-    @Test
-    fun `SportsParser parses ESPN scoreboard JSON and prioritizes LIVE match`() {
-        val sampleJson = """
-            {
-              "events": [
-                {
-                  "date": "2026-12-22T20:00Z",
-                  "competitions": [{
-                    "status": { "type": { "state": "in", "shortDetail": "67'" } },
-                    "competitors": [
-                      { "homeAway": "home", "score": "2", "team": { "abbreviation": "PSG" } },
-                      { "homeAway": "away", "score": "1", "team": { "abbreviation": "BAY" } }
-                    ]
-                  }]
-                },
-                {
-                  "date": "2026-12-23T20:00Z",
-                  "competitions": [{
-                    "status": { "type": { "state": "pre", "shortDetail": "Dem. 21:00" } },
-                    "competitors": [
-                      { "homeAway": "home", "score": "0", "team": { "abbreviation": "RMA" } },
-                      { "homeAway": "away", "score": "0", "team": { "abbreviation": "MCI" } }
-                    ]
-                  }]
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val parsed = SportsParser.parseEspnScoreboard(SportsLeague.UCL, sampleJson, nowMs = 1797969600000L)
-        assertEquals(2, parsed.size)
-        val pick = SportsRefreshPolicy.pickHighlight(parsed, nowMs = 1797969600000L)
-        assertNotNull(pick)
-        assertEquals(SportsMatchState.LIVE, pick!!.state)
-        assertEquals("PSG 2 – 1 BAY", pick.headlineText())
-        assertEquals("En direct · 67'", pick.subtitleText())
-
-        // Cache round-trip
-        val decoded = SportsParser.decodeCache(SportsParser.encodeCache(parsed))
-        assertEquals(2, decoded.size)
-        assertEquals("PSG", decoded[0].homeAbbr)
-    }
-
-    @Test
-    fun `SportsRefreshPolicy enforces 15 min live and 30 min idle cache TTL`() {
-        assertFalse(
-            SportsRefreshPolicy.shouldFetch(
-                force = false, hasCache = true, hasLiveMatch = true,
-                cacheAgeMs = 10 * 60 * 1000L, failureAgeMs = null
-            )
-        )
-        assertTrue(
-            SportsRefreshPolicy.shouldFetch(
-                force = false, hasCache = true, hasLiveMatch = true,
-                cacheAgeMs = 16 * 60 * 1000L, failureAgeMs = null
-            )
-        )
-        assertFalse(
-            SportsRefreshPolicy.shouldFetch(
-                force = false, hasCache = true, hasLiveMatch = false,
-                cacheAgeMs = 20 * 60 * 1000L, failureAgeMs = null
-            )
-        )
-        assertFalse(
-            SportsRefreshPolicy.shouldFetch(
-                force = false, hasCache = false, hasLiveMatch = false,
-                cacheAgeMs = Long.MAX_VALUE, failureAgeMs = 2 * 60 * 1000L
-            )
-        )
-    }
-
-    // ---------- 3. DayNightScheduler ----------
-
-    @Test
-    fun `DayNightScheduler evaluates scheduled day and night windows accurately`() {
-        val dayStart = 7 * 60 + 30   // 07:30
-        val nightStart = 20 * 60 + 30 // 20:30
-        assertFalse(DayNightScheduler.isNightTime(12 * 60, dayStart, nightStart))
-        assertTrue(DayNightScheduler.isNightTime(21 * 60, dayStart, nightStart))
-        assertTrue(DayNightScheduler.isNightTime(2 * 60, dayStart, nightStart))
-        assertEquals("07:30", DayNightScheduler.formatMinutes(dayStart))
-        assertEquals(0, DayNightScheduler.stepMinutes(23 * 60 + 30, 30))
-    }
-
-    @Test
-    fun `DayNightScheduler computes realistic solar sunrise and sunset for Paris`() {
-        val winter = DayNightScheduler.computeSunWindow(dayOfYear = 355, latitudeDeg = 48.8566, longitudeDeg = 2.3522, utcOffsetMinutes = 60)
-        val summer = DayNightScheduler.computeSunWindow(dayOfYear = 172, latitudeDeg = 48.8566, longitudeDeg = 2.3522, utcOffsetMinutes = 120)
-        assertTrue(winter.sunriseMinutes in 480..540) // ~08:00–09:00
-        assertTrue(winter.sunsetMinutes in 990..1050) // ~16:30–17:30
-        assertTrue(summer.sunriseMinutes < winter.sunriseMinutes)
-        assertTrue(summer.sunsetMinutes > winter.sunsetMinutes)
-    }
-
-    // ---------- 4. FrameMetricsBuffer (Santé TV) ----------
+    // ---------- 2. FrameMetricsBuffer (Santé TV) ----------
 
     @Test
     fun `FrameMetricsBuffer computes FPS and ignores outliers`() {
@@ -244,30 +140,18 @@ class V3FeaturesTest {
         val fromV1 = ConfigBackupSerializer.fromJson(v1Json).getOrThrow()
         assertEquals(LauncherPrefs.BG_STARS, fromV1.bgMode)
         assertEquals(40, fromV1.ambientMusicVolumePercent)
-        assertEquals(LauncherPrefs.DEFAULT_SPORTS_LEAGUES, fromV1.selectedSportsLeagues)
         assertTrue(fromV1.showWeatherWidget)
-        assertFalse(fromV1.sportsWidgetEnabled)
         assertEquals(LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH, fromV1.welcomeAnimTrigger)
 
         val v2Snap = LauncherConfigSnapshot(
             bgMode = LauncherPrefs.BG_BLACK,
-            sportsWidgetEnabled = true,
-            selectedSportsLeagues = listOf("nba", "ucl", "epl"),
             showWeatherWidget = true,
-            welcomeAnimMode = LauncherPrefs.WELCOME_MODE_FALLBACK,
-            dayNightMode = LauncherPrefs.DAY_NIGHT_SCHEDULED,
-            dayStartMinutes = 8 * 60,
-            nightStartMinutes = 21 * 60,
-            dayBgMode = LauncherPrefs.BG_STARS
+            welcomeAnimMode = LauncherPrefs.WELCOME_MODE_FALLBACK
         )
-        val encodedJson = ConfigBackupSerializer.toJson(v2Snap, appVersion = "3.0.0", includeOledFields = true)
+        val encodedJson = ConfigBackupSerializer.toJson(v2Snap, appVersion = "3.0.3", includeOledFields = true)
         val decoded = ConfigBackupSerializer.fromJson(encodedJson).getOrThrow()
-        assertEquals(listOf("nba", "ucl", "epl"), decoded.selectedSportsLeagues)
         assertTrue(decoded.showWeatherWidget)
         assertEquals(LauncherPrefs.WELCOME_MODE_FALLBACK, decoded.welcomeAnimMode)
-        assertEquals(LauncherPrefs.DAY_NIGHT_SCHEDULED, decoded.dayNightMode)
-        assertEquals(8 * 60, decoded.dayStartMinutes)
-        assertEquals(21 * 60, decoded.nightStartMinutes)
 
         val qrPayload = ConfigQrCodec.encode(encodedJson).getOrThrow()
         assertTrue(qrPayload.startsWith(ConfigQrCodec.PREFIX))

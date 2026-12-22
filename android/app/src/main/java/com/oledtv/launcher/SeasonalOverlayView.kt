@@ -103,6 +103,14 @@ class SeasonalOverlayView @JvmOverloads constructor(
         updateRunningState()
     }
 
+    fun resetParticles() {
+        if (width > 0 && height > 0) {
+            effect?.resetFromTop(width, height)
+            lastFrameMs = 0L
+            invalidate()
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w > 0 && h > 0) {

@@ -61,21 +61,6 @@ class LauncherPrefs(context: Context) {
             WELCOME_TRIGGER_OFF
         )
 
-        const val DAY_NIGHT_OFF = "off"
-        const val DAY_NIGHT_SCHEDULED = "scheduled"
-        const val DAY_NIGHT_SUN = "sun"
-
-        val DAY_NIGHT_MODES = listOf(
-            DAY_NIGHT_OFF,
-            DAY_NIGHT_SCHEDULED,
-            DAY_NIGHT_SUN
-        )
-
-        const val DEFAULT_DAY_START_MINUTES = 7 * 60 + 30   // 07:30
-        const val DEFAULT_NIGHT_START_MINUTES = 20 * 60 + 30 // 20:30
-
-        val DEFAULT_SPORTS_LEAGUES = listOf("ucl", "ligue1", "nba")
-
         val SLIDESHOW_INTERVALS_SEC = intArrayOf(5, 10, 15, 30, 60, 300)
         const val DEFAULT_SLIDESHOW_INTERVAL_SEC = 30
         val OLED_PURE_DELAYS_SEC = intArrayOf(120, 300, 600, 900, 0)
@@ -426,26 +411,7 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putString("hdmi_style_$consoleId", styleKey).apply()
     }
 
-    // ---------- v3.0 : Widget Sports, Météo optionnelle, Intro GPU, Planificateur Jour/Nuit ----------
-
-    var sportsWidgetEnabled: Boolean
-        get() = prefs.getBoolean("sports_widget_enabled_v3_1", false)
-        set(value) {
-            prefs.edit().putBoolean("sports_widget_enabled_v3_1", value).apply()
-        }
-
-    var selectedSportsLeagues: List<String>
-        get() {
-            val raw = prefs.getString("sports_leagues_v3", null) ?: return DEFAULT_SPORTS_LEAGUES
-            return raw.split(',')
-                .map { it.trim().lowercase() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-        }
-        set(value) {
-            val clean = value.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
-            prefs.edit().putString("sports_leagues_v3", clean.joinToString(",")).apply()
-        }
+    // ---------- v3.0 : Météo optionnelle & Intro GPU ----------
 
     var showWeatherWidget: Boolean
         get() = prefs.getBoolean("show_weather_widget_v3_1", true)
@@ -501,43 +467,5 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getFloat("perf_median_frame_ms_v3_1", -1f)
         set(value) {
             prefs.edit().putFloat("perf_median_frame_ms_v3_1", value).apply()
-        }
-
-    var dayNightMode: String
-        get() {
-            val saved = prefs.getString("day_night_mode_v3", DAY_NIGHT_OFF)
-            return if (saved in DAY_NIGHT_MODES) saved!! else DAY_NIGHT_OFF
-        }
-        set(value) {
-            val norm = if (value in DAY_NIGHT_MODES) value else DAY_NIGHT_OFF
-            prefs.edit().putString("day_night_mode_v3", norm).apply()
-        }
-
-    var dayStartMinutes: Int
-        get() = prefs.getInt("day_start_min_v3", DEFAULT_DAY_START_MINUTES).coerceIn(0, 23 * 60 + 59)
-        set(value) {
-            prefs.edit().putInt("day_start_min_v3", value.coerceIn(0, 23 * 60 + 59)).apply()
-        }
-
-    var nightStartMinutes: Int
-        get() = prefs.getInt("night_start_min_v3", DEFAULT_NIGHT_START_MINUTES).coerceIn(0, 23 * 60 + 59)
-        set(value) {
-            prefs.edit().putInt("night_start_min_v3", value.coerceIn(0, 23 * 60 + 59)).apply()
-        }
-
-    var dayBgMode: String
-        get() {
-            val saved = prefs.getString("day_bg_mode_v3", BG_AURORA)
-            return when (saved) {
-                BG_STARS, BG_PHOTO -> saved
-                else -> BG_AURORA
-            }
-        }
-        set(value) {
-            val norm = when (value) {
-                BG_STARS, BG_PHOTO -> value
-                else -> BG_AURORA
-            }
-            prefs.edit().putString("day_bg_mode_v3", norm).apply()
         }
 }
