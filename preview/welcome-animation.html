@@ -315,74 +315,73 @@ html, body {
 }
 
 /* ============================================================================
-   KEYFRAMES — MODE COMPLET (60 FPS · 3,60 s)
+   KEYFRAMES — MODE COMPLET (60 FPS · 8,80 s)
    Timeline :
-     0.00–3.05s : Souffle OLED léger qui s'éteint proprement à 0
-     0.08–1.25s : Tracé progressif SVG cadencé (pathLength=1) + léger settle
-     1.18–2.22s : Apparition fluide et sobre du message (1 à 3 segments)
-     2.45–3.05s : Extinction complète du halo OLED -> noir pur #000000
-     3.16–3.60s : Transition optionnelle vers l'aperçu accueil v3.0
+     0.00–2.80s : Tracé lent et fluide du logo Prisme + settle scale
+     2.40–5.20s : Montée et respiration de la lueur OLED + apparition du message
+     5.20–7.50s : Maintien bien lisible (légère respiration lumineuse)
+     7.50–8.80s : Extinction progressive vers #000000 + transition accueil
    ============================================================================ */
 
 #stage.mode-full.playing .oled-backdrop {
-    animation: backdropBreath 3.00s var(--ease-out-soft) 0s forwards;
+    animation: backdropBreath 6.60s var(--ease-out-soft) 2.00s forwards;
 }
 
 #stage.mode-full.playing .logo-aura {
-    animation: auraLifecycle 2.85s var(--ease-out-soft) 0.14s forwards;
+    animation: auraLifecycle 6.10s var(--ease-out-soft) 2.40s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active {
-    animation: logoSettle 0.90s var(--ease-out-expo) 0.08s forwards;
+    animation: logoSettle 2.40s var(--ease-out-expo) 0.08s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active .draw-1 {
-    animation: strokeDraw 0.92s var(--ease-out-expo) 0.12s forwards;
+    animation: strokeDraw 2.00s var(--ease-out-expo) 0.10s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active .draw-2 {
-    animation: strokeDraw 0.84s var(--ease-out-expo) 0.28s forwards;
+    animation: strokeDraw 1.85s var(--ease-out-expo) 0.50s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active .draw-3 {
-    animation: strokeDraw 0.72s var(--ease-out-expo) 0.46s forwards;
+    animation: strokeDraw 1.55s var(--ease-out-expo) 1.00s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active .draw-4 {
-    animation: strokeDraw 0.62s var(--ease-out-expo) 0.62s forwards;
+    animation: strokeDraw 1.40s var(--ease-out-expo) 1.40s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active .soft-fill {
-    animation: fillReveal 0.80s var(--ease-out-soft) 0.74s forwards;
+    animation: fillReveal 1.60s var(--ease-out-soft) 1.65s forwards;
 }
 
 #stage.mode-full.playing .brand-svg.active .micro-accent {
-    animation: accentFade 1.50s var(--ease-out-soft) 0.78s forwards;
+    animation: accentFade 4.85s var(--ease-out-soft) 1.95s forwards;
 }
 
 /* Segments de texte cadencés proprement */
 #stage.mode-full.playing .msg-s1 {
-    animation: textRise 0.56s var(--ease-out-expo) 1.18s forwards;
+    animation: textRise 1.20s var(--ease-out-expo) 2.50s forwards;
 }
 
 #stage.mode-full.playing .msg-s2 {
-    animation: textRise 0.54s var(--ease-out-expo) 1.54s forwards;
+    animation: textRise 1.30s var(--ease-out-expo) 3.30s forwards;
 }
 
 #stage.mode-full.playing .msg-s3 {
-    animation: textRise 0.52s var(--ease-out-expo) 1.92s forwards;
+    animation: textRise 1.10s var(--ease-out-expo) 4.00s forwards;
 }
 
 #stage.mode-full.playing .msg-sub {
-    animation: subRise 0.48s var(--ease-out-soft) 2.18s forwards;
+    animation: subRise 0.90s var(--ease-out-soft) 4.30s forwards;
 }
 
 #stage.mode-full.playing.with-handoff #welcome-layer {
-    animation: welcomeExit 0.44s var(--ease-in-out) 3.16s forwards;
+    animation: welcomeExit 1.30s var(--ease-in-out) 7.50s forwards;
 }
 
 #stage.mode-full.playing.with-handoff #home-preview {
-    animation: homeEnter 0.40s var(--ease-out-expo) 3.20s forwards;
+    animation: homeEnter 0.80s var(--ease-out-expo) 7.90s forwards;
 }
 
 @keyframes backdropBreath {
@@ -945,7 +944,7 @@ button.pill-btn.active {
         <div class="topbar-meta">
             <span class="telemetry-pill" id="mode-pill">
                 <span class="telemetry-dot" id="mode-dot"></span>
-                <span id="mode-label">Mode complet · 60 fps · 3,60 s</span>
+                <span id="mode-label">Mode complet · 60 fps · 8,80 s</span>
             </span>
             <span class="telemetry-pill" id="fps-pill">-- FPS</span>
         </div>
@@ -1176,7 +1175,7 @@ button.pill-btn.active {
                 <div class="timeline-track">
                     <div class="timeline-fill" id="timeline-fill"></div>
                 </div>
-                <span class="timeline-clock" id="timeline-clock">0.00 s / 3.60 s</span>
+                <span class="timeline-clock" id="timeline-clock">0.00 s / 8.80 s</span>
             </div>
         </div>
 
@@ -1314,7 +1313,7 @@ button.pill-btn.active {
         ]
     ];
 
-    const FULL_DURATION_MS = 3600;
+    const FULL_DURATION_MS = 8800;
     const FALLBACK_DURATION_MS = 500;
     const FALLBACK_HANDOFF_MS = 1620;
 
@@ -1427,7 +1426,7 @@ button.pill-btn.active {
         } else {
             totalDurationMs = FULL_DURATION_MS;
             modeDot.classList.remove("fallback");
-            modeLabel.textContent = "Mode complet · 60 fps · 3,60 s";
+            modeLabel.textContent = "Mode complet · 60 fps · 8,80 s";
         }
 
         updateMockClock();

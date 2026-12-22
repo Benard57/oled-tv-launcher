@@ -115,7 +115,7 @@ class V3FeaturesTest {
         )
         assertEquals(7, firstBoot.score)
         assertEquals(WelcomeAnimDecision.FULL, firstBoot.decision)
-        assertTrue(WelcomeOverlayView.FULL_DURATION_MS in 4800L..5000L)
+        assertTrue(WelcomeOverlayView.FULL_DURATION_MS in 8500L..9000L)
     }
 
     // ---------- 2. SportsParser & SportsRefreshPolicy ----------

@@ -1,7 +1,7 @@
 {
-  "versionCode": 28,
-  "versionName": "3.0.1",
-  "changelog": "Correctif démarrage à froid de l'animation de bienvenue adaptative (décision immédiate sur signaux matériels + calibration calme post-accueil, trace logcat WelcomeAnim), durée étendue à ~4,90 s (toujours interruptible), optimisations Native Heap (~55 Mo PSS).",
+  "versionCode": 29,
+  "versionName": "3.0.2",
+  "changelog": "Animation de bienvenue cinématographique étendue à 8,8 s (tracé lent du Prisme 0,0–2,8 s, montée et respiration lumineuse OLED + texte 2,4–5,2 s, maintien lisible 5,2–7,5 s, extinction progressive vers #000000 7,5–8,8 s), toujours interruptible instantanément sur n'importe quelle touche de la télécommande.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

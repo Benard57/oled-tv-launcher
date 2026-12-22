@@ -17,7 +17,7 @@ Un écran d'accueil Android TV / Google TV léger (~2 Mo), sans publicité, sans
 ## Fonctionnalités
 
 - **Interface épurée au D-pad** : vos applications favorites, vos entrées HDMI-CEC (consoles, box TV, barre de son) et un tiroir complet, sans recommandations ni contenu sponsorisé.
-- **Animation de bienvenue adaptative *(v3.0)*** : intro vectorielle OLED (~4,9 s, 60 fps, interruptible instantanément) sur les TV compatibles, bascule automatique vers un fondu sobre (500 ms) ou démarrage direct sur les TV/box modestes.
+- **Animation de bienvenue adaptative *(v3.0)*** : intro vectorielle OLED (~8,8 s, 60 fps, interruptible instantanément) sur les TV compatibles, bascule automatique vers un fondu sobre (500 ms) ou démarrage direct sur les TV/box modestes.
 - **Widget Sports compact optionnel *(v3.0)*** : désactivé par défaut (météo active en standard) et activable au choix pour suivre les scores en direct, prochains matchs et derniers résultats de **NBA**, **Ligue 1**, **Ligue des Champions**, **Premier League**, **La Liga**, **Serie A** et **Bundesliga** (cache local sans polling en veille).
 - **Tableau de bord « Santé TV » *(v3.0)*** : suivi en direct dans les Paramètres de la RAM libre/totale, des FPS / frame-time de l'interface, du score GPU et de l'état des protections OLED actives.
 - **Planificateur de thème Jour / Nuit *(v3.0)*** : bascule automatique selon l'heure ou le lever/coucher du soleil entre une ambiance de jour et le vrai noir pur OLED (`#000000`) le soir.

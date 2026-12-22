@@ -18,6 +18,7 @@ import android.view.View
 import android.view.animation.LinearInterpolator
 import androidx.core.content.res.ResourcesCompat
 import kotlin.math.pow
+import kotlin.math.sin
 
 /**
  * Vue native de l'animation de bienvenue v3.0 :
@@ -25,7 +26,7 @@ import kotlin.math.pow
  * - Message validé : « Votre Smart TV, repensée pour la fluidité. »
  * - Zéro allocation dans onDraw() : tous les Path, PathMeasure, Paint et Shaders sont pré-alloués.
  * - Deux modes :
- *     * FULL (4,90 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
+ *     * FULL (8,80 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
  *     * FALLBACK (500 ms) : fondu alpha propre sur logo statique + texte complet, zéro halo
  */
 class WelcomeOverlayView @JvmOverloads constructor(
@@ -35,7 +36,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     companion object {
-        const val FULL_DURATION_MS = 4900L
+        const val FULL_DURATION_MS = 8800L
         const val FALLBACK_DURATION_MS = 1400L
 
         private const val MSG_LEAD = "Votre Smart TV,"
@@ -404,59 +405,65 @@ class WelcomeOverlayView @JvmOverloads constructor(
     }
 
     private fun drawFullFrame(canvas: Canvas, t: Float) {
-        val exitAlpha = if (t > 4.25f) 1f - easeInOut(((t - 4.25f) / 0.65f).coerceIn(0f, 1f)) else 1f
+        // 7,5 s – 8,8 s : extinction progressive vers #000000
+        val exitAlpha = if (t > 7.50f) 1f - easeInOut(((t - 7.50f) / 1.30f).coerceIn(0f, 1f)) else 1f
         if (exitAlpha <= 0.004f) return
 
-        // 1. Souffle de fond OLED + halo (respire calmement puis s'éteint proprement vers #000000)
-        val backdropA = bellEnvelope(t, 0f, 1.25f, 4.15f) * exitAlpha
+        // 1. Souffle de fond OLED + halo : montée (2,4 s – 5,2 s), respiration douce (5,2 s – 7,5 s), extinction (7,5 s – 8,8 s)
+        val glowBreath = 0.88f + 0.12f * sin((t - 4.6f) * 2.1f)
+        val backdropRise = easeOut(((t - 2.00f) / 2.60f).coerceIn(0f, 1f))
+        val backdropFade = if (t > 7.35f) 1f - easeInOut(((t - 7.35f) / 1.25f).coerceIn(0f, 1f)) else 1f
+        val backdropA = (backdropRise * glowBreath * backdropFade * exitAlpha).coerceIn(0f, 1f)
         if (backdropA > 0.004f) {
             backdropPaint.alpha = (backdropA * 255f).toInt()
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdropPaint)
         }
-        val auraA = bellEnvelope(t, 0.18f, 1.45f, 4.10f) * exitAlpha
+        val auraRise = easeOut(((t - 2.40f) / 2.40f).coerceIn(0f, 1f))
+        val auraFade = if (t > 7.25f) 1f - easeInOut(((t - 7.25f) / 1.25f).coerceIn(0f, 1f)) else 1f
+        val auraA = (auraRise * glowBreath * auraFade * exitAlpha).coerceIn(0f, 1f)
         if (auraA > 0.004f) {
             auraPaint.alpha = (auraA * 255f).toInt()
             canvas.drawCircle(logoCenterX, logoCenterY, logoScale * 210f, auraPaint)
         }
 
-        // 2. Logo Variante A (settle scale 0.94 -> 1.00 + tracé progressif cadencé sur ~1,65 s)
-        val logoEnter = easeOutExpo(((t - 0.10f) / 1.15f).coerceIn(0f, 1f))
+        // 2. Logo Variante A (0,0 s – 2,8 s : tracé lent et fluide du Prisme + settle scale 0.94 -> 1.00)
+        val logoEnter = easeOutExpo(((t - 0.08f) / 2.40f).coerceIn(0f, 1f))
         val curLogoScale = 0.94f + 0.06f * logoEnter
-        val exitShiftY = if (t > 4.25f) -18f * logoScale * (1f - exitAlpha) else 0f
+        val exitShiftY = if (t > 7.50f) -18f * logoScale * (1f - exitAlpha) else 0f
 
         canvas.save()
         canvas.translate(0f, exitShiftY)
         canvas.scale(curLogoScale, curLogoScale, logoCenterX, logoCenterY)
 
-        val facetA = easeOut(((t - 1.00f) / 1.05f).coerceIn(0f, 1f)) * exitAlpha
+        val facetA = easeOut(((t - 1.65f) / 1.60f).coerceIn(0f, 1f)) * exitAlpha
         if (facetA > 0.004f) {
             facetPaint.alpha = (facetA * 255f).toInt()
             canvas.drawPath(pathFacet, facetPaint)
         }
 
-        drawSegment(canvas, measureTopLeft, lenTopLeft, easeOutExpo(((t - 0.14f) / 1.20f).coerceIn(0f, 1f)), strokeTopPaint, exitAlpha)
-        drawSegment(canvas, measureBottomRight, lenBottomRight, easeOutExpo(((t - 0.36f) / 1.12f).coerceIn(0f, 1f)), strokeBottomPaint, exitAlpha)
-        drawSegment(canvas, measureDiagonal, lenDiagonal, easeOutExpo(((t - 0.62f) / 0.96f).coerceIn(0f, 1f)), strokeDiagPaint, exitAlpha)
-        drawSegment(canvas, measureStand, lenStand, easeOutExpo(((t - 0.84f) / 0.82f).coerceIn(0f, 1f)), strokeStandPaint, exitAlpha * 0.72f)
+        drawSegment(canvas, measureTopLeft, lenTopLeft, easeOutExpo(((t - 0.10f) / 2.00f).coerceIn(0f, 1f)), strokeTopPaint, exitAlpha)
+        drawSegment(canvas, measureBottomRight, lenBottomRight, easeOutExpo(((t - 0.50f) / 1.85f).coerceIn(0f, 1f)), strokeBottomPaint, exitAlpha)
+        drawSegment(canvas, measureDiagonal, lenDiagonal, easeOutExpo(((t - 1.00f) / 1.55f).coerceIn(0f, 1f)), strokeDiagPaint, exitAlpha)
+        drawSegment(canvas, measureStand, lenStand, easeOutExpo(((t - 1.40f) / 1.40f).coerceIn(0f, 1f)), strokeStandPaint, exitAlpha * 0.72f)
 
-        val sparkA = bellEnvelope(t, 1.05f, 1.62f, 3.05f) * exitAlpha
+        val sparkA = bellEnvelope(t, 1.95f, 3.10f, 6.80f) * exitAlpha
         if (sparkA > 0.004f) {
             sparkPaint.alpha = (sparkA * 230f).toInt()
             canvas.drawCircle(sparkX, sparkY, sparkRadius, sparkPaint)
         }
         canvas.restore()
 
-        // 3. Message 1 : « Votre Smart TV, » + « repensée pour la fluidité. » (maintenu lisible ~1,6 s)
+        // 3. Message : « Votre Smart TV, » + « repensée pour la fluidité. » (2,4 s – 5,2 s, maintenu jusqu'à 7,5 s)
         val startX = (width - totalMsgWidth) * 0.5f
         val riseDist = 14f * logoScale
 
-        val leadP = easeOutExpo(((t - 1.55f) / 0.65f).coerceIn(0f, 1f))
+        val leadP = easeOutExpo(((t - 2.50f) / 1.20f).coerceIn(0f, 1f))
         if (leadP > 0.004f) {
             leadTextPaint.alpha = (leadP * exitAlpha * 255f).toInt()
             canvas.drawText(MSG_LEAD, startX, msgBaselineY + riseDist * (1f - leadP) + exitShiftY, leadTextPaint)
         }
 
-        val strongP = easeOutExpo(((t - 1.98f) / 0.64f).coerceIn(0f, 1f))
+        val strongP = easeOutExpo(((t - 3.30f) / 1.30f).coerceIn(0f, 1f))
         if (strongP > 0.004f) {
             strongTextPaint.alpha = (strongP * exitAlpha * 255f).toInt()
             canvas.drawText(
@@ -467,7 +474,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
             )
         }
 
-        val subP = easeOut(((t - 2.65f) / 0.55f).coerceIn(0f, 1f))
+        val subP = easeOut(((t - 4.30f) / 0.90f).coerceIn(0f, 1f))
         if (subP > 0.004f) {
             subTextPaint.alpha = (subP * exitAlpha * 87f).toInt()
             canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY + (8f * logoScale) * (1f - subP) + exitShiftY, subTextPaint)
