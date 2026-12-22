@@ -17,22 +17,30 @@ Un écran d'accueil Android TV / Google TV léger (~2 Mo), sans publicité, sans
 ## Fonctionnalités
 
 - **Interface épurée au D-pad** : vos applications favorites, vos entrées HDMI-CEC (consoles, box TV, barre de son) et un tiroir complet, sans recommandations ni contenu sponsorisé.
+- **Animation de bienvenue adaptative *(v3.0)*** : intro vectorielle OLED courte (~3,6 s, 60 fps) sur les TV compatibles, bascule automatique vers un fondu sobre (500 ms) ou démarrage direct sur les TV/box modestes.
+- **Widget Sports compact *(v3.0)*** : prochains matchs, scores en direct et derniers résultats pour **NBA**, **Ligue 1**, **Ligue des Champions**, **Premier League**, **La Liga**, **Serie A** et **Bundesliga** (choix dès la première configuration, météo conservée en option désactivable, cache local sans polling en veille).
+- **Tableau de bord « Santé TV » *(v3.0)*** : suivi en direct dans les Paramètres de la RAM libre/totale, des FPS / frame-time de l'interface, du score GPU et de l'état des protections OLED actives.
+- **Planificateur de thème Jour / Nuit *(v3.0)*** : bascule automatique selon l'heure ou le lever/coucher du soleil entre une ambiance de jour et le vrai noir pur OLED (`#000000`) le soir.
+- **Export / Import complet par QR code *(v3.0)*** : portail web local (`NanoHTTPD`) pour envoyer des photos 4K, importer des musiques ou transférer toute sa configuration (apps épinglées, championnats sports, volume, source audio, thème) vers une autre TV en un scan. Le serveur s'arrête dès que la fenêtre est fermée.
+- **Raccourcis rapides dans le header *(v3.0)*** : **Modale de recherche sombre OLED** instantanée (filtrage en mémoire au D-pad/clavier sans rechargement d'icônes) et **Mode « Soirée / Ambiance »** en un clic (scène OLED minimaliste + pixel-shift + musique d'ambiance ou Spotify).
 - **Deux éditions dédiées** : **TV Launcher** pour les TV LED/LCD et box Android TV, **OLED TV Launcher** avec protection anti-burn-in (pixel shift et veille noire) pour les dalles OLED.
 - **Fonds d'écran, diaporama 4K et saisons** : fonds animés légers, photos importées en 4K, effets météo/saisonniers désactivables en un clic via le **Mode Performance**.
 - **Musique d'ambiance & Spotify TV** : pistes locales hors-ligne ou mini-contrôleur Spotify TV intégré dans la barre supérieure, avec pause automatique en cas de conflit audio.
-- **Configuration depuis le téléphone (QR Code)** : portail web local (`NanoHTTPD`) pour envoyer des photos, importer des musiques, choisir la ville météo (Open-Meteo) ou sauvegarder sa configuration en `.json`. Le serveur s'arrête dès que la fenêtre est fermée.
 - **Mises à jour manuelles** : vérification et installation depuis *Paramètres → Système*, sans tâche de fond permanente.
 
 ---
 
 ## Performances (RAM)
 
-Mesuré sur une TV Android 14 / Google TV (2,7 Go de RAM, `TOTAL PSS` au premier plan via ADB) :
+Mesuré sur une TV Android 14 / Google TV (2,7 Go de RAM, `TOTAL PSS` stabilisé au premier plan via `adb shell dumpsys meminfo`) :
 
-| Écran d'accueil | RAM utilisée | Écart |
+| Écran d'accueil | RAM utilisée (`TOTAL PSS`) | Écart vs Google TV |
 | :--- | :---: | :---: |
 | **Google TV d'origine** | **149 Mo** | — |
-| **OLED TV Launcher** | **81 Mo** | **−68 Mo (−46 %)** |
+| **OLED TV Launcher v2.6** | **81 Mo** | **−68 Mo (−46 %)** |
+| **OLED TV Launcher v3.0.0** | **~55 Mo** *(56 779 KB)* | **−94 Mo (−63 %)** |
+
+> Malgré l'ajout des modules `v3.0.0` (animation de bienvenue, widget Sports, Santé TV, Jour/Nuit, recherche OLED), l'empreinte mémoire baisse sous les **56 Mo PSS** (`27,3 Mo` de Native Heap) grâce au chargement paresseux des bannières/icônes du tiroir (libérées à la fermeture), au plafonnement du diaporama en `1080p RGB_565` et à l'absence de tout service permanent en arrière-plan.
 
 ---
 

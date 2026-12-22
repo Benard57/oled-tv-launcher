@@ -3,6 +3,9 @@ package com.oledtv.launcher
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Handler
 import android.view.View
 import android.widget.ImageView
@@ -43,6 +46,38 @@ object SlideshowMath {
         return (idx > 0) to (idx < values.lastIndex)
     }
 
+    const val MAX_DECODE_WIDTH = 1920
+    const val MAX_DECODE_HEIGHT = 1080
+
+    fun capTargetDimensions(
+        reqWidth: Int,
+        reqHeight: Int,
+        maxWidth: Int = MAX_DECODE_WIDTH,
+        maxHeight: Int = MAX_DECODE_HEIGHT
+    ): Pair<Int, Int> {
+        val w = reqWidth.coerceIn(1, maxWidth.coerceAtLeast(1))
+        val h = reqHeight.coerceIn(1, maxHeight.coerceAtLeast(1))
+        return w to h
+    }
+
+    fun computeCappedDimensions(
+        srcWidth: Int,
+        srcHeight: Int,
+        maxWidth: Int = MAX_DECODE_WIDTH,
+        maxHeight: Int = MAX_DECODE_HEIGHT
+    ): Pair<Int, Int> {
+        if (srcWidth <= 0 || srcHeight <= 0 || maxWidth <= 0 || maxHeight <= 0) {
+            return maxWidth.coerceAtLeast(1) to maxHeight.coerceAtLeast(1)
+        }
+        if (srcWidth <= maxWidth && srcHeight <= maxHeight) {
+            return srcWidth to srcHeight
+        }
+        val scale = minOf(maxWidth.toFloat() / srcWidth, maxHeight.toFloat() / srcHeight)
+        val outW = (srcWidth * scale).toInt().coerceAtLeast(1)
+        val outH = (srcHeight * scale).toInt().coerceAtLeast(1)
+        return outW to outH
+    }
+
     fun calculateInSampleSize(srcWidth: Int, srcHeight: Int, reqWidth: Int, reqHeight: Int): Int {
         if (srcWidth <= 0 || srcHeight <= 0 || reqWidth <= 0 || reqHeight <= 0) return 1
         var inSampleSize = 1
@@ -54,12 +89,13 @@ object SlideshowMath {
         return inSampleSize
     }
 
-    fun shouldUseHighBitDepth(oledFeaturesEnabled: Boolean): Boolean = oledFeaturesEnabled
+    /** Plafonné en RGB_565 (2 octets/px, ~4 Mo en 1080p) sur toutes les variantes pour limiter le Native Heap. */
+    fun shouldUseHighBitDepth(@Suppress("UNUSED_PARAMETER") oledFeaturesEnabled: Boolean): Boolean = false
 }
 
 /**
  * Gère l'affichage multi-images avec transition en fondu enchaîné doux (1,2 s) sur bgImage / bgImageNext.
- * Décodage hors thread UI adapté à la résolution de l'écran (ARGB_8888 sur OLED, RGB_565 sur TV).
+ * Décodage hors thread UI plafonné à 1080p (1920x1080) en RGB_565 pour minimiser le Native Heap.
  */
 class SlideshowController(
     private val context: Context,
@@ -178,8 +214,10 @@ class SlideshowController(
         val file = photos.getOrNull(index) ?: return
         val gen = ++loadGeneration
         val dm = context.resources.displayMetrics
-        val reqW = maxOf(bgImage.width, dm.widthPixels).coerceAtLeast(1)
-        val reqH = maxOf(bgImage.height, dm.heightPixels).coerceAtLeast(1)
+        val (reqW, reqH) = SlideshowMath.capTargetDimensions(
+            reqWidth = maxOf(bgImage.width, dm.widthPixels),
+            reqHeight = maxOf(bgImage.height, dm.heightPixels)
+        )
         executor.execute {
             val bmp = decodeScaled(file, reqW, reqH) ?: return@execute
             val headerLum = WallpaperReadability.sampleHeaderLuminance(bmp)
@@ -261,7 +299,8 @@ class SlideshowController(
         runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-        val sampleSize = SlideshowMath.calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
+        val (cappedW, cappedH) = SlideshowMath.capTargetDimensions(reqW, reqH)
+        val sampleSize = SlideshowMath.calculateInSampleSize(bounds.outWidth, bounds.outHeight, cappedW, cappedH)
         val preferredConfig = if (SlideshowMath.shouldUseHighBitDepth(FlavorConfig.ENABLE_OLED_FEATURES)) {
             Bitmap.Config.ARGB_8888
         } else {
@@ -271,7 +310,7 @@ class SlideshowController(
             inPreferredConfig = preferredConfig
             inSampleSize = sampleSize
         }
-        return try {
+        val decoded = try {
             BitmapFactory.decodeFile(file.absolutePath, opts)
         } catch (_: OutOfMemoryError) {
             val fallbackOpts = BitmapFactory.Options().apply {
@@ -281,6 +320,30 @@ class SlideshowController(
             runCatching { BitmapFactory.decodeFile(file.absolutePath, fallbackOpts) }.getOrNull()
         } catch (_: Throwable) {
             null
+        } ?: return null
+
+        val needsResize = decoded.width > cappedW || decoded.height > cappedH
+        val needsConfigDowncast = preferredConfig == Bitmap.Config.RGB_565 &&
+            decoded.config != Bitmap.Config.RGB_565
+        if (!needsResize && !needsConfigDowncast) {
+            return decoded
+        }
+
+        val (targetW, targetH) = SlideshowMath.computeCappedDimensions(
+            srcWidth = decoded.width,
+            srcHeight = decoded.height,
+            maxWidth = cappedW,
+            maxHeight = cappedH
+        )
+        return try {
+            val compact = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+            val canvas = Canvas(compact)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(decoded, null, Rect(0, 0, targetW, targetH), paint)
+            recycleBitmap(decoded)
+            compact
+        } catch (_: Throwable) {
+            decoded
         }
     }
 

@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OLED TV Launcher v3.0 — Prototype Animation de Bienvenue (16:9)</title>
+<!--
+  ============================================================================
+  PROTOTYPE INTERACTIF — ANIMATION DE BIENVENUE OLED TV LAUNCHER v3.0
+  ============================================================================
+  - Autonome (HTML + CSS + JS natif, aucune dépendance externe).
+  - Format natif 16:9 TV (1920×1080) mis à l'échelle automatiquement.
+  - Bonnes pratiques appliquées (SVG Logo Designer + Logo Animation + Apple Design) :
+      * Construction géométrique en espace négatif, lisible de 24 px à 4K.
+      * Normalisation `pathLength="1"` sur tous les tracés SVG animés.
+      * Une seule technique d'animation par logo (tracé progressif cadencé).
+      * Propriétés composite-only (transform, opacity) + extinction complète
+        du halo OLED vers #000000.
+      * Fallback statique 500 ms (mode TV modeste & prefers-reduced-motion).
+  - Raccourcis clavier :
+      [Espace] / [R] : Rejouer l'animation complète (60 fps · 3,60 s)
+      [F]            : Mode TV modeste / fallback (fondu 500 ms)
+      [1] [2] [3]    : Changer de variante de logo (A / B / C)
+      [T]            : Basculer la transition finale vers l'aperçu accueil
+      [P]            : Mode plein écran 16:9
+  ============================================================================
+-->
+<style>
+@font-face {
+    font-family: "Manrope";
+    src: url("assets/manrope.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+
+:root {
+    /* Palette OLED TV Launcher */
+    --oled-black: #000000;
+    --fg: #f4f5f7;
+    --fg-soft: #cfd5e2;
+    --fg-muted: rgba(244, 245, 247, 0.56);
+    --fg-faint: rgba(244, 245, 247, 0.34);
+
+    /* Accents lumineux sobres (éteints proprement en fin d'animation) */
+    --accent-indigo: #5b7cfa;
+    --accent-cyan: #7dd3fc;
+    --accent-emerald: #4ade80;
+
+    /* Courbes d'accélération (Apple Design / Emil Kowalski) */
+    --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+    /* Shell de prévisualisation */
+    --shell-bg: #07080c;
+    --panel-bg: #0e1017;
+    --panel-border: rgba(255, 255, 255, 0.09);
+}
+
+*, *::before, *::after {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--shell-bg);
+    color: var(--fg);
+    font-family: "Manrope", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+.workspace {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 20px 24px 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+/* ---------- Barre supérieure ---------- */
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.topbar-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.topbar-badge {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #dbeafe;
+    background: rgba(91, 124, 250, 0.16);
+    border: 1px solid rgba(91, 124, 250, 0.34);
+    border-radius: 999px;
+    padding: 4px 10px;
+}
+
+.topbar h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+}
+
+.topbar-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--fg-muted);
+}
+
+.telemetry-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--panel-border);
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    color: var(--fg-soft);
+}
+
+.telemetry-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-emerald);
+}
+
+.telemetry-dot.fallback {
+    background: #fbbf24;
+}
+
+/* ---------- Cadre TV 16:9 responsive (coordonnées internes exactes 1920×1080) ---------- */
+.tv-bezel {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: var(--oled-black);
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(0, 0, 0, 0.85) inset;
+    overflow: hidden;
+}
+
+.tv-bezel:fullscreen {
+    border-radius: 0;
+    border: none;
+    width: 100vw;
+    height: 100vh;
+    aspect-ratio: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 1920px;
+    height: 1080px;
+    margin-left: -960px;
+    margin-top: -540px;
+    background: var(--oled-black);
+    overflow: hidden;
+    transform-origin: center center;
+    user-select: none;
+}
+
+/* ============================================================================
+   SCÈNE TV 1920×1080 — ANIMATION DE BIENVENUE
+   Strictement composite-only (transform, opacity) + stroke-dashoffset (pathLength=1).
+   ============================================================================ */
+
+/* Souffle de fond OLED très retenu — retombe à opacity: 0 (noir pur #000000) */
+.oled-backdrop {
+    position: absolute;
+    inset: -120px;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse 920px 500px at 50% 43%, rgba(44, 54, 128, 0.28) 0%, rgba(16, 18, 44, 0.14) 44%, rgba(0, 0, 0, 0) 74%),
+        radial-gradient(ellipse 620px 320px at 50% 42%, rgba(125, 211, 252, 0.09) 0%, rgba(0, 0, 0, 0) 68%);
+    opacity: 0;
+    transform: scale(0.88);
+}
+
+#welcome-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 0 160px;
+    opacity: 1;
+    transform: translateY(-14px);
+}
+
+/* Zone logo avec clearspace généreux */
+.logo-wrap {
+    position: relative;
+    width: 240px;
+    height: 240px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 50px;
+}
+
+/* Halo OLED pré-peint en radial-gradient (zéro blur animé, s'éteint à 0) */
+.logo-aura {
+    position: absolute;
+    inset: -68px;
+    border-radius: 50%;
+    background: radial-gradient(
+        circle at 50% 50%,
+        rgba(147, 197, 253, 0.24) 0%,
+        rgba(91, 124, 250, 0.12) 38%,
+        rgba(0, 0, 0, 0) 68%
+    );
+    opacity: 0;
+    transform: scale(0.76);
+    pointer-events: none;
+}
+
+.brand-svg {
+    position: absolute;
+    width: 224px;
+    height: 224px;
+    overflow: visible;
+    display: none;
+    opacity: 0;
+    transform: scale(0.94);
+}
+
+.brand-svg.active {
+    display: block;
+}
+
+/* Normalisation SVG stroke draw-on via pathLength="1" */
+.brand-svg .draw-stroke {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+}
+
+.brand-svg .soft-fill {
+    opacity: 0;
+}
+
+.brand-svg .micro-accent {
+    opacity: 0;
+}
+
+/* Typographie de bienvenue sobre et architecturale */
+.message-stage {
+    min-height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+
+.message-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0 16px;
+    line-height: 1.24;
+}
+
+.msg-part {
+    font-size: 54px;
+    letter-spacing: -0.028em;
+    opacity: 0;
+    transform: translateY(14px);
+}
+
+.msg-part.light {
+    font-weight: 300;
+    color: var(--fg-soft);
+}
+
+.msg-part.strong {
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.msg-sub {
+    margin-top: 28px;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    color: var(--fg-faint);
+    opacity: 0;
+    transform: translateY(8px);
+}
+
+/* ============================================================================
+   KEYFRAMES — MODE COMPLET (60 FPS · 3,60 s)
+   Timeline :
+     0.00–3.05s : Souffle OLED léger qui s'éteint proprement à 0
+     0.08–1.25s : Tracé progressif SVG cadencé (pathLength=1) + léger settle
+     1.18–2.22s : Apparition fluide et sobre du message (1 à 3 segments)
+     2.45–3.05s : Extinction complète du halo OLED -> noir pur #000000
+     3.16–3.60s : Transition optionnelle vers l'aperçu accueil v3.0
+   ============================================================================ */
+
+#stage.mode-full.playing .oled-backdrop {
+    animation: backdropBreath 3.00s var(--ease-out-soft) 0s forwards;
+}
+
+#stage.mode-full.playing .logo-aura {
+    animation: auraLifecycle 2.85s var(--ease-out-soft) 0.14s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active {
+    animation: logoSettle 0.90s var(--ease-out-expo) 0.08s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active .draw-1 {
+    animation: strokeDraw 0.92s var(--ease-out-expo) 0.12s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active .draw-2 {
+    animation: strokeDraw 0.84s var(--ease-out-expo) 0.28s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active .draw-3 {
+    animation: strokeDraw 0.72s var(--ease-out-expo) 0.46s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active .draw-4 {
+    animation: strokeDraw 0.62s var(--ease-out-expo) 0.62s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active .soft-fill {
+    animation: fillReveal 0.80s var(--ease-out-soft) 0.74s forwards;
+}
+
+#stage.mode-full.playing .brand-svg.active .micro-accent {
+    animation: accentFade 1.50s var(--ease-out-soft) 0.78s forwards;
+}
+
+/* Segments de texte cadencés proprement */
+#stage.mode-full.playing .msg-s1 {
+    animation: textRise 0.56s var(--ease-out-expo) 1.18s forwards;
+}
+
+#stage.mode-full.playing .msg-s2 {
+    animation: textRise 0.54s var(--ease-out-expo) 1.54s forwards;
+}
+
+#stage.mode-full.playing .msg-s3 {
+    animation: textRise 0.52s var(--ease-out-expo) 1.92s forwards;
+}
+
+#stage.mode-full.playing .msg-sub {
+    animation: subRise 0.48s var(--ease-out-soft) 2.18s forwards;
+}
+
+#stage.mode-full.playing.with-handoff #welcome-layer {
+    animation: welcomeExit 0.44s var(--ease-in-out) 3.16s forwards;
+}
+
+#stage.mode-full.playing.with-handoff #home-preview {
+    animation: homeEnter 0.40s var(--ease-out-expo) 3.20s forwards;
+}
+
+@keyframes backdropBreath {
+    0%   { opacity: 0;    transform: scale(0.88); }
+    30%  { opacity: 0.90; transform: scale(1.00); }
+    65%  { opacity: 0.55; transform: scale(1.02); }
+    100% { opacity: 0;    transform: scale(1.04); }
+}
+
+@keyframes auraLifecycle {
+    0%   { opacity: 0;    transform: scale(0.76); }
+    32%  { opacity: 0.92; transform: scale(1.02); }
+    64%  { opacity: 0.42; transform: scale(1.00); }
+    100% { opacity: 0;    transform: scale(0.95); }
+}
+
+@keyframes logoSettle {
+    0%   { opacity: 0; transform: scale(0.94); }
+    100% { opacity: 1; transform: scale(1.00); }
+}
+
+@keyframes strokeDraw {
+    0%   { stroke-dashoffset: 1; }
+    100% { stroke-dashoffset: 0; }
+}
+
+@keyframes fillReveal {
+    0%   { opacity: 0; }
+    100% { opacity: 1; }
+}
+
+@keyframes accentFade {
+    0%   { opacity: 0; }
+    28%  { opacity: 0.90; }
+    100% { opacity: 0; }
+}
+
+@keyframes textRise {
+    0%   { opacity: 0; transform: translateY(14px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes subRise {
+    0%   { opacity: 0; transform: translateY(8px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes welcomeExit {
+    0%   { opacity: 1; transform: translateY(-14px) scale(1); }
+    100% { opacity: 0; transform: translateY(-24px) scale(0.985); }
+}
+
+@keyframes homeEnter {
+    0%   { opacity: 0; transform: translateY(12px); }
+    100% { opacity: 1; transform: translateY(0); }
+}
+
+/* ============================================================================
+   KEYFRAMES — MODE TV MODESTE / FALLBACK (FONDU PROPRE 500 ms, ZÉRO HALO)
+   ============================================================================ */
+
+#stage.mode-fallback .oled-backdrop,
+#stage.mode-fallback .logo-aura,
+#stage.mode-fallback .brand-svg .micro-accent {
+    display: none;
+}
+
+#stage.mode-fallback .brand-svg.active {
+    opacity: 1;
+    transform: none;
+}
+
+#stage.mode-fallback .brand-svg.active .draw-stroke {
+    stroke-dashoffset: 0;
+}
+
+#stage.mode-fallback .brand-svg.active .soft-fill {
+    opacity: 1;
+}
+
+#stage.mode-fallback .msg-part,
+#stage.mode-fallback .msg-sub {
+    opacity: 1;
+    transform: none;
+}
+
+#stage.mode-fallback #welcome-layer {
+    opacity: 0;
+    transform: translateY(-14px);
+}
+
+#stage.mode-fallback.playing #welcome-layer {
+    animation: fallbackFadeIn 0.50s ease-out 0s forwards;
+}
+
+#stage.mode-fallback.playing.with-handoff #welcome-layer {
+    animation:
+        fallbackFadeIn 0.50s ease-out 0s forwards,
+        fallbackFadeOut 0.28s ease-out 1.25s forwards;
+}
+
+#stage.mode-fallback.playing.with-handoff #home-preview {
+    animation: fallbackHomeFade 0.30s ease-out 1.32s forwards;
+}
+
+@keyframes fallbackFadeIn {
+    0%   { opacity: 0; }
+    100% { opacity: 1; }
+}
+
+@keyframes fallbackFadeOut {
+    0%   { opacity: 1; }
+    100% { opacity: 0; }
+}
+
+@keyframes fallbackHomeFade {
+    0%   { opacity: 0; }
+    100% { opacity: 1; }
+}
+
+/* ============================================================================
+   APERÇU SILHOUETTE DE L'ACCUEIL v3.0
+   ============================================================================ */
+#home-preview {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    background: #000000;
+}
+
+.hp-header {
+    position: absolute;
+    top: 84px;
+    left: 120px;
+    right: 120px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.hp-clock-time {
+    font-size: 132px;
+    font-weight: 300;
+    letter-spacing: -3px;
+    line-height: 1;
+    color: var(--fg);
+}
+
+.hp-clock-date {
+    margin-top: 14px;
+    font-size: 32px;
+    font-weight: 500;
+    color: var(--fg-muted);
+}
+
+.hp-right {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    margin-top: 10px;
+}
+
+.hp-sports-pill {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 16px 26px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.hp-league-tag {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #93c5fd;
+    background: rgba(56, 189, 248, 0.14);
+    padding: 5px 12px;
+    border-radius: 8px;
+}
+
+.hp-match {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.hp-match-score {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+}
+
+.hp-match-meta {
+    font-size: 18px;
+    font-weight: 500;
+    color: var(--fg-muted);
+}
+
+.hp-icon-btn {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-soft);
+}
+
+.hp-section {
+    position: absolute;
+    left: 120px;
+    right: 120px;
+    top: 360px;
+}
+
+.hp-section-label {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--fg-faint);
+    margin-bottom: 24px;
+}
+
+.hp-row {
+    display: flex;
+    gap: 34px;
+}
+
+.hp-tile {
+    width: 292px;
+    height: 164px;
+    border-radius: 22px;
+    background: linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.03) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    font-weight: 700;
+    color: rgba(244, 245, 247, 0.85);
+}
+
+.hp-tile.focused {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 3px #ffffff;
+    transform: scale(1.04);
+    background: linear-gradient(135deg, rgba(91, 124, 250, 0.24) 0%, rgba(15, 20, 36, 0.90) 100%);
+}
+
+.hp-footer {
+    position: absolute;
+    left: 120px;
+    bottom: 52px;
+    font-size: 20px;
+    color: var(--fg-faint);
+    letter-spacing: 0.04em;
+}
+
+/* ---------- Panneau de contrôles & sélecteurs sous la preview ---------- */
+.controls-panel {
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.controls-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.selector-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.selector-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.selector-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+    margin-right: 4px;
+}
+
+.btn-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+button.ctrl-btn {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.055);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 9px 15px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background-color 140ms var(--ease-out-soft), border-color 140ms var(--ease-out-soft), transform 120ms var(--ease-out-soft);
+}
+
+button.ctrl-btn:hover {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+button.ctrl-btn:active {
+    transform: scale(0.97);
+}
+
+button.ctrl-btn.primary {
+    background: #ffffff;
+    color: #090b10;
+    border-color: #ffffff;
+}
+
+button.ctrl-btn.primary:hover {
+    background: #e8ebf2;
+}
+
+button.ctrl-btn.fallback-btn {
+    background: rgba(251, 191, 36, 0.11);
+    border-color: rgba(251, 191, 36, 0.32);
+    color: #fde68a;
+}
+
+button.ctrl-btn.fallback-btn:hover {
+    background: rgba(251, 191, 36, 0.20);
+}
+
+/* Petits boutons discrets de sélection (variantes de logo + messages) */
+button.pill-btn {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--fg-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 140ms var(--ease-out-soft), border-color 140ms var(--ease-out-soft), color 140ms var(--ease-out-soft), transform 110ms var(--ease-out-soft);
+}
+
+button.pill-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--fg);
+}
+
+button.pill-btn:active {
+    transform: scale(0.97);
+}
+
+button.pill-btn.active {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.42);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--fg-soft);
+    cursor: pointer;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--panel-border);
+    user-select: none;
+}
+
+.toggle-label input {
+    accent-color: var(--accent-indigo);
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+}
+
+.timeline-box {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 230px;
+    flex: 1;
+    max-width: 320px;
+}
+
+.timeline-track {
+    position: relative;
+    flex: 1;
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+    overflow: hidden;
+}
+
+.timeline-fill {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, var(--accent-indigo), var(--accent-cyan));
+    transform-origin: left center;
+    transform: scaleX(0);
+}
+
+.timeline-clock {
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-muted);
+    min-width: 88px;
+    text-align: right;
+}
+
+/* ---------- Bloc stratégie GPU / performance (pour l'intégration Kotlin v3.0) ---------- */
+.spec-card {
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    padding: 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.spec-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.spec-header h2 {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+}
+
+.spec-header span {
+    font-size: 12px;
+    color: var(--fg-muted);
+}
+
+.spec-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+}
+
+.spec-box {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 14px 16px;
+}
+
+.spec-box h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #c7d2fe;
+    letter-spacing: 0.02em;
+}
+
+.spec-box ul {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12.8px;
+    line-height: 1.58;
+    color: var(--fg-soft);
+}
+
+.spec-box li + li {
+    margin-top: 4px;
+}
+
+.spec-box code {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 11.8px;
+    background: rgba(255, 255, 255, 0.07);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #e0f2fe;
+}
+
+.tier-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+}
+
+.tier-chip {
+    padding: 11px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.02);
+    font-size: 12.5px;
+    line-height: 1.48;
+    color: var(--fg-soft);
+}
+
+.tier-chip strong {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 12.8px;
+}
+
+.tier-full strong { color: #86efac; }
+.tier-fallback strong { color: #fde68a; }
+.tier-skip strong { color: #fca5a5; }
+</style>
+</head>
+<body>
+<main class="workspace">
+    <header class="topbar">
+        <div class="topbar-title">
+            <span class="topbar-badge">v3.0 Prototype</span>
+            <h1>Animation de bienvenue — Preview 16:9 (1920×1080)</h1>
+        </div>
+        <div class="topbar-meta">
+            <span class="telemetry-pill" id="mode-pill">
+                <span class="telemetry-dot" id="mode-dot"></span>
+                <span id="mode-label">Mode complet · 60 fps · 3,60 s</span>
+            </span>
+            <span class="telemetry-pill" id="fps-pill">-- FPS</span>
+        </div>
+    </header>
+
+    <!-- Cadre TV 16:9 responsive -->
+    <section class="tv-bezel" id="tv-bezel" aria-label="Prévisualisation écran TV 16:9">
+        <div id="stage" class="mode-full with-handoff">
+            <div class="oled-backdrop" aria-hidden="true"></div>
+
+            <!-- Couche d'animation de bienvenue -->
+            <div id="welcome-layer">
+                <div class="logo-wrap">
+                    <div class="logo-aura" aria-hidden="true"></div>
+
+                    <!-- ========================================================
+                         VARIANTE A — PRISME / ÉCRAN STYLISÉ MINIMAL
+                         Cadre cinéma 16:10 fendu en espace négatif + facette
+                         prismatique optique + socle minimal. Lisible 24px -> 4K.
+                         ======================================================== -->
+                    <svg id="logo-a" class="brand-svg active" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Variante A : Prisme écran minimal">
+                        <defs>
+                            <linearGradient id="gradA1" x1="28" y1="48" x2="192" y2="162" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#FFFFFF" />
+                                <stop offset="65%" stop-color="#E5ECFF" />
+                                <stop offset="100%" stop-color="#93C5FD" />
+                            </linearGradient>
+                            <linearGradient id="gradAFacet" x1="60" y1="54" x2="174" y2="156" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14" />
+                                <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.02" />
+                            </linearGradient>
+                        </defs>
+                        <g id="logo-a-symbol">
+                            <!-- Facette prismatique subtile (plan lumineux interne) -->
+                            <polygon class="soft-fill" points="48,146 138,60 174,60 174,146" fill="url(#gradAFacet)" />
+
+                            <!-- Demi-cadre supérieur-gauche (écran 16:10 ouvert en espace négatif) -->
+                            <path class="draw-stroke draw-1" pathLength="1"
+                                  d="M 146 52 H 50 C 37.8 52 28 61.8 28 74 V 136 C 28 148.2 37.8 158 50 158 H 72"
+                                  stroke="url(#gradA1)" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" />
+
+                            <!-- Demi-cadre inférieur-droit (symétrie architecturale) -->
+                            <path class="draw-stroke draw-2" pathLength="1"
+                                  d="M 74 158 H 170 C 182.2 158 192 148.2 192 136 V 74 C 192 61.8 182.2 52 170 52 H 164"
+                                  stroke="#F4F5F7" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" />
+
+                            <!-- Coupe prismatique diagonale intérieure -->
+                            <path class="draw-stroke draw-3" pathLength="1"
+                                  d="M 68 140 L 146 66"
+                                  stroke="#93C5FD" stroke-width="4.5" stroke-linecap="round" />
+
+                            <!-- Socle / pied ultra-fin de téléviseur -->
+                            <path class="draw-stroke draw-4" pathLength="1"
+                                  d="M 80 178 H 140"
+                                  stroke="rgba(244,245,247,0.72)" stroke-width="6" stroke-linecap="round" />
+
+                            <!-- Micro-reflet optique (s'éteint pour l'OLED) -->
+                            <circle class="micro-accent" cx="146" cy="66" r="4.5" fill="#FFFFFF" />
+                        </g>
+                    </svg>
+
+                    <!-- ========================================================
+                         VARIANTE B — MONOGRAMME GÉOMÉTRIQUE « O / TV »
+                         Squircle architectural « O » ouvert intégrant la barre
+                         du « T » et le chevron net du « V » à épaisseur constante.
+                         ======================================================== -->
+                    <svg id="logo-b" class="brand-svg" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Variante B : Monogramme géométrique O/TV">
+                        <defs>
+                            <linearGradient id="gradB1" x1="40" y1="36" x2="180" y2="184" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#FFFFFF" />
+                                <stop offset="100%" stop-color="#C7D7FE" />
+                            </linearGradient>
+                        </defs>
+                        <g id="logo-b-symbol">
+                            <!-- Enceinte « O » en squircle géométrique avec ouverture supérieure -->
+                            <path class="draw-stroke draw-1" pathLength="1"
+                                  d="M 74 42 H 68 C 51.4 42 38 55.4 38 72 V 148 C 38 164.6 51.4 178 68 178 H 152 C 168.6 178 182 164.6 182 148 V 72 C 182 55.4 168.6 42 152 42 H 146"
+                                  stroke="url(#gradB1)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />
+
+                            <!-- Barre horizontale du « T » (couronne supérieure) -->
+                            <path class="draw-stroke draw-2" pathLength="1"
+                                  d="M 76 76 H 144"
+                                  stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" />
+
+                            <!-- Axe vertical du « T » fusionné au sommet -->
+                            <path class="draw-stroke draw-3" pathLength="1"
+                                  d="M 110 76 V 118"
+                                  stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" />
+
+                            <!-- Chevron « V » géométrique inscrit dans la base du « O » -->
+                            <path class="draw-stroke draw-4" pathLength="1"
+                                  d="M 78 106 L 110 148 L 142 106"
+                                  stroke="#93C5FD" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" />
+
+                            <!-- Point focal discret au sommet du V (s'éteint ensuite) -->
+                            <circle class="micro-accent" cx="110" cy="148" r="4.5" fill="#FFFFFF" />
+                        </g>
+                    </svg>
+
+                    <!-- ========================================================
+                         VARIANTE C — ONDE LUMINEUSE / HORIZON OLED
+                         Ligne d'horizon pure d'où émergent deux ondes optiques
+                         concentriques + reflet discret sous l'horizon.
+                         ======================================================== -->
+                    <svg id="logo-c" class="brand-svg" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Variante C : Onde lumineuse / Horizon OLED">
+                        <defs>
+                            <linearGradient id="gradCWave" x1="48" y1="62" x2="172" y2="142" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#93C5FD" />
+                                <stop offset="50%" stop-color="#FFFFFF" />
+                                <stop offset="100%" stop-color="#C4B5FD" />
+                            </linearGradient>
+                            <linearGradient id="gradCFill" x1="110" y1="58" x2="110" y2="140" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#93C5FD" stop-opacity="0.18" />
+                                <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+                            </linearGradient>
+                        </defs>
+                        <g id="logo-c-symbol">
+                            <!-- Voile optique très doux sous la crête principale -->
+                            <path class="soft-fill"
+                                  d="M 48 138 C 48 84 78 58 110 58 C 142 58 172 84 172 138 Z"
+                                  fill="url(#gradCFill)" />
+
+                            <!-- Ligne d'horizon OLED -->
+                            <path class="draw-stroke draw-1" pathLength="1"
+                                  d="M 26 138 H 194"
+                                  stroke="#FFFFFF" stroke-width="7.5" stroke-linecap="round" />
+
+                            <!-- Onde optique principale -->
+                            <path class="draw-stroke draw-2" pathLength="1"
+                                  d="M 48 138 C 48 84 78 58 110 58 C 142 58 172 84 172 138"
+                                  stroke="url(#gradCWave)" stroke-width="8.5" stroke-linecap="round" />
+
+                            <!-- Contre-onde intérieure de précision -->
+                            <path class="draw-stroke draw-3" pathLength="1"
+                                  d="M 76 138 C 76 104 92 88 110 88 C 128 88 144 104 144 138"
+                                  stroke="rgba(244,245,247,0.78)" stroke-width="5" stroke-linecap="round" />
+
+                            <!-- Reflet minimal sous l'horizon -->
+                            <path class="draw-stroke draw-4" pathLength="1"
+                                  d="M 72 158 H 148"
+                                  stroke="rgba(244,245,247,0.38)" stroke-width="4.5" stroke-linecap="round" />
+
+                            <!-- Point zénithal lumineux (s'éteint proprement) -->
+                            <circle class="micro-accent" cx="110" cy="58" r="4.5" fill="#FFFFFF" />
+                        </g>
+                    </svg>
+                </div>
+
+                <!-- Message de bienvenue sobre (contenu mis à jour par le sélecteur) -->
+                <div class="message-stage">
+                    <div class="message-line" id="message-line"></div>
+                </div>
+
+                <div class="msg-sub">OLED TV Launcher &nbsp;·&nbsp; v3.0</div>
+            </div>
+
+            <!-- Aperçu minimaliste de l'accueil v3.0 -->
+            <div id="home-preview" aria-hidden="true">
+                <div class="hp-header">
+                    <div>
+                        <div class="hp-clock-time" id="hp-clock">21:15</div>
+                        <div class="hp-clock-date" id="hp-date">Mardi 22 décembre</div>
+                    </div>
+                    <div class="hp-right">
+                        <div class="hp-sports-pill">
+                            <span class="hp-league-tag">UCL</span>
+                            <div class="hp-match">
+                                <span class="hp-match-score">PSG 2 – 1 BAY</span>
+                                <span class="hp-match-meta">En direct · 67'</span>
+                            </div>
+                        </div>
+                        <div class="hp-icon-btn" title="Recherche">
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                                <circle cx="11" cy="11" r="7"></circle>
+                                <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+                            </svg>
+                        </div>
+                        <div class="hp-icon-btn" title="Mode Soirée / Ambiance">
+                            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path>
+                            </svg>
+                        </div>
+                        <div class="hp-icon-btn" title="Paramètres">
+                            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <circle cx="12" cy="12" r="3"></circle>
+                                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="hp-section">
+                    <div class="hp-section-label">Applications</div>
+                    <div class="hp-row">
+                        <div class="hp-tile focused">YouTube</div>
+                        <div class="hp-tile">Netflix</div>
+                        <div class="hp-tile">Prime Video</div>
+                        <div class="hp-tile">Twitch</div>
+                        <div class="hp-tile">Spotify</div>
+                    </div>
+                </div>
+
+                <div class="hp-footer">Aperçu de transition · Accueil OLED TV Launcher v3.0 (fond #000000)</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Barre de contrôles + sélecteurs Logo & Message -->
+    <section class="controls-panel" aria-label="Contrôles de prévisualisation">
+        <div class="controls-row">
+            <div class="btn-group">
+                <button type="button" class="ctrl-btn primary" id="btn-replay">
+                    <span>↻</span> Rejouer l'animation
+                </button>
+                <button type="button" class="ctrl-btn fallback-btn" id="btn-fallback">
+                    <span>⚡</span> Voir le mode TV modeste (fallback)
+                </button>
+                <button type="button" class="ctrl-btn" id="btn-fullscreen">
+                    <span>⛶</span> Plein écran 16:9
+                </button>
+                <label class="toggle-label" title="Enchaîner automatiquement vers une silhouette de l'accueil après l'intro">
+                    <input type="checkbox" id="chk-handoff" checked>
+                    Enchaîner vers l'accueil
+                </label>
+            </div>
+
+            <div class="timeline-box" aria-label="Progression temporelle">
+                <div class="timeline-track">
+                    <div class="timeline-fill" id="timeline-fill"></div>
+                </div>
+                <span class="timeline-clock" id="timeline-clock">0.00 s / 3.60 s</span>
+            </div>
+        </div>
+
+        <div class="selector-row">
+            <div class="selector-group" role="group" aria-label="Variante de logo">
+                <span class="selector-label">Logo</span>
+                <button type="button" class="pill-btn active" data-logo="a">A · Prisme écran</button>
+                <button type="button" class="pill-btn" data-logo="b">B · Monogramme O/TV</button>
+                <button type="button" class="pill-btn" data-logo="c">C · Horizon OLED</button>
+            </div>
+
+            <div class="selector-group" role="group" aria-label="Proposition de message">
+                <span class="selector-label">Message</span>
+                <button type="button" class="pill-btn active" data-msg="0">1 · Repensée pour la fluidité</button>
+                <button type="button" class="pill-btn" data-msg="1">2 · L'essentiel, instantanément</button>
+                <button type="button" class="pill-btn" data-msg="2">3 · Plus fluide. Plus pure. Prête.</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- Stratégie légère de détection GPU / performance (pour intégration Kotlin v3.0) -->
+    <section class="spec-card" aria-label="Stratégie de détection GPU Android TV">
+        <div class="spec-header">
+            <h2>Stratégie légère de détection GPU / performance — Intégration Kotlin v3.0 (<code>DevicePerfScorer</code>)</h2>
+            <span>0 benchmark lourd · &lt; 50 ms au premier boot · résultat mis en cache</span>
+        </div>
+
+        <div class="spec-grid">
+            <div class="spec-box">
+                <h3>1. Signaux système instantanés (&lt; 1 ms)</h3>
+                <ul>
+                    <li><code>ActivityManager.isLowRamDevice()</code> : veto immédiat (force le mode fallback ou skip sur box Android Go / 1 Go).</li>
+                    <li><strong>RAM totale</strong> (<code>MemoryInfo.totalMem</code>) : <code>≥ 2 Go</code> (+3 pts), <code>1,5–2 Go</code> (+1 pt), <code>&lt; 1,5 Go</code> (0 pt).</li>
+                    <li><strong>Cœurs CPU</strong> (<code>availableProcessors()</code>) : <code>≥ 4</code> cœurs (+2 pts), sinon 0 pt.</li>
+                    <li>Respect strict de <code>LauncherPrefs.performanceMode</code> et de <code>ANIMATOR_DURATION_SCALE == 0f</code>.</li>
+                </ul>
+            </div>
+
+            <div class="spec-box">
+                <h3>2. Signature GPU + sonde Choreographer (3 frames)</h3>
+                <ul>
+                    <li><strong>Chaîne <code>GL_RENDERER</code></strong> (lue une seule fois et mise en cache dans <code>LauncherPrefs</code>) : Adreno 5xx/6xx/7xx, Mali-G52/G57/G610+, PowerVR GM9446+ (+2 pts) ; Mali-400/450, Vivante, SwiftShader (0 pt).</li>
+                    <li><strong>Micro-sonde <code>Choreographer</code></strong> sur 3 frames (≤ 50 ms, sans bloquer le thread UI) : médiane <code>≤ 20 ms</code> (+2 pts), <code>20–28 ms</code> (+1 pt), <code>&gt; 28 ms</code> (0 pt).</li>
+                    <li>Zéro allocation mémoire, zéro scène OpenGL factice.</li>
+                </ul>
+            </div>
+
+            <div class="spec-box">
+                <h3>3. Cache &amp; contrôle utilisateur (Santé TV)</h3>
+                <ul>
+                    <li>Score final sur <code>9 pts</code> calculé par l'objet pur testable <code>DevicePerfScorer</code> (tests JUnit hors Android).</li>
+                    <li>Mis en cache par <code>Build.FINGERPRINT</code> dans <code>SharedPreferences</code> pour éviter tout recalcul aux boots suivants.</li>
+                    <li>Exposé en direct dans <strong>Paramètres → Santé TV</strong> avec choix manuel possible : <em>Auto / Complète / Fallback 500 ms / Désactivée</em>.</li>
+                </ul>
+            </div>
+        </div>
+
+        <div class="tier-row">
+            <div class="tier-chip tier-full">
+                <strong>Score ≥ 6 / 9 → Animation complète (60 fps · 3,6 s)</strong>
+                Tracé vectoriel pré-alloué (<code>PathMeasure</code>, zéro alloc dans <code>onDraw</code>) + propriétés composite (<code>alpha</code>, <code>translation</code>, <code>scale</code>), extinction propre du halo OLED.
+            </div>
+            <div class="tier-chip tier-fallback">
+                <strong>Score 3 – 5 / 9 → Mode TV modeste (Fallback 500 ms)</strong>
+                Simple fondu <code>alpha</code> de 500 ms sur le logo statique + texte complet sur noir pur <code>#000000</code>, zéro halo et zéro animation de tracé.
+            </div>
+            <div class="tier-chip tier-skip">
+                <strong>Score &lt; 3 / 9, Low-RAM ou Mode Perf → Accueil direct</strong>
+                Saute l'intro (0 ms) pour afficher instantanément l'écran d'accueil sur les clés HDMI et vieilles TV très modestes.
+            </div>
+        </div>
+    </section>
+</main>
+
+<script>
+/*
+ * ============================================================================
+ * LOGIQUE DE DÉTECTION GPU / PERFORMANCE PRÉVUE CÔTÉ ANDROID TV (KOTLIN v3.0)
+ * ============================================================================
+ * Objet pur testable : DevicePerfScorer.evaluate(signals: DevicePerfSignals)
+ *
+ * Barème (/ 9 pts) :
+ * - Veto immédiat -> SKIP si performanceMode || systemAnimatorScale == 0f
+ * - Veto Low-RAM  -> FALLBACK (ou SKIP si < 1024 Mo) si isLowRamDevice
+ * - RAM           : >= 2048 Mo (+3), >= 1536 Mo (+1), sinon 0
+ * - CPU           : >= 4 cœurs (+2), sinon 0
+ * - GPU renderer  : Mali-G5x/G6x/G7x, Adreno 5xx+, PowerVR GM9xxx/B-Series, Immortalis (+2)
+ *                   Mali-T8xx / PowerVR GE8xxx (+1)
+ *                   Mali-400/450, Vivante, SwiftShader, inconnu (0)
+ * - Frame time    : <= 20 ms (+2), <= 28 ms (+1), > 28 ms (0)
+ *
+ * Résultat :
+ * - score >= 6  -> WelcomeMode.FULL     (animation vectorielle 60 fps, 3,6 s)
+ * - score 3..5  -> WelcomeMode.FALLBACK (fondu propre 500 ms sur logo + texte)
+ * - score <= 2  -> WelcomeMode.SKIP     (accueil direct, 0 ms)
+ * ============================================================================
+ */
+(() => {
+    const bezel = document.getElementById("tv-bezel");
+    const stage = document.getElementById("stage");
+    const messageLine = document.getElementById("message-line");
+    const btnReplay = document.getElementById("btn-replay");
+    const btnFallback = document.getElementById("btn-fallback");
+    const btnFullscreen = document.getElementById("btn-fullscreen");
+    const chkHandoff = document.getElementById("chk-handoff");
+    const timelineFill = document.getElementById("timeline-fill");
+    const timelineClock = document.getElementById("timeline-clock");
+    const modeDot = document.getElementById("mode-dot");
+    const modeLabel = document.getElementById("mode-label");
+    const fpsPill = document.getElementById("fps-pill");
+    const hpClock = document.getElementById("hp-clock");
+    const hpDate = document.getElementById("hp-date");
+
+    const logoButtons = Array.from(document.querySelectorAll("[data-logo]"));
+    const msgButtons = Array.from(document.querySelectorAll("[data-msg]"));
+    const logoSvgs = {
+        a: document.getElementById("logo-a"),
+        b: document.getElementById("logo-b"),
+        c: document.getElementById("logo-c")
+    };
+
+    const MESSAGES = [
+        [
+            { text: "Votre Smart TV,", weight: "light", cls: "msg-s1" },
+            { text: "repensée pour la fluidité.", weight: "strong", cls: "msg-s2" }
+        ],
+        [
+            { text: "L'essentiel de votre TV,", weight: "light", cls: "msg-s1" },
+            { text: "instantanément.", weight: "strong", cls: "msg-s2" }
+        ],
+        [
+            { text: "Plus fluide.", weight: "light", cls: "msg-s1" },
+            { text: "Plus pure.", weight: "light", cls: "msg-s2" },
+            { text: "Prête.", weight: "strong", cls: "msg-s3" }
+        ]
+    ];
+
+    const FULL_DURATION_MS = 3600;
+    const FALLBACK_DURATION_MS = 500;
+    const FALLBACK_HANDOFF_MS = 1620;
+
+    let currentMode = "full";
+    let currentLogo = "a";
+    let currentMsgIdx = 0;
+    let startTime = 0;
+    let totalDurationMs = FULL_DURATION_MS;
+    let timelineRaf = 0;
+
+    function fitStage() {
+        const rect = bezel.getBoundingClientRect();
+        const scale = Math.min(rect.width / 1920, rect.height / 1080);
+        stage.style.transform = `scale(${scale})`;
+    }
+
+    if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(fitStage).observe(bezel);
+    }
+    window.addEventListener("resize", fitStage);
+    document.addEventListener("fullscreenchange", fitStage);
+    fitStage();
+
+    function updateMockClock() {
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, "0");
+        const mm = String(now.getMinutes()).padStart(2, "0");
+        hpClock.textContent = `${hh}:${mm}`;
+        const formatted = now.toLocaleDateString("fr-FR", {
+            weekday: "long",
+            day: "numeric",
+            month: "long"
+        });
+        hpDate.textContent = formatted.charAt(0).toUpperCase() + formatted.slice(1);
+    }
+    updateMockClock();
+
+    let lastFrameTs = performance.now();
+    const frameDeltas = [];
+    function sampleFps(now) {
+        const dt = now - lastFrameTs;
+        lastFrameTs = now;
+        if (dt > 0 && dt < 200) {
+            frameDeltas.push(dt);
+            if (frameDeltas.length > 30) frameDeltas.shift();
+            if (frameDeltas.length >= 6) {
+                const avg = frameDeltas.reduce((a, b) => a + b, 0) / frameDeltas.length;
+                fpsPill.textContent = `${Math.round(1000 / avg)} FPS`;
+            }
+        }
+        requestAnimationFrame(sampleFps);
+    }
+    requestAnimationFrame(sampleFps);
+
+    function renderLogoSelection(key) {
+        currentLogo = key;
+        Object.entries(logoSvgs).forEach(([k, el]) => {
+            el.classList.toggle("active", k === key);
+        });
+        logoButtons.forEach((btn) => {
+            btn.classList.toggle("active", btn.dataset.logo === key);
+        });
+    }
+
+    function renderMessageSelection(idx) {
+        currentMsgIdx = idx;
+        const segments = MESSAGES[idx] || MESSAGES[0];
+        messageLine.replaceChildren();
+        for (const seg of segments) {
+            const span = document.createElement("span");
+            span.className = `msg-part ${seg.weight} ${seg.cls}`;
+            span.textContent = seg.text;
+            messageLine.appendChild(span);
+        }
+        msgButtons.forEach((btn) => {
+            btn.classList.toggle("active", Number(btn.dataset.msg) === idx);
+        });
+    }
+
+    function updateTimeline(now) {
+        const elapsed = Math.min(now - startTime, totalDurationMs);
+        const ratio = totalDurationMs > 0 ? elapsed / totalDurationMs : 1;
+        timelineFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        timelineClock.textContent = `${(elapsed / 1000).toFixed(2)} s / ${(totalDurationMs / 1000).toFixed(2)} s`;
+        if (elapsed < totalDurationMs) {
+            timelineRaf = requestAnimationFrame(updateTimeline);
+        }
+    }
+
+    function play(mode) {
+        currentMode = mode;
+        const withHandoff = chkHandoff.checked;
+        cancelAnimationFrame(timelineRaf);
+
+        stage.classList.remove("playing", "mode-full", "mode-fallback", "with-handoff");
+        void stage.offsetWidth;
+
+        stage.classList.add(mode === "fallback" ? "mode-fallback" : "mode-full");
+        if (withHandoff) {
+            stage.classList.add("with-handoff");
+        }
+        stage.classList.add("playing");
+
+        if (mode === "fallback") {
+            totalDurationMs = withHandoff ? FALLBACK_HANDOFF_MS : FALLBACK_DURATION_MS;
+            modeDot.classList.add("fallback");
+            modeLabel.textContent = withHandoff
+                ? "Mode TV modeste (fallback) · fondu 500 ms + accueil"
+                : "Mode TV modeste (fallback) · fondu 500 ms";
+        } else {
+            totalDurationMs = FULL_DURATION_MS;
+            modeDot.classList.remove("fallback");
+            modeLabel.textContent = "Mode complet · 60 fps · 3,60 s";
+        }
+
+        updateMockClock();
+        startTime = performance.now();
+        timelineFill.style.transform = "scaleX(0)";
+        timelineRaf = requestAnimationFrame(updateTimeline);
+    }
+
+    btnReplay.addEventListener("click", () => play("full"));
+    btnFallback.addEventListener("click", () => play("fallback"));
+    chkHandoff.addEventListener("change", () => play(currentMode));
+
+    logoButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            renderLogoSelection(btn.dataset.logo);
+            play(currentMode);
+        });
+    });
+
+    msgButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            renderMessageSelection(Number(btn.dataset.msg));
+            play(currentMode);
+        });
+    });
+
+    btnFullscreen.addEventListener("click", () => {
+        if (!document.fullscreenElement) {
+            bezel.requestFullscreen?.().catch(() => {});
+        } else {
+            document.exitFullscreen?.().catch(() => {});
+        }
+    });
+
+    window.addEventListener("keydown", (e) => {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        const key = e.key.toLowerCase();
+        if (key === " " || key === "r") {
+            e.preventDefault();
+            play("full");
+        } else if (key === "f") {
+            e.preventDefault();
+            play("fallback");
+        } else if (key === "1") {
+            renderLogoSelection("a");
+            play(currentMode);
+        } else if (key === "2") {
+            renderLogoSelection("b");
+            play(currentMode);
+        } else if (key === "3") {
+            renderLogoSelection("c");
+            play(currentMode);
+        } else if (key === "t") {
+            chkHandoff.checked = !chkHandoff.checked;
+            play(currentMode);
+        } else if (key === "p") {
+            btnFullscreen.click();
+        }
+    });
+
+    renderLogoSelection("a");
+    renderMessageSelection(0);
+
+    const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    play(prefersReduced ? "fallback" : "full");
+})();
+</script>
+</body>
+</html>

@@ -240,15 +240,19 @@
         </div>
     </section>
 
-    <!-- Sauvegarde JSON -->
+    <!-- Sauvegarde & Transfert inter-TV par QR code (v3.0) -->
     <div class="backup-box">
-        <h2>Sauvegarde des préférences (.json)</h2>
+        <h2>Sauvegarde &amp; Clonage inter-TV (.json)</h2>
         <div class="backup-actions">
             <button class="ghost" id="cfg-export" type="button">⬇ Exporter .json</button>
             <label class="ghost" style="display:flex;align-items:center;justify-content:center;cursor:pointer">
                 ⬆ Importer .json
                 <input id="cfg-import" type="file" accept="application/json,.json" hidden>
             </label>
+        </div>
+        <div class="backup-actions" style="margin-top:8px">
+            <button class="ghost" id="cfg-save-phone" type="button">📱 Mémoriser cette TV</button>
+            <button class="primary" id="cfg-apply-phone" type="button" style="display:none">⚡ Appliquer sur cette TV</button>
         </div>
         <div class="info" id="cfg-info" style="margin:8px 0 0;min-height:18px"></div>
     </div>
@@ -682,20 +686,25 @@
     weatherQ.addEventListener('keydown', function (e) { if (e.key === 'Enter') doWeatherSearch(); });
     document.getElementById('weather-off').addEventListener('click', function () { applyCity({ off: true }); });
 
-    // --- Export / Import JSON ---
-    document.getElementById('cfg-export').addEventListener('click', function () {
-        location.href = base + '/config/export';
-    });
-    document.getElementById('cfg-import').addEventListener('change', function (e) {
-        var f = e.target.files && e.target.files[0];
-        if (!f) return;
-        var cfgInfo = document.getElementById('cfg-info');
-        f.text().then(function (txt) {
-            return fetch(base + '/config/import', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: txt
-            });
+    // --- Export / Import JSON & Clonage 1-tap inter-TV ---
+    var CFG_STORAGE_KEY = 'oledtv_cloned_config_v2';
+    var cfgInfo = document.getElementById('cfg-info');
+    var btnSavePhone = document.getElementById('cfg-save-phone');
+    var btnApplyPhone = document.getElementById('cfg-apply-phone');
+
+    function syncSavedPhoneBtn() {
+        try {
+            var saved = localStorage.getItem(CFG_STORAGE_KEY);
+            btnApplyPhone.style.display = saved ? '' : 'none';
+        } catch (e) {}
+    }
+    syncSavedPhoneBtn();
+
+    function sendConfigJson(txt) {
+        return fetch(base + '/config/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: txt
         }).then(function (r) {
             if (r.ok) {
                 cfgInfo.innerHTML = '<span class="ok-msg">✓ Configuration importée et appliquée !</span>';
@@ -706,6 +715,33 @@
         }).catch(function () {
             cfgInfo.innerHTML = '<span class="err">Erreur lors de l’import.</span>';
         });
+    }
+
+    document.getElementById('cfg-export').addEventListener('click', function () {
+        location.href = base + '/config/export';
+    });
+    document.getElementById('cfg-import').addEventListener('change', function (e) {
+        var f = e.target.files && e.target.files[0];
+        if (!f) return;
+        f.text().then(sendConfigJson);
+    });
+    btnSavePhone.addEventListener('click', function () {
+        fetch(base + '/config/export').then(function (r) { return r.text(); }).then(function (txt) {
+            try { localStorage.setItem(CFG_STORAGE_KEY, txt); } catch (e) {}
+            syncSavedPhoneBtn();
+            cfgInfo.innerHTML = '<span class="ok-msg">✓ Config mémorisée sur le téléphone. Scanne une autre TV puis clique « Appliquer ».</span>';
+        }).catch(function () {
+            cfgInfo.innerHTML = '<span class="err">Impossible de lire la config de cette TV.</span>';
+        });
+    });
+    btnApplyPhone.addEventListener('click', function () {
+        try {
+            var saved = localStorage.getItem(CFG_STORAGE_KEY);
+            if (!saved) return;
+            sendConfigJson(saved);
+        } catch (e) {
+            cfgInfo.innerHTML = '<span class="err">Aucune config mémorisée.</span>';
+        }
     });
 
     function esc(s) {

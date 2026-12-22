@@ -85,9 +85,10 @@ object LauncherConfig {
         val label: String,
         val packageName: String,
         val matchedSpec: AppSpec?,
-        val bannerOrIcon: Drawable?,
+        val bannerOrIcon: Drawable? = null,
         val isBanner: Boolean = false,
-        val dominantColor: Int? = null
+        val dominantColor: Int? = null,
+        val activityName: String? = null
     )
 
     object Apps {

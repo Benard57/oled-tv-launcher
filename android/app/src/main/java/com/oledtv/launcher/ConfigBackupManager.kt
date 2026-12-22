@@ -2,7 +2,11 @@ package com.oledtv.launcher
 
 import android.content.Context
 import android.os.Environment
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Base64
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 data class LauncherConfigSnapshot(
     val bgMode: String = LauncherPrefs.BG_AURORA,
@@ -28,14 +32,23 @@ data class LauncherConfigSnapshot(
     val showSoundbarTile: Boolean = true,
     val hdmiPorts: Map<String, Int> = emptyMap(),
     val hdmiStyleOverrides: Map<String, String> = emptyMap(),
-    val onboardingCompleted: Boolean = true
+    val onboardingCompleted: Boolean = true,
+    val sportsWidgetEnabled: Boolean = false,
+    val selectedSportsLeagues: List<String> = LauncherPrefs.DEFAULT_SPORTS_LEAGUES,
+    val showWeatherWidget: Boolean = true,
+    val welcomeAnimMode: String = LauncherPrefs.WELCOME_MODE_AUTO,
+    val welcomeAnimTrigger: String = LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH,
+    val dayNightMode: String = LauncherPrefs.DAY_NIGHT_OFF,
+    val dayStartMinutes: Int = LauncherPrefs.DEFAULT_DAY_START_MINUTES,
+    val nightStartMinutes: Int = LauncherPrefs.DEFAULT_NIGHT_START_MINUTES,
+    val dayBgMode: String = LauncherPrefs.BG_AURORA
 )
 
 /**
  * Sérialiseur/désérialiseur pur (testable hors Android) pour l'export/import `.json` de `LauncherPrefs`.
  */
 object ConfigBackupSerializer {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
 
     private val VALID_BG_MODES = setOf(
         LauncherPrefs.BG_AURORA,
@@ -80,6 +93,15 @@ object ConfigBackupSerializer {
         root["hdmiPorts"] = snapshot.hdmiPorts
         root["hdmiStyleOverrides"] = snapshot.hdmiStyleOverrides
         root["onboardingCompleted"] = snapshot.onboardingCompleted
+        root["sportsWidgetEnabled"] = snapshot.sportsWidgetEnabled
+        root["selectedSportsLeagues"] = snapshot.selectedSportsLeagues
+        root["showWeatherWidget"] = snapshot.showWeatherWidget
+        root["welcomeAnimMode"] = snapshot.welcomeAnimMode
+        root["welcomeAnimTrigger"] = snapshot.welcomeAnimTrigger
+        root["dayNightMode"] = snapshot.dayNightMode
+        root["dayStartMinutes"] = snapshot.dayStartMinutes
+        root["nightStartMinutes"] = snapshot.nightStartMinutes
+        root["dayBgMode"] = snapshot.dayBgMode
         return MiniJson.encode(root, indent = 2)
     }
 
@@ -154,6 +176,34 @@ object ConfigBackupSerializer {
         }
 
         val onboardingDone = (root["onboardingCompleted"] as? Boolean) ?: true
+        val sportsEnabled = (root["sportsWidgetEnabled"] as? Boolean) ?: false
+        val sportsLeagues = if (root.containsKey("selectedSportsLeagues")) {
+            (root["selectedSportsLeagues"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.trim()?.lowercase()?.takeIf { s -> s.isNotEmpty() } }
+                ?.distinct()
+                ?: emptyList()
+        } else {
+            LauncherPrefs.DEFAULT_SPORTS_LEAGUES
+        }
+        val showWeather = (root["showWeatherWidget"] as? Boolean) ?: true
+        val welcomeMode = (root["welcomeAnimMode"] as? String)
+            ?.takeIf { it in LauncherPrefs.WELCOME_MODES }
+            ?: LauncherPrefs.WELCOME_MODE_AUTO
+        val welcomeTrigger = (root["welcomeAnimTrigger"] as? String)
+            ?.takeIf { it in LauncherPrefs.WELCOME_TRIGGERS }
+            ?: LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH
+        val dayNightMode = (root["dayNightMode"] as? String)
+            ?.takeIf { it in LauncherPrefs.DAY_NIGHT_MODES }
+            ?: LauncherPrefs.DAY_NIGHT_OFF
+        val dayStart = ((root["dayStartMinutes"] as? Number)?.toInt()
+            ?: LauncherPrefs.DEFAULT_DAY_START_MINUTES).coerceIn(0, 23 * 60 + 59)
+        val nightStart = ((root["nightStartMinutes"] as? Number)?.toInt()
+            ?: LauncherPrefs.DEFAULT_NIGHT_START_MINUTES).coerceIn(0, 23 * 60 + 59)
+        val dayBgMode = when (root["dayBgMode"] as? String) {
+            LauncherPrefs.BG_STARS -> LauncherPrefs.BG_STARS
+            LauncherPrefs.BG_PHOTO -> LauncherPrefs.BG_PHOTO
+            else -> LauncherPrefs.BG_AURORA
+        }
 
         LauncherConfigSnapshot(
             bgMode = bgMode,
@@ -179,7 +229,16 @@ object ConfigBackupSerializer {
             showSoundbarTile = showSoundbar,
             hdmiPorts = hdmiPorts,
             hdmiStyleOverrides = hdmiStyles,
-            onboardingCompleted = onboardingDone
+            onboardingCompleted = onboardingDone,
+            sportsWidgetEnabled = sportsEnabled,
+            selectedSportsLeagues = sportsLeagues,
+            showWeatherWidget = showWeather,
+            welcomeAnimMode = welcomeMode,
+            welcomeAnimTrigger = welcomeTrigger,
+            dayNightMode = dayNightMode,
+            dayStartMinutes = dayStart,
+            nightStartMinutes = nightStart,
+            dayBgMode = dayBgMode
         )
     }
 }
@@ -229,7 +288,16 @@ object ConfigBackupManager {
             showSoundbarTile = prefs.showSoundbarTile,
             hdmiPorts = ports,
             hdmiStyleOverrides = styles,
-            onboardingCompleted = prefs.onboardingCompleted
+            onboardingCompleted = prefs.onboardingCompleted,
+            sportsWidgetEnabled = prefs.sportsWidgetEnabled,
+            selectedSportsLeagues = prefs.selectedSportsLeagues,
+            showWeatherWidget = prefs.showWeatherWidget,
+            welcomeAnimMode = prefs.welcomeAnimMode,
+            welcomeAnimTrigger = prefs.welcomeAnimTrigger,
+            dayNightMode = prefs.dayNightMode,
+            dayStartMinutes = prefs.dayStartMinutes,
+            nightStartMinutes = prefs.nightStartMinutes,
+            dayBgMode = prefs.dayBgMode
         )
     }
 
@@ -276,6 +344,15 @@ object ConfigBackupManager {
             prefs.setHdmiStyleOverride(consoleId, styleKey)
         }
         prefs.onboardingCompleted = snapshot.onboardingCompleted
+        prefs.sportsWidgetEnabled = snapshot.sportsWidgetEnabled
+        prefs.selectedSportsLeagues = snapshot.selectedSportsLeagues
+        prefs.showWeatherWidget = snapshot.showWeatherWidget
+        prefs.welcomeAnimMode = snapshot.welcomeAnimMode
+        prefs.welcomeAnimTrigger = snapshot.welcomeAnimTrigger
+        prefs.dayNightMode = snapshot.dayNightMode
+        prefs.dayStartMinutes = snapshot.dayStartMinutes
+        prefs.nightStartMinutes = snapshot.nightStartMinutes
+        prefs.dayBgMode = snapshot.dayBgMode
     }
 
     fun exportToJsonString(prefs: LauncherPrefs): String =
@@ -311,5 +388,62 @@ object ConfigBackupManager {
         val raw = file.readText(Charsets.UTF_8)
         importFromJsonString(prefs, raw).getOrThrow()
         file
+    }
+}
+
+/**
+ * Codec pur (testable hors Android) pour compresser/décompresser un JSON de configuration
+ * en payload QR compact (`oledtv://cfg/v2/<deflate-base64url>`).
+ */
+object ConfigQrCodec {
+    const val PREFIX = "oledtv://cfg/v2/"
+    const val MAX_QR_PAYLOAD_CHARS = 1200
+
+    fun encode(rawJson: String): Result<String> = runCatching {
+        val input = rawJson.toByteArray(Charsets.UTF_8)
+        val deflater = Deflater(Deflater.BEST_COMPRESSION, true)
+        val out = ByteArrayOutputStream(input.size)
+        try {
+            deflater.setInput(input)
+            deflater.finish()
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val count = deflater.deflate(buf)
+                if (count <= 0) break
+                out.write(buf, 0, count)
+            }
+        } finally {
+            deflater.end()
+        }
+        val b64 = Base64.getUrlEncoder().withoutPadding().encodeToString(out.toByteArray())
+        val payload = PREFIX + b64
+        require(payload.length <= MAX_QR_PAYLOAD_CHARS) {
+            "Configuration trop volumineuse pour un QR autonome (${payload.length} car.)"
+        }
+        payload
+    }
+
+    fun decode(payload: String): Result<String> = runCatching {
+        val trimmed = payload.trim()
+        require(trimmed.startsWith(PREFIX)) { "Format QR non reconnu" }
+        val encoded = trimmed.removePrefix(PREFIX)
+        val compressed = Base64.getUrlDecoder().decode(encoded)
+        val inflater = Inflater(true)
+        val out = ByteArrayOutputStream(compressed.size * 2)
+        try {
+            inflater.setInput(compressed)
+            val buf = ByteArray(1024)
+            var total = 0
+            while (!inflater.finished()) {
+                val count = inflater.inflate(buf)
+                if (count <= 0) break
+                total += count
+                require(total <= 256 * 1024) { "Configuration compressée trop volumineuse" }
+                out.write(buf, 0, count)
+            }
+        } finally {
+            inflater.end()
+        }
+        out.toString(Charsets.UTF_8.name())
     }
 }

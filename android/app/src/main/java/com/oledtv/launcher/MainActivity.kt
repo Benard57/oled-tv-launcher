@@ -21,8 +21,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.KeyEvent
@@ -42,6 +44,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.oledtv.launcher.databinding.ActivityMainBinding
 import com.oledtv.launcher.databinding.ItemAppTileBinding
 import com.oledtv.launcher.databinding.ItemConsoleTileBinding
@@ -54,7 +57,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
-    private enum class Screen { HOME, DRAWER, SETTINGS, IMPORT, ONBOARDING }
+    private enum class Screen { HOME, DRAWER, SEARCH, SETTINGS, IMPORT, ONBOARDING }
     private enum class SettingsSubmenu {
         MAIN,
         HOME,
@@ -63,18 +66,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         HOME_APPS,
         AUDIO_PICKER,
         HDMI_OVERRIDES,
-        WEATHER_SEARCH
+        WEATHER_SEARCH,
+        SPORTS_LEAGUES,
+        DAY_NIGHT,
+        TV_HEALTH
     }
 
     private lateinit var b: ActivityMainBinding
     private lateinit var prefs: LauncherPrefs
     private lateinit var hdmiController: HdmiController
     private lateinit var weatherController: WeatherController
+    private lateinit var sportsController: SportsController
+    private lateinit var tvHealthMonitor: TvHealthMonitor
     private lateinit var oledProtection: OledProtectionController
     private lateinit var ambientMusic: AmbientMusicController
     private lateinit var spotifyController: SpotifyController
     private lateinit var slideshowController: SlideshowController
     private lateinit var drawerAdapter: AppDrawerAdapter
+    private lateinit var searchAdapter: SearchResultsAdapter
 
     private val executor = Executors.newSingleThreadExecutor()
     private val weatherExecutor = Executors.newSingleThreadExecutor()
@@ -83,10 +92,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var currentScreen = Screen.HOME
     private var installedApps: List<LauncherConfig.InstalledApp> = emptyList()
     private var homeAppEntries: List<AppRepository.HomeAppEntry> = emptyList()
+    private val homeVisualCache = LinkedHashMap<String, AppRepository.AppVisual>()
+    private val pendingHomeVisualLoads = HashSet<String>()
+    private var searchReturnFocusView: View? = null
     private var hdmiStates: Map<Int, HdmiController.HdmiPortState> = emptyMap()
 
     private var auroraBitmap: Bitmap? = null
     private var lastWeatherReading: WeatherController.WeatherReading? = null
+    private var sportsHighlights: List<SportsMatchItem> = emptyList()
+    private var sportsHighlightIndex = 0
+    private var welcomePlaying = false
+    private var eveningModeActive = false
     private var isLightHeader = false
     private var isLightWeatherHeader = false
     private var pureModeConsumedKeyCode: Int? = null
@@ -148,6 +164,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         openTvAudioPickerSubmenu()
     }
 
+    private val healthRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (activityResumed && currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.TV_HEALTH) {
+                updateTvHealthRowsInPlace()
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+    private var healthRamRowRef: ItemSettingsRowBinding? = null
+    private var healthFpsRowRef: ItemSettingsRowBinding? = null
+    private var healthGpuRowRef: ItemSettingsRowBinding? = null
+    private var healthOledRowRef: ItemSettingsRowBinding? = null
+
     private val toastHideRunnable = Runnable {
         b.toastView.animate().alpha(0f).setDuration(180).withEndAction {
             b.toastView.visibility = View.GONE
@@ -190,6 +219,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         prefs = LauncherPrefs(this)
         hdmiController = HdmiController(this)
         weatherController = WeatherController(this, prefs)
+        sportsController = SportsController(this, prefs)
+        tvHealthMonitor = TvHealthMonitor(this)
         ambientMusic = AmbientMusicController(this, prefs)
         spotifyController = SpotifyController(this, prefs).apply {
             onPlaybackUpdated = { state -> onSpotifyPlaybackUpdated(state) }
@@ -241,12 +272,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         oledProtection.setAutoPureDelaySeconds(prefs.oledPureDelaySec)
 
         setupGear()
+        setupHeaderQuickActions()
         setupSpotifyMiniController()
         setupDrawer()
+        setupSearchOverlay()
         setupOnboardingButtons()
         updateDateText()
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
+        sportsHighlights = sportsController.getCachedHighlights()
+        renderSportsWidget()
         applyBackground()
         applySeasonalOverlay()
         syncAudioConflictAndSpotifyUi()
@@ -257,7 +292,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             openOnboarding()
         } else {
             setScreen(Screen.HOME)
+            maybePlayWelcomeAnimation()
         }
+
+        DevicePerfProbe.calibrateIfNeeded(applicationContext, prefs, executor)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -266,6 +304,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         })
 
         refreshWeatherAsync(force = false)
+        refreshSportsAsync(force = false)
         refreshAppsAndHdmi()
     }
 
@@ -305,8 +344,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 renderWeather(lastWeatherReading)
             }
         }
+        applyBackground()
         refreshWeatherAsync(force = false)
-        refreshAppsAndHdmi()
+        refreshSportsAsync(force = false)
+        if (installedApps.isEmpty()) {
+            refreshAppsAndHdmi()
+        } else {
+            refreshHdmiOnly()
+        }
+        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.TV_HEALTH) {
+            startHealthMonitoring()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -320,6 +368,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         super.onPause()
         activityResumed = false
         pureModeConsumedKeyCode = null
+        stopHealthMonitoring()
+        if (welcomePlaying) {
+            welcomePlaying = false
+            b.welcomeOverlay.cancelAndHide()
+        }
         updateSeasonalOverlayActive()
         oledProtection.stop()
         slideshowController.pause()
@@ -330,6 +383,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     override fun onStop() {
         super.onStop()
         activityResumed = false
+        stopHealthMonitoring()
         runCatching { unregisterReceiver(clockReceiver) }
         unregisterNetworkCallback()
         hdmiController.unregisterChangeListener()
@@ -339,11 +393,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         spotifyController.onHostStop()
         ambientMusic.onHostStop()
         stopImportServer()
+        if (::drawerAdapter.isInitialized) {
+            drawerAdapter.releaseIconCache(b.drawerView.drawerGrid)
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacksAndMessages(null)
+        if (::drawerAdapter.isInitialized) {
+            drawerAdapter.releaseIconCache(b.drawerView.drawerGrid)
+        }
+        homeVisualCache.clear()
+        pendingHomeVisualLoads.clear()
         if (::slideshowController.isInitialized) {
             slideshowController.release()
         }
@@ -366,6 +428,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val raw = fmt.format(Date())
         b.clockDate.text = raw.replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(locale) else it.toString()
+        }
+        if (prefs.dayNightMode != LauncherPrefs.DAY_NIGHT_OFF && !eveningModeActive) {
+            applyBackground()
         }
         applySeasonalOverlay()
         if (::ambientMusic.isInitialized) {
@@ -405,7 +470,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun renderWeather(reading: WeatherController.WeatherReading?) {
-        if (!weatherController.isConfigured || reading == null) {
+        if (!prefs.showWeatherWidget || !weatherController.isConfigured || reading == null) {
             b.weatherContainer.animate().cancel()
             b.weatherContainer.visibility = View.GONE
             return
@@ -449,6 +514,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     if (!isDestroyed && weatherController.isConfigured) {
                         weatherController.clearFailureBackoff()
                         refreshWeatherAsync(force = false)
+                    }
+                    if (!isDestroyed && sportsController.isEnabledAndConfigured()) {
+                        sportsController.clearFailureBackoff()
+                        refreshSportsAsync(force = false)
                     }
                 }
             }
@@ -513,11 +582,18 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.clockDate.setShadowLayer(10f, 0f, 1f, shadowLeft)
 
         applyWeatherPillStyle(isLightRight)
+        applySportsPillStyle(isLightRight)
         applySpotifyPillStyle(isLightLeft)
 
         val gearUnfocused = if (isLightRight) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
         if (!b.btnGear.isFocused) {
             b.btnGear.setColorFilter(gearUnfocused)
+        }
+        if (!b.btnSearch.isFocused) {
+            b.btnSearch.setColorFilter(gearUnfocused)
+        }
+        if (!b.btnAmbientMode.isFocused) {
+            b.btnAmbientMode.setColorFilter(if (eveningModeActive) 0xFF93C5FD.toInt() else gearUnfocused)
         }
     }
 
@@ -543,15 +619,27 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun applyBackground() {
-        var mode = prefs.bgMode
+        val weatherPreset = WeatherCities.resolveFromPrefs(prefs)
+        var mode = if (eveningModeActive) {
+            LauncherPrefs.BG_BLACK
+        } else {
+            DayNightScheduler.resolveEffectiveBgMode(
+                prefs = prefs,
+                latDeg = weatherPreset.lat ?: 48.8566,
+                lonDeg = weatherPreset.lon ?: 2.3522
+            )
+        }
         if (mode == LauncherPrefs.BG_PHOTO && !prefs.hasCustomPhoto(this)) {
             mode = LauncherPrefs.BG_AURORA
-            prefs.bgMode = mode
+            if (prefs.dayNightMode == LauncherPrefs.DAY_NIGHT_OFF) {
+                prefs.bgMode = mode
+            }
         }
 
         when (mode) {
             LauncherPrefs.BG_BLACK -> {
-                slideshowController.stop(clearViews = false)
+                slideshowController.stop(clearViews = true)
+                releaseAuroraBitmap()
                 oledProtection.setPhotoMode(false)
                 b.bgImage.setImageDrawable(null)
                 b.bgImage.visibility = View.GONE
@@ -560,7 +648,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setBackgroundAnimated(false)
             }
             LauncherPrefs.BG_STARS -> {
-                slideshowController.stop(clearViews = false)
+                slideshowController.stop(clearViews = true)
+                releaseAuroraBitmap()
                 oledProtection.setPhotoMode(false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
@@ -569,6 +658,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setBackgroundAnimated(true)
             }
             LauncherPrefs.BG_PHOTO -> {
+                releaseAuroraBitmap()
                 oledProtection.setPhotoMode(true)
                 oledProtection.setBackgroundAnimated(false)
                 b.bgImage.visibility = View.VISIBLE
@@ -576,27 +666,36 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 slideshowController.start(resetIndex = false)
             }
             else -> {
-                slideshowController.stop(clearViews = false)
+                slideshowController.stop(clearViews = true)
                 oledProtection.setPhotoMode(false)
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = View.VISIBLE
                 applyHeaderReadability(false)
                 oledProtection.setBackgroundAnimated(true)
                 val cached = auroraBitmap
-                if (cached != null) {
+                if (cached != null && !cached.isRecycled) {
                     b.bgImage.setImageBitmap(cached)
                 } else {
                     executor.execute {
                         val bmp = AuroraRenderer.loadOrGenerate(applicationContext)
                         auroraBitmap = bmp
                         mainHandler.post {
-                            if (prefs.bgMode == LauncherPrefs.BG_AURORA && !oledProtection.isPureModeActive) {
+                            if (prefs.bgMode == LauncherPrefs.BG_AURORA && !oledProtection.isPureModeActive && !eveningModeActive) {
                                 b.bgImage.setImageBitmap(bmp)
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun releaseAuroraBitmap() {
+        val bmp = auroraBitmap ?: return
+        auroraBitmap = null
+        b.bgImage.setImageDrawable(null)
+        if (!bmp.isRecycled) {
+            runCatching { bmp.recycle() }
         }
     }
 
@@ -822,23 +921,486 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.btnGear.setColorFilter(if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt())
     }
 
+    // ---------- v3.0 : Animation bienvenue, Sports, Recherche & Mode Soirée ----------
+
+    private fun setupHeaderQuickActions() {
+        fun bindHeaderIconBtn(btn: android.widget.ImageButton, isActive: () -> Boolean = { false }) {
+            btn.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().cancel()
+                val targetScale = if (hasFocus) 1.07f else 1f
+                if (UiMotion.reducedMotion) {
+                    v.scaleX = targetScale
+                    v.scaleY = targetScale
+                } else {
+                    v.animate()
+                        .scaleX(targetScale)
+                        .scaleY(targetScale)
+                        .setDuration(140L)
+                        .setInterpolator(UiMotion.EASE_OUT)
+                        .start()
+                }
+                val unfocusedColor = when {
+                    isActive() -> 0xFF93C5FD.toInt()
+                    isLightWeatherHeader -> 0xD9111111.toInt()
+                    else -> 0x99F4F5F7.toInt()
+                }
+                btn.setColorFilter(if (hasFocus) Color.BLACK else unfocusedColor)
+                if (hasFocus) lastFocusedHomeView = v
+            }
+            val initColor = if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
+            btn.setColorFilter(initColor)
+        }
+
+        bindHeaderIconBtn(b.btnSearch)
+        bindHeaderIconBtn(b.btnAmbientMode) { eveningModeActive }
+
+        b.btnSearch.setOnClickListener { openSearchOverlay(b.btnSearch) }
+        b.btnAmbientMode.setOnClickListener { toggleEveningAmbientMode() }
+
+        b.sportsContainer.setOnClickListener {
+            if (sportsHighlights.size > 1) {
+                sportsHighlightIndex = (sportsHighlightIndex + 1) % sportsHighlights.size
+                renderSportsWidget()
+            } else {
+                refreshSportsAsync(force = true)
+                showToast("Actualisation des scores…")
+            }
+        }
+        b.sportsContainer.setOnFocusChangeListener { v, hasFocus ->
+            v.animate().cancel()
+            val scale = if (hasFocus) 1.04f else 1f
+            if (UiMotion.reducedMotion) {
+                v.scaleX = scale
+                v.scaleY = scale
+            } else {
+                v.animate().scaleX(scale).scaleY(scale).setDuration(130L).setInterpolator(UiMotion.EASE_OUT).start()
+            }
+            applySportsPillStyle(isLightWeatherHeader)
+            if (hasFocus) lastFocusedHomeView = v
+        }
+    }
+
+    private fun maybePlayWelcomeAnimation(forcedDecision: WelcomeAnimDecision? = null) {
+        if (forcedDecision == null) {
+            when (prefs.welcomeAnimTrigger) {
+                LauncherPrefs.WELCOME_TRIGGER_OFF -> {
+                    welcomePlaying = false
+                    b.welcomeOverlay.visibility = View.GONE
+                    return
+                }
+                LauncherPrefs.WELCOME_TRIGGER_FIRST_LAUNCH -> {
+                    if (prefs.welcomePlayedOnce) {
+                        welcomePlaying = false
+                        b.welcomeOverlay.visibility = View.GONE
+                        return
+                    }
+                }
+            }
+        }
+        val decision = forcedDecision ?: run {
+            val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
+            DevicePerfScorer.resolveEffectiveDecision(
+                userMode = prefs.welcomeAnimMode,
+                autoResult = autoResult,
+                performanceMode = prefs.performanceMode
+            )
+        }
+        if (decision == WelcomeAnimDecision.SKIP) {
+            welcomePlaying = false
+            b.welcomeOverlay.visibility = View.GONE
+            return
+        }
+        prefs.welcomePlayedOnce = true
+        welcomePlaying = true
+        b.welcomeOverlay.play(decision) {
+            welcomePlaying = false
+            if (currentScreen == Screen.HOME) {
+                (lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()
+            }
+        }
+    }
+
+    private fun refreshSportsAsync(force: Boolean) {
+        if (!sportsController.isEnabledAndConfigured()) {
+            sportsHighlights = emptyList()
+            renderSportsWidget()
+            return
+        }
+        if (!force && (!activityResumed || oledProtection.isPureModeActive)) {
+            return
+        }
+        weatherExecutor.execute {
+            val items = sportsController.fetchIfNeeded(force = force)
+            mainHandler.post {
+                sportsHighlights = items
+                if (sportsHighlightIndex >= items.size) sportsHighlightIndex = 0
+                renderSportsWidget()
+            }
+        }
+    }
+
+    private fun renderSportsWidget() {
+        if (!sportsController.isEnabledAndConfigured() || sportsHighlights.isEmpty()) {
+            b.sportsContainer.visibility = View.GONE
+            return
+        }
+        val item = sportsHighlights[sportsHighlightIndex.coerceIn(0, sportsHighlights.lastIndex)]
+        b.sportsLeagueBadge.text = item.leagueBadge
+        b.sportsHeadline.text = item.headlineText()
+        val countHint = if (sportsHighlights.size > 1) {
+            " · ${sportsHighlightIndex + 1}/${sportsHighlights.size}"
+        } else {
+            ""
+        }
+        b.sportsSubtitle.text = item.subtitleText() + countHint
+        applySportsPillStyle(isLightWeatherHeader)
+        b.sportsContainer.visibility = View.VISIBLE
+    }
+
+    private fun applySportsPillStyle(isLightRight: Boolean) {
+        val density = resources.displayMetrics.density
+        val strokePx = ((if (b.sportsContainer.isFocused) 2f else 1f) * density).toInt().coerceAtLeast(1)
+        val pillBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f * density
+            when {
+                b.sportsContainer.isFocused -> {
+                    setColor(0xE8F4F5F7.toInt())
+                    setStroke(strokePx, Color.WHITE)
+                }
+                isLightRight -> {
+                    setColor(Color.argb(198, 255, 255, 255))
+                    setStroke(strokePx, Color.argb(72, 17, 17, 17))
+                }
+                else -> {
+                    setColor(Color.argb(156, 10, 12, 18))
+                    setStroke(strokePx, Color.argb(56, 255, 255, 255))
+                }
+            }
+        }
+        b.sportsContainer.background = pillBg
+
+        val badgeBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 6f * density
+            setColor(if (b.sportsContainer.isFocused) 0x260B0E14 else 0x2638BDF8)
+        }
+        b.sportsLeagueBadge.background = badgeBg
+        b.sportsLeagueBadge.setTextColor(
+            if (b.sportsContainer.isFocused) 0xFF0B0E14.toInt() else 0xFF93C5FD.toInt()
+        )
+        val primaryColor = if (b.sportsContainer.isFocused || isLightRight) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
+        val secondaryColor = if (b.sportsContainer.isFocused || isLightRight) 0xBF1E1E1E.toInt() else 0xB8F4F5F7.toInt()
+        b.sportsHeadline.setTextColor(primaryColor)
+        b.sportsSubtitle.setTextColor(secondaryColor)
+    }
+
+    // ---------- Modale de recherche sombre OLED (100 % en mémoire, zéro freeze) ----------
+
+    private fun setupSearchOverlay() {
+        searchAdapter = SearchResultsAdapter(
+            onAppClick = { app ->
+                closeSearchOverlay(restoreFocus = false)
+                if (!AppRepository.launchApp(this, app.packageName)) {
+                    showToast("Impossible de lancer ${app.label}")
+                }
+            },
+            onFocusUpFromTop = {
+                b.searchView.searchInput.requestFocus()
+            }
+        )
+        b.searchView.searchResultsList.layoutManager = LinearLayoutManager(this)
+        b.searchView.searchResultsList.itemAnimator = null
+        b.searchView.searchResultsList.adapter = searchAdapter
+
+        val density = resources.displayMetrics.density
+        val applyInputCardBorder: (Boolean) -> Unit = { focused ->
+            b.searchView.searchInputCard.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f * density
+                setColor(0xF21A1A1A.toInt())
+                setStroke(
+                    ((if (focused) 1.5f else 1f) * density).toInt().coerceAtLeast(1),
+                    if (focused) 0x80FFFFFF.toInt() else 0x26FFFFFF
+                )
+            }
+        }
+        applyInputCardBorder(false)
+
+        b.searchView.searchInput.setOnFocusChangeListener { _, hasFocus ->
+            applyInputCardBorder(hasFocus)
+        }
+        b.searchView.searchInput.setOnClickListener {
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm?.showSoftInput(b.searchView.searchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+        b.searchView.searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (currentScreen == Screen.SEARCH) {
+                    updateSearchResults(s?.toString().orEmpty())
+                }
+            }
+        })
+        b.searchView.searchInput.setOnEditorActionListener { _, actionId, event ->
+            val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE || isEnter) {
+                hideSoftKeyboard()
+                val query = b.searchView.searchInput.text?.toString()?.trim().orEmpty()
+                if (query.isNotEmpty() && searchAdapter.itemCount == 1) {
+                    val only = searchAdapter.firstItemOrNull()
+                    if (only != null) {
+                        closeSearchOverlay(restoreFocus = false)
+                        AppRepository.launchApp(this, only.packageName)
+                        return@setOnEditorActionListener true
+                    }
+                }
+                if (searchAdapter.itemCount > 0) {
+                    b.searchView.searchResultsList.post {
+                        b.searchView.searchResultsList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                            ?: b.searchView.searchResultsList.getChildAt(0)?.requestFocus()
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        }
+
+        b.searchView.btnSearchClear.setOnFocusChangeListener { _, hasFocus ->
+            b.searchView.btnSearchClear.setTextColor(if (hasFocus) 0xFF0A0A0A.toInt() else 0xCCF4F5F7.toInt())
+        }
+        b.searchView.btnSearchClear.setOnClickListener {
+            b.searchView.searchInput.setText("")
+            b.searchView.searchInput.requestFocus()
+        }
+        b.searchView.searchRoot.setOnClickListener {
+            closeSearchOverlay(restoreFocus = true)
+        }
+        b.searchView.searchPanel.setOnClickListener {
+            // Consomme les clics à l'intérieur de la carte pour ne pas fermer la modale
+        }
+    }
+
+    private fun openSearchOverlay(anchor: View? = currentFocus) {
+        searchReturnFocusView = anchor ?: currentFocus ?: b.btnSearch
+        b.searchView.searchInput.setText("")
+        setScreen(Screen.SEARCH)
+        updateSearchResults("")
+
+        val root = b.searchView.searchRoot
+        val panel = b.searchView.searchPanel
+        root.animate().cancel()
+        panel.animate().cancel()
+        if (UiMotion.reducedMotion) {
+            root.alpha = 1f
+            panel.alpha = 1f
+            panel.translationY = 0f
+        } else {
+            val shift = -14f * resources.displayMetrics.density
+            root.alpha = 0f
+            panel.alpha = 0f
+            panel.translationY = shift
+            root.animate()
+                .alpha(1f)
+                .setDuration(170L)
+                .setInterpolator(UiMotion.EASE_OUT)
+                .start()
+            panel.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(200L)
+                .setInterpolator(UiMotion.EASE_OUT)
+                .withLayer()
+                .start()
+        }
+        b.searchView.searchInput.post {
+            b.searchView.searchInput.requestFocus()
+        }
+    }
+
+    private fun updateSearchResults(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        val results = AppSearchMath.filterApps(installedApps, trimmed, maxResults = 24)
+        searchAdapter.submit(results)
+
+        b.searchView.btnSearchClear.visibility = if (trimmed.isNotEmpty()) View.VISIBLE else View.GONE
+        b.searchView.searchCountBadge.text = when {
+            results.isEmpty() -> "0 résultat"
+            trimmed.isEmpty() -> "${installedApps.size} applis"
+            results.size == 1 -> "1 résultat"
+            else -> "${results.size} résultats"
+        }
+        if (results.isEmpty()) {
+            b.searchView.searchResultsList.visibility = View.GONE
+            b.searchView.searchEmptyView.visibility = View.VISIBLE
+        } else {
+            b.searchView.searchEmptyView.visibility = View.GONE
+            b.searchView.searchResultsList.visibility = View.VISIBLE
+            b.searchView.searchResultsList.scrollToPosition(0)
+        }
+    }
+
+    private fun closeSearchOverlay(restoreFocus: Boolean = true) {
+        hideSoftKeyboard()
+        b.searchView.searchRoot.animate().cancel()
+        b.searchView.searchPanel.animate().cancel()
+        searchAdapter.submit(emptyList())
+        val targetFocus = if (restoreFocus) searchReturnFocusView else null
+        searchReturnFocusView = null
+        setScreen(Screen.HOME)
+        if (restoreFocus && targetFocus != null && targetFocus.isAttachedToWindow) {
+            targetFocus.post { targetFocus.requestFocus() }
+        }
+    }
+
+    private fun toggleEveningAmbientMode() {
+        eveningModeActive = !eveningModeActive
+        if (eveningModeActive) {
+            applyBackground()
+            if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY && spotifyController.isReady) {
+                if (!spotifyController.lastPlaybackState.isPlaying) {
+                    spotifyController.togglePlayPauseAsync {}
+                }
+            } else {
+                prefs.ambientMusicEnabled = true
+                ambientMusic.refreshFromPrefs(userInitiated = true)
+            }
+            if (FlavorConfig.ENABLE_OLED_FEATURES) {
+                oledProtection.enterManualPureMode()
+            } else {
+                b.appsSection.animate().alpha(0.18f).setDuration(260L).start()
+                b.consolesSection.animate().alpha(0.18f).setDuration(260L).start()
+            }
+            showToast("Mode Soirée / Ambiance activé")
+        } else {
+            applyBackground()
+            b.appsSection.animate().alpha(1f).setDuration(200L).start()
+            b.consolesSection.animate().alpha(1f).setDuration(200L).start()
+            showToast("Mode Soirée désactivé")
+        }
+        val unfocusedColor = when {
+            eveningModeActive -> 0xFF93C5FD.toInt()
+            isLightWeatherHeader -> 0xD9111111.toInt()
+            else -> 0x99F4F5F7.toInt()
+        }
+        if (!b.btnAmbientMode.isFocused) {
+            b.btnAmbientMode.setColorFilter(unfocusedColor)
+        }
+    }
+
+    private fun startHealthMonitoring() {
+        tvHealthMonitor.startSampling()
+        mainHandler.removeCallbacks(healthRefreshRunnable)
+        mainHandler.postDelayed(healthRefreshRunnable, 600L)
+    }
+
+    private fun stopHealthMonitoring() {
+        mainHandler.removeCallbacks(healthRefreshRunnable)
+        if (::tvHealthMonitor.isInitialized) {
+            tvHealthMonitor.stopSampling()
+        }
+        healthRamRowRef = null
+        healthFpsRowRef = null
+        healthGpuRowRef = null
+        healthOledRowRef = null
+    }
+
+    private fun updateTvHealthRowsInPlace() {
+        val snap = tvHealthMonitor.captureSnapshot(prefs, oledProtection.isPureModeActive)
+        healthRamRowRef?.let { row ->
+            row.rowValue.text = "${snap.freeRamMb} / ${snap.totalRamMb} Mo"
+            row.rowSub.text = "Launcher : ${snap.appPssMb} Mo PSS · Mémoire libre système"
+        }
+        healthFpsRowRef?.let { row ->
+            row.rowValue.text = if (snap.fps > 0) "${snap.fps} FPS" else "Mesure…"
+            row.rowSub.text = if (snap.avgFrameTimeMs > 0f) {
+                String.format(Locale.FRANCE, "Frame-time moyen : %.1f ms (cible ≤ 16,7 ms)", snap.avgFrameTimeMs)
+            } else {
+                "Échantillonnage Choreographer en cours…"
+            }
+        }
+        healthGpuRowRef?.let { row ->
+            row.rowValue.text = "${snap.perfScore} / ${snap.perfMaxScore}"
+            row.rowSub.text = "GPU : ${snap.glRenderer} · Intro : ${snap.welcomeDecisionLabel}"
+        }
+        healthOledRowRef?.let { row ->
+            if (snap.oledFlavorEnabled) {
+                row.rowValue.text = if (snap.oledProtectionActive) "Actif" else "Inactif"
+                val pureTxt = if (snap.isPureModeActive) "Mode pur actif" else "Veille : ${snap.oledAutoPureDelayLabel}"
+                row.rowSub.text = "Pixel-shift Lissajous ±6/±4 dp · $pureTxt"
+            } else {
+                row.rowValue.text = "TV LED/LCD"
+                row.rowSub.text = "Édition TV standard · module OLED désactivé"
+            }
+        }
+    }
+
     private fun refreshAppsAndHdmi() {
         executor.execute {
             val apps = AppRepository.loadInstalledApps(applicationContext)
             val entries = AppRepository.resolveHomeApps(apps)
+            val displayed = AppRepository.resolveDisplayedApps(
+                installed = apps,
+                savedPinned = prefs.pinnedAppPackages,
+                customized = prefs.pinnedAppsCustomized
+            )
+            // Ne décode les icônes Android QUE pour les éventuelles apps tierces épinglées sur l'accueil
+            val homeVisuals = LinkedHashMap<String, AppRepository.AppVisual>()
+            for (app in displayed) {
+                if (app.matchedSpec == null) {
+                    homeVisuals[app.packageName] = AppRepository.loadAppVisual(
+                        context = applicationContext,
+                        packageName = app.packageName,
+                        activityName = app.activityName,
+                        computeDominantColor = true
+                    )
+                }
+            }
             val ports = hdmiController.getHdmiPortStates()
             mainHandler.post {
                 installedApps = apps
                 homeAppEntries = entries
+                homeVisualCache.clear()
+                homeVisualCache.putAll(homeVisuals)
+                pendingHomeVisualLoads.clear()
                 hdmiStates = ports
-                drawerAdapter.submit(apps)
                 b.drawerView.drawerCount.text = "${apps.size} applis"
+                if (currentScreen == Screen.DRAWER) {
+                    drawerAdapter.submit(apps)
+                } else if (currentScreen == Screen.SEARCH) {
+                    updateSearchResults(b.searchView.searchInput.text?.toString().orEmpty())
+                }
                 renderHomeApps()
                 updateConsoleStatusDots()
                 if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.HOME_APPS) {
                     rebuildHomeAppsPickerList(currentSettingsFocusKey)
                 } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 1) {
                     renderOnboardingStep(keepFocus = false)
+                }
+            }
+        }
+    }
+
+    private fun ensureHomeVisualLoaded(app: LauncherConfig.InstalledApp) {
+        val pkg = app.packageName
+        if (homeVisualCache.containsKey(pkg) || !pendingHomeVisualLoads.add(pkg)) return
+        val actName = app.activityName
+        executor.execute {
+            val visual = AppRepository.loadAppVisual(
+                context = applicationContext,
+                packageName = pkg,
+                activityName = actName,
+                computeDominantColor = true
+            )
+            mainHandler.post {
+                pendingHomeVisualLoads.remove(pkg)
+                if (isDestroyed) return@post
+                val stillDisplayed = currentDisplayedHomeApps().any { it.packageName == pkg && it.matchedSpec == null }
+                if (stillDisplayed) {
+                    homeVisualCache[pkg] = visual
+                    renderHomeApps()
                 }
             }
         }
@@ -896,6 +1458,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
         } else {
             val displayed = currentDisplayedHomeApps()
+            val displayedCustomPkgs = displayed.filter { it.matchedSpec == null }.map { it.packageName }.toSet()
+            homeVisualCache.keys.retainAll(displayedCustomPkgs)
+
             displayed.forEachIndexed { index, app ->
                 val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
                 val spec = app.matchedSpec
@@ -903,51 +1468,61 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 if (spec != null) {
                     bindCuratedAppTile(item, spec, density, radius, strokePx)
                     item.tileLabel.text = spec.label
-                } else if (app.isBanner && app.bannerOrIcon != null) {
-                    // Bannière TV (leanback) plein cadre sur toute la surface arrondie de la tuile
-                    item.tileBox.background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = radius
-                        setColor(0xFF0E1016.toInt())
-                    }
-                    item.tileLabel.text = app.label
-                    item.tileWordmark.visibility = View.GONE
-                    item.tileIcon.visibility = View.VISIBLE
-                    item.tileIcon.scaleType = ImageView.ScaleType.CENTER_CROP
-                    item.tileIcon.setPadding(0, 0, 0, 0)
-                    item.tileIcon.setImageDrawable(app.bannerOrIcon)
                 } else {
-                    // Icône carrée : fond plein homogène dérivé de la couleur dominante de l'icône
-                    val bgDrawable = app.dominantColor?.let { dom ->
-                        val darker = darkenColor(dom, 0.72f)
-                        GradientDrawable(
+                    val visual = homeVisualCache[app.packageName]
+                    if (visual == null) {
+                        ensureHomeVisualLoaded(app)
+                    }
+                    val drawable = visual?.drawable ?: app.bannerOrIcon
+                    val isBanner = visual?.isBanner ?: app.isBanner
+                    val domColor = visual?.dominantColor ?: app.dominantColor
+
+                    if (isBanner && drawable != null) {
+                        // Bannière TV (leanback) plein cadre sur toute la surface arrondie de la tuile
+                        item.tileBox.background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = radius
+                            setColor(0xFF0E1016.toInt())
+                        }
+                        item.tileLabel.text = app.label
+                        item.tileWordmark.visibility = View.GONE
+                        item.tileIcon.visibility = View.VISIBLE
+                        item.tileIcon.scaleType = ImageView.ScaleType.CENTER_CROP
+                        item.tileIcon.setPadding(0, 0, 0, 0)
+                        item.tileIcon.setImageDrawable(drawable)
+                    } else {
+                        // Icône carrée : fond plein homogène dérivé de la couleur dominante de l'icône
+                        val bgDrawable = domColor?.let { dom ->
+                            val darker = darkenColor(dom, 0.72f)
+                            GradientDrawable(
+                                GradientDrawable.Orientation.TL_BR,
+                                intArrayOf(dom, darker)
+                            ).apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = radius
+                                setStroke(strokePx, 0x33FFFFFF)
+                            }
+                        } ?: GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
-                            intArrayOf(dom, darker)
+                            intArrayOf(0xFF1F222B.toInt(), 0xFF111319.toInt())
                         ).apply {
                             shape = GradientDrawable.RECTANGLE
                             cornerRadius = radius
-                            setStroke(strokePx, 0x33FFFFFF)
+                            setStroke(strokePx, 0x26FFFFFF)
                         }
-                    } ?: GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(0xFF1F222B.toInt(), 0xFF111319.toInt())
-                    ).apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = radius
-                        setStroke(strokePx, 0x26FFFFFF)
+                        item.tileBox.background = bgDrawable
+                        item.tileLabel.text = app.label
+                        item.tileWordmark.visibility = View.GONE
+                        item.tileIcon.visibility = View.VISIBLE
+                        item.tileIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+                        if (drawable != null) {
+                            item.tileIcon.setImageDrawable(drawable)
+                        } else {
+                            item.tileIcon.setImageResource(R.drawable.ic_all_apps)
+                        }
+                        val pad = (14 * density).toInt()
+                        item.tileIcon.setPadding(pad, pad, pad, pad)
                     }
-                    item.tileBox.background = bgDrawable
-                    item.tileLabel.text = app.label
-                    item.tileWordmark.visibility = View.GONE
-                    item.tileIcon.visibility = View.VISIBLE
-                    item.tileIcon.scaleType = ImageView.ScaleType.FIT_CENTER
-                    if (app.bannerOrIcon != null) {
-                        item.tileIcon.setImageDrawable(app.bannerOrIcon)
-                    } else {
-                        item.tileIcon.setImageResource(R.drawable.ic_all_apps)
-                    }
-                    val pad = (14 * density).toInt()
-                    item.tileIcon.setPadding(pad, pad, pad, pad)
                 }
 
                 item.root.tag = app.packageName
@@ -1217,7 +1792,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     // ---------- Tiroir : Toutes les applis ----------
 
     private fun setupDrawer() {
-        drawerAdapter = AppDrawerAdapter { app ->
+        drawerAdapter = AppDrawerAdapter(
+            appContext = applicationContext,
+            iconExecutor = executor,
+            mainHandler = mainHandler
+        ) { app ->
             if (!AppRepository.launchApp(this, app.packageName)) {
                 showToast("Impossible de lancer ${app.label}")
             }
@@ -1227,6 +1806,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun openDrawer(anchor: View? = currentFocus) {
+        drawerAdapter.submit(installedApps)
+        b.drawerView.drawerCount.text = "${installedApps.size} applis"
         setScreen(Screen.DRAWER)
         UiMotion.animateOriginReveal(b.drawerView.drawerRoot, anchor, fromScale = 0.95f, durationMs = 220L)
         b.drawerView.drawerGrid.post {
@@ -1364,6 +1945,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun rebuildSettingsList(focusKey: String? = currentSettingsFocusKey) {
+        if (settingsSubmenu != SettingsSubmenu.TV_HEALTH) {
+            stopHealthMonitoring()
+        }
         when (settingsSubmenu) {
             SettingsSubmenu.MAIN -> rebuildSettingsMainList(focusKey)
             SettingsSubmenu.HOME -> rebuildSettingsHomeList(focusKey)
@@ -1373,6 +1957,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             SettingsSubmenu.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
             SettingsSubmenu.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
             SettingsSubmenu.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
+            SettingsSubmenu.SPORTS_LEAGUES -> rebuildSportsLeaguesList(focusKey)
+            SettingsSubmenu.DAY_NIGHT -> rebuildDayNightList(focusKey)
+            SettingsSubmenu.TV_HEALTH -> rebuildTvHealthList(focusKey)
         }
     }
 
@@ -1464,6 +2051,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         bindRowFocus(phoneRow, "cat_phone_portal", isAction = true)
         list.addView(phoneRow.root)
 
+        val autoPerf = DevicePerfProbe.evaluateNow(this, prefs)
+        addCategoryRow(
+            key = "cat_tv_health",
+            title = "Santé TV",
+            subtitle = "RAM live · FPS interface · Score GPU (${autoPerf.score}/${autoPerf.maxScore})",
+            target = SettingsSubmenu.TV_HEALTH,
+            initialFocus = "health_back"
+        )
+
         if (FlavorConfig.ENABLE_OLED_FEATURES) {
             val oledLabel = if (prefs.oledProtectionEnabled) {
                 "OLED ON (${OledProtectionMath.formatDelay(prefs.oledPureDelaySec)})"
@@ -1519,6 +2115,57 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         bindRowFocus(favAppsRow, "home_apps_menu", isAction = false)
         list.addView(favAppsRow.root)
+
+        // Widget Sports (prochains matchs & résultats)
+        val sportsToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        sportsToggleRow.rowLabel.text = "Widget Sports"
+        sportsToggleRow.rowSub.visibility = View.VISIBLE
+        sportsToggleRow.rowSub.text = "Affiche le prochain match ou score en direct dans le header"
+        val toggleSports = {
+            prefs.sportsWidgetEnabled = !prefs.sportsWidgetEnabled
+            updateSquishyToggleInPlace(sportsToggleRow, prefs.sportsWidgetEnabled, animate = true)
+            if (prefs.sportsWidgetEnabled) {
+                sportsHighlights = sportsController.getCachedHighlights()
+                renderSportsWidget()
+                refreshSportsAsync(force = false)
+            } else {
+                sportsHighlights = emptyList()
+                renderSportsWidget()
+            }
+        }
+        bindSquishyToggleRow(sportsToggleRow, "sports_widget_toggle", { prefs.sportsWidgetEnabled }, toggleSports)
+        list.addView(sportsToggleRow.root)
+
+        val sportsLeaguesRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        val selectedLeagues = sportsController.selectedLeagues()
+        sportsLeaguesRow.rowLabel.text = "Championnats suivis"
+        sportsLeaguesRow.rowSub.visibility = View.VISIBLE
+        sportsLeaguesRow.rowSub.text = if (selectedLeagues.isEmpty()) {
+            "Aucun championnat sélectionné"
+        } else {
+            selectedLeagues.joinToString(" · ") { it.badge }
+        }
+        sportsLeaguesRow.rowValue.visibility = View.VISIBLE
+        sportsLeaguesRow.rowValue.text = "${selectedLeagues.size} ▶"
+        sportsLeaguesRow.root.setOnClickListener {
+            navigateSettingsSubmenu(SettingsSubmenu.SPORTS_LEAGUES, "sports_leagues_back", forward = true, anchorView = sportsLeaguesRow.root)
+        }
+        bindRowFocus(sportsLeaguesRow, "sports_leagues_menu", isAction = false)
+        list.addView(sportsLeaguesRow.root)
+
+        // Météo (visible par défaut, désactivable)
+        val weatherToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        weatherToggleRow.rowLabel.text = "Afficher la météo"
+        weatherToggleRow.rowSub.visibility = View.VISIBLE
+        weatherToggleRow.rowSub.text = "Pilule météo Open-Meteo en haut à droite"
+        val toggleWeatherWidget = {
+            prefs.showWeatherWidget = !prefs.showWeatherWidget
+            updateSquishyToggleInPlace(weatherToggleRow, prefs.showWeatherWidget, animate = true)
+            renderWeather(lastWeatherReading)
+            if (prefs.showWeatherWidget) refreshWeatherAsync(force = false)
+        }
+        bindSquishyToggleRow(weatherToggleRow, "weather_widget_toggle", { prefs.showWeatherWidget }, toggleWeatherWidget)
+        list.addView(weatherToggleRow.root)
 
         // Météo / recherche libre de ville (Open-Meteo)
         val weatherRow = ItemSettingsRowBinding.inflate(inflater, list, false)
@@ -1728,6 +2375,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         bindRowFocus(bgRow, "bg_mode_cycle", isAction = false)
         list.addView(bgRow.root)
+
+        // Planificateur de thème Jour / Nuit (v3.0)
+        val dayNightRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        dayNightRow.rowLabel.text = "Planificateur Jour / Nuit"
+        dayNightRow.rowSub.visibility = View.VISIBLE
+        dayNightRow.rowSub.text = when (prefs.dayNightMode) {
+            LauncherPrefs.DAY_NIGHT_SCHEDULED ->
+                "Jour ${DayNightScheduler.formatMinutes(prefs.dayStartMinutes)} · Noir pur OLED ${DayNightScheduler.formatMinutes(prefs.nightStartMinutes)}"
+            LauncherPrefs.DAY_NIGHT_SUN ->
+                "Bascule auto lever / coucher du soleil vers Noir pur OLED"
+            else ->
+                "Bascule automatique vers #000000 le soir"
+        }
+        dayNightRow.rowValue.visibility = View.VISIBLE
+        dayNightRow.rowValue.text = "${DayNightScheduler.formatModeLabel(prefs.dayNightMode)} ▶"
+        dayNightRow.root.setOnClickListener {
+            navigateSettingsSubmenu(SettingsSubmenu.DAY_NIGHT, "day_night_back", forward = true, anchorView = dayNightRow.root)
+        }
+        bindRowFocus(dayNightRow, "day_night_menu", isAction = false)
+        list.addView(dayNightRow.root)
 
         if (photoCount > 0) {
             val intervalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
@@ -2289,6 +2956,93 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             list.addView(pureRow.root)
         }
 
+        addSettingsHeader(list, "Animation & Santé TV")
+
+        val welcomeTriggerRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        welcomeTriggerRow.rowLabel.text = "Animation de bienvenue"
+        welcomeTriggerRow.rowSub.visibility = View.VISIBLE
+        welcomeTriggerRow.rowSub.text = "Interruptible instantanément sur n’importe quelle touche"
+        welcomeTriggerRow.rowArrowLeft.visibility = View.VISIBLE
+        welcomeTriggerRow.rowValue.visibility = View.VISIBLE
+        welcomeTriggerRow.rowArrowRight.visibility = View.VISIBLE
+        val triggerLabel = { t: String ->
+            when (t) {
+                LauncherPrefs.WELCOME_TRIGGER_FIRST_LAUNCH -> "Premier lancement"
+                LauncherPrefs.WELCOME_TRIGGER_OFF -> "Désactivée"
+                else -> "À chaque démarrage"
+            }
+        }
+        welcomeTriggerRow.rowValue.text = triggerLabel(prefs.welcomeAnimTrigger)
+        val cycleTrigger = { delta: Int ->
+            val opts = LauncherPrefs.WELCOME_TRIGGERS
+            val idx = opts.indexOf(prefs.welcomeAnimTrigger).coerceAtLeast(0)
+            val next = opts[((idx + delta) % opts.size + opts.size) % opts.size]
+            prefs.welcomeAnimTrigger = next
+            welcomeTriggerRow.rowValue.text = triggerLabel(next)
+        }
+        welcomeTriggerRow.root.setOnClickListener { cycleTrigger(1) }
+        welcomeTriggerRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { cycleTrigger(-1); return@setOnKeyListener true }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleTrigger(1); return@setOnKeyListener true }
+            }
+            false
+        }
+        bindRowFocus(welcomeTriggerRow, "welcome_anim_trigger", isAction = false)
+        list.addView(welcomeTriggerRow.root)
+
+        val welcomeModeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        welcomeModeRow.rowLabel.text = "Qualité de l’animation"
+        welcomeModeRow.rowSub.visibility = View.VISIBLE
+        welcomeModeRow.rowSub.text = "S’adapte automatiquement au GPU/RAM de la TV"
+        welcomeModeRow.rowArrowLeft.visibility = View.VISIBLE
+        welcomeModeRow.rowValue.visibility = View.VISIBLE
+        welcomeModeRow.rowArrowRight.visibility = View.VISIBLE
+        val refreshWelcomeModeRow = {
+            welcomeModeRow.rowValue.text = DevicePerfScorer.formatModeLabel(prefs.welcomeAnimMode)
+        }
+        refreshWelcomeModeRow()
+        val cycleWelcomeMode = { delta: Int ->
+            val modes = LauncherPrefs.WELCOME_MODES
+            val curIdx = modes.indexOf(prefs.welcomeAnimMode).coerceAtLeast(0)
+            val nextIdx = ((curIdx + delta) % modes.size + modes.size) % modes.size
+            prefs.welcomeAnimMode = modes[nextIdx]
+            refreshWelcomeModeRow()
+        }
+        welcomeModeRow.root.setOnClickListener { cycleWelcomeMode(1) }
+        welcomeModeRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    cycleWelcomeMode(-1)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleWelcomeMode(1)
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        bindRowFocus(welcomeModeRow, "welcome_anim_mode", isAction = false)
+        list.addView(welcomeModeRow.root)
+
+        val replayWelcomeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        replayWelcomeRow.rowLabel.text = "Rejouer l’animation de bienvenue"
+        replayWelcomeRow.rowSub.visibility = View.VISIBLE
+        replayWelcomeRow.rowSub.text = "Teste le rendu sur cet écran (OK ou Retour pour passer)"
+        replayWelcomeRow.rowValue.visibility = View.VISIBLE
+        replayWelcomeRow.rowValue.text = "Lire ▶"
+        replayWelcomeRow.root.setOnClickListener {
+            setScreen(Screen.HOME)
+            val forced = when (prefs.welcomeAnimMode) {
+                LauncherPrefs.WELCOME_MODE_FALLBACK -> WelcomeAnimDecision.FALLBACK
+                LauncherPrefs.WELCOME_MODE_OFF -> WelcomeAnimDecision.FULL
+                else -> null
+            }
+            b.root.post { maybePlayWelcomeAnimation(forced) }
+        }
+        bindRowFocus(replayWelcomeRow, "welcome_anim_replay", isAction = false)
+        list.addView(replayWelcomeRow.root)
+
         addSettingsHeader(list, "Mises à jour & Sauvegarde")
 
         // Mise à jour OTA (GitHub Releases, 100 % à la demande)
@@ -2406,6 +3160,238 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
         list.addView(spotifyCloudRow.root)
 
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildSportsLeaguesList(focusKey: String? = "sports_leagues_back") {
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Accueil  ›  Sports",
+            title = "Championnats suivis",
+            subtitle = "OK pour activer ou désactiver chaque championnat (cache local 15–30 min)"
+        )
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        addSettingsBackRow(list, "sports_leagues_back", "Écran d’accueil") {
+            navigateSettingsSubmenu(SettingsSubmenu.HOME, "sports_leagues_menu", forward = false)
+        }
+
+        val currentIds = prefs.selectedSportsLeagues.toSet()
+        for (league in SportsLeague.entries) {
+            val rowKey = "league_${league.id}"
+            val selected = league.id in currentIds
+            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+            row.rowLabel.text = league.label
+            row.rowSub.visibility = View.VISIBLE
+            row.rowSub.text = "Badge : ${league.badge}"
+            row.rowCheck.visibility = if (selected) View.VISIBLE else View.GONE
+            row.root.setOnClickListener {
+                val updated = prefs.selectedSportsLeagues.toMutableList()
+                if (league.id in updated) updated.remove(league.id) else updated.add(league.id)
+                prefs.selectedSportsLeagues = updated
+                sportsController.clearFailureBackoff()
+                sportsHighlights = sportsController.getCachedHighlights()
+                renderSportsWidget()
+                refreshSportsAsync(force = true)
+                rebuildSportsLeaguesList(rowKey)
+            }
+            bindRowFocus(row, rowKey, isAction = false)
+            list.addView(row.root)
+        }
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildDayNightList(focusKey: String? = "day_night_back") {
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Apparence  ›  Jour / Nuit",
+            title = "Planificateur Jour / Nuit",
+            subtitle = "Bascule automatiquement vers le noir pur OLED (#000000) le soir"
+        )
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        addSettingsBackRow(list, "day_night_back", "Apparence & Effets") {
+            navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "day_night_menu", forward = false)
+        }
+
+        val modeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        modeRow.rowLabel.text = "Mode de planification"
+        modeRow.rowSub.visibility = View.VISIBLE
+        modeRow.rowSub.text = "Horaire fixe ou calcul local lever / coucher du soleil"
+        modeRow.rowArrowLeft.visibility = View.VISIBLE
+        modeRow.rowValue.visibility = View.VISIBLE
+        modeRow.rowArrowRight.visibility = View.VISIBLE
+        modeRow.rowValue.text = DayNightScheduler.formatModeLabel(prefs.dayNightMode)
+        val cycleMode = { delta: Int ->
+            val modes = LauncherPrefs.DAY_NIGHT_MODES
+            val idx = modes.indexOf(prefs.dayNightMode).coerceAtLeast(0)
+            val next = modes[((idx + delta) % modes.size + modes.size) % modes.size]
+            prefs.dayNightMode = next
+            applyBackground()
+            rebuildDayNightList("dn_mode")
+        }
+        modeRow.root.setOnClickListener { cycleMode(1) }
+        modeRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { cycleMode(-1); return@setOnKeyListener true }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleMode(1); return@setOnKeyListener true }
+            }
+            false
+        }
+        bindRowFocus(modeRow, "dn_mode", isAction = false)
+        list.addView(modeRow.root)
+
+        if (prefs.dayNightMode != LauncherPrefs.DAY_NIGHT_OFF) {
+            val dayBgOptions = buildList {
+                add(LauncherPrefs.BG_AURORA to "Aurore boréale")
+                add(LauncherPrefs.BG_STARS to "Espace étoilé")
+                if (slideshowController.currentPhotoCount() > 0) {
+                    add(LauncherPrefs.BG_PHOTO to "Photo / Diaporama")
+                }
+            }
+            val dayBgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            dayBgRow.rowLabel.text = "Fond de journée"
+            dayBgRow.rowSub.visibility = View.VISIBLE
+            dayBgRow.rowSub.text = "Appliqué en journée · Noir pur OLED (#000000) la nuit"
+            dayBgRow.rowArrowLeft.visibility = View.VISIBLE
+            dayBgRow.rowValue.visibility = View.VISIBLE
+            dayBgRow.rowArrowRight.visibility = View.VISIBLE
+            val curBgIdx = dayBgOptions.indexOfFirst { it.first == prefs.dayBgMode }.coerceAtLeast(0)
+            dayBgRow.rowValue.text = dayBgOptions[curBgIdx].second
+            val cycleDayBg = { delta: Int ->
+                val idx = dayBgOptions.indexOfFirst { it.first == prefs.dayBgMode }.coerceAtLeast(0)
+                val next = dayBgOptions[((idx + delta) % dayBgOptions.size + dayBgOptions.size) % dayBgOptions.size]
+                prefs.dayBgMode = next.first
+                applyBackground()
+                rebuildDayNightList("dn_day_bg")
+            }
+            dayBgRow.root.setOnClickListener { cycleDayBg(1) }
+            dayBgRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { cycleDayBg(-1); return@setOnKeyListener true }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleDayBg(1); return@setOnKeyListener true }
+                }
+                false
+            }
+            bindRowFocus(dayBgRow, "dn_day_bg", isAction = false)
+            list.addView(dayBgRow.root)
+        }
+
+        if (prefs.dayNightMode == LauncherPrefs.DAY_NIGHT_SCHEDULED) {
+            val dayTimeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            dayTimeRow.rowLabel.text = "Début journée"
+            dayTimeRow.rowArrowLeft.visibility = View.VISIBLE
+            dayTimeRow.rowValue.visibility = View.VISIBLE
+            dayTimeRow.rowArrowRight.visibility = View.VISIBLE
+            dayTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.dayStartMinutes)
+            val stepDay = { delta: Int ->
+                prefs.dayStartMinutes = DayNightScheduler.stepMinutes(prefs.dayStartMinutes, delta)
+                dayTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.dayStartMinutes)
+                applyBackground()
+            }
+            dayTimeRow.root.setOnClickListener { stepDay(30) }
+            dayTimeRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { stepDay(-30); return@setOnKeyListener true }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { stepDay(30); return@setOnKeyListener true }
+                }
+                false
+            }
+            bindRowFocus(dayTimeRow, "dn_day_start", isAction = false)
+            list.addView(dayTimeRow.root)
+
+            val nightTimeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            nightTimeRow.rowLabel.text = "Début nuit (Noir pur OLED)"
+            nightTimeRow.rowArrowLeft.visibility = View.VISIBLE
+            nightTimeRow.rowValue.visibility = View.VISIBLE
+            nightTimeRow.rowArrowRight.visibility = View.VISIBLE
+            nightTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.nightStartMinutes)
+            val stepNight = { delta: Int ->
+                prefs.nightStartMinutes = DayNightScheduler.stepMinutes(prefs.nightStartMinutes, delta)
+                nightTimeRow.rowValue.text = DayNightScheduler.formatMinutes(prefs.nightStartMinutes)
+                applyBackground()
+            }
+            nightTimeRow.root.setOnClickListener { stepNight(30) }
+            nightTimeRow.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { stepNight(-30); return@setOnKeyListener true }
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { stepNight(30); return@setOnKeyListener true }
+                }
+                false
+            }
+            bindRowFocus(nightTimeRow, "dn_night_start", isAction = false)
+            list.addView(nightTimeRow.root)
+        }
+
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun rebuildTvHealthList(focusKey: String? = "health_back") {
+        setSettingsHeader(
+            breadcrumb = "Paramètres  ›  Santé TV",
+            title = "Tableau de bord « Santé TV »",
+            subtitle = "Mesures en direct · sonde arrêtée dès fermeture de cet écran"
+        )
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        addSettingsBackRow(list, "health_back", "Paramètres") {
+            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_tv_health", forward = false)
+        }
+
+        val ramRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        ramRow.rowLabel.text = "Mémoire RAM"
+        ramRow.rowSub.visibility = View.VISIBLE
+        ramRow.rowValue.visibility = View.VISIBLE
+        bindRowFocus(ramRow, "health_ram", isAction = false)
+        list.addView(ramRow.root)
+        healthRamRowRef = ramRow
+
+        val fpsRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        fpsRow.rowLabel.text = "Fluidité de l’interface"
+        fpsRow.rowSub.visibility = View.VISIBLE
+        fpsRow.rowValue.visibility = View.VISIBLE
+        bindRowFocus(fpsRow, "health_fps", isAction = false)
+        list.addView(fpsRow.root)
+        healthFpsRowRef = fpsRow
+
+        val gpuRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        gpuRow.rowLabel.text = "Score GPU & Animation"
+        gpuRow.rowSub.visibility = View.VISIBLE
+        gpuRow.rowValue.visibility = View.VISIBLE
+        bindRowFocus(gpuRow, "health_gpu", isAction = false)
+        list.addView(gpuRow.root)
+        healthGpuRowRef = gpuRow
+
+        val oledRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        oledRow.rowLabel.text = "Protections OLED"
+        oledRow.rowSub.visibility = View.VISIBLE
+        oledRow.rowValue.visibility = View.VISIBLE
+        bindRowFocus(oledRow, "health_oled", isAction = false)
+        list.addView(oledRow.root)
+        healthOledRowRef = oledRow
+
+        val testAnimRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        testAnimRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+        testAnimRow.rowLabel.text = "Tester l’animation de bienvenue"
+        testAnimRow.rowSub.visibility = View.VISIBLE
+        testAnimRow.rowSub.text = "Rejoue l’intro selon le mode configuré"
+        testAnimRow.rowValue.visibility = View.VISIBLE
+        testAnimRow.rowValue.text = "Lire ▶"
+        testAnimRow.root.setOnClickListener {
+            stopHealthMonitoring()
+            setScreen(Screen.HOME)
+            b.root.post { maybePlayWelcomeAnimation() }
+        }
+        bindRowFocus(testAnimRow, "health_test_anim", isAction = true)
+        list.addView(testAnimRow.root)
+
+        updateTvHealthRowsInPlace()
+        startHealthMonitoring()
         focusSettingsRowByTag(list, focusKey)
     }
 
@@ -2533,15 +3519,39 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         row.rowPreview.setPadding(pad, pad, pad, pad)
         val spec = app.matchedSpec
         if (spec != null) {
+            row.rowPreview.tag = null
             row.rowPreview.background = spec.bg.toDrawable(4f * density, 1)
             if (spec.wordmark == null) {
                 row.rowPreview.setImageResource(spec.iconRes)
             } else {
-                row.rowPreview.setImageDrawable(app.bannerOrIcon)
+                row.rowPreview.setImageDrawable(null)
             }
         } else {
             row.rowPreview.setBackgroundColor(0xFF1F222B.toInt())
-            row.rowPreview.setImageDrawable(app.bannerOrIcon)
+            val cached = homeVisualCache[app.packageName]?.drawable
+            if (cached != null) {
+                row.rowPreview.tag = null
+                row.rowPreview.setImageDrawable(cached)
+            } else {
+                row.rowPreview.tag = app.packageName
+                row.rowPreview.setImageResource(R.drawable.ic_all_apps)
+                val pkg = app.packageName
+                val actName = app.activityName
+                executor.execute {
+                    val visual = AppRepository.loadAppVisual(
+                        context = applicationContext,
+                        packageName = pkg,
+                        activityName = actName,
+                        computeDominantColor = false
+                    )
+                    val drawable = visual.drawable ?: return@execute
+                    mainHandler.post {
+                        if (!isDestroyed && row.rowPreview.tag == pkg && row.root.isAttachedToWindow) {
+                            row.rowPreview.setImageDrawable(drawable)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3285,6 +4295,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
         refreshWeatherAsync(force = true)
+        sportsController.clearFailureBackoff()
+        sportsHighlights = sportsController.getCachedHighlights()
+        renderSportsWidget()
+        refreshSportsAsync(force = true)
         syncAudioConflictAndSpotifyUi()
         ambientMusic.refreshFromPrefs(userInitiated = false)
     }
@@ -3343,6 +4357,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         lastWeatherReading = weatherController.getCachedReading()
         renderWeather(lastWeatherReading)
         refreshWeatherAsync(force = true)
+        sportsController.clearFailureBackoff()
+        sportsHighlights = sportsController.getCachedHighlights()
+        renderSportsWidget()
+        refreshSportsAsync(force = true)
         renderHomeApps()
         renderConsoles()
         applySeasonalOverlay()
@@ -3519,6 +4537,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         row.root.setOnClickListener {
                             hideSoftKeyboard()
                             prefs.setCustomWeatherCity(city.name, city.latitude, city.longitude)
+                            prefs.showWeatherWidget = true
                             onboardingWeatherResults = emptyList()
                             onboardingWeatherQuery = ""
                             showToast("Ville météo : ${city.name}")
@@ -3552,8 +4571,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         row.root.setOnClickListener {
                             if (preset.key == WeatherCities.KEY_OFF) {
                                 prefs.weatherCityKey = WeatherCities.KEY_OFF
+                                prefs.showWeatherWidget = false
                             } else {
                                 prefs.setCustomWeatherCity(preset.label, preset.lat!!, preset.lon!!)
+                                prefs.showWeatherWidget = true
                             }
                             renderOnboardingStep(keepFocus = true, focusTag = rowKey)
                         }
@@ -4136,16 +5157,46 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     // ---------- Navigation, états & raccourcis ----------
 
     private fun setScreen(screen: Screen) {
+        val previousScreen = currentScreen
         if (screen != Screen.SETTINGS) {
             cancelSettingsScrollMotion()
+            stopHealthMonitoring()
+        }
+        if (previousScreen == Screen.DRAWER && screen != Screen.DRAWER && ::drawerAdapter.isInitialized) {
+            drawerAdapter.releaseIconCache(b.drawerView.drawerGrid)
+        }
+        if (previousScreen == Screen.SEARCH && screen != Screen.SEARCH) {
+            hideSoftKeyboard()
+            if (::searchAdapter.isInitialized) {
+                searchAdapter.submit(emptyList())
+            }
         }
         currentScreen = screen
         oledProtection.setHomeVisible(screen == Screen.HOME)
         updateSeasonalOverlayActive()
         b.drawerView.drawerRoot.visibility = if (screen == Screen.DRAWER) View.VISIBLE else View.GONE
+        b.searchView.searchRoot.visibility = if (screen == Screen.SEARCH) View.VISIBLE else View.GONE
         b.settingsView.settingsRoot.visibility = if (screen == Screen.SETTINGS) View.VISIBLE else View.GONE
         b.importView.importRoot.visibility = if (screen == Screen.IMPORT) View.VISIBLE else View.GONE
         b.onboardingView.onboardingRoot.visibility = if (screen == Screen.ONBOARDING) View.VISIBLE else View.GONE
+
+        // Masque proprement le header (horloge/météo/actions) tant que la modale de recherche est ouverte
+        b.topHeaderBar.animate().cancel()
+        if (screen == Screen.SEARCH) {
+            b.topHeaderBar.alpha = 0f
+            b.topHeaderBar.visibility = View.INVISIBLE
+        } else if (b.topHeaderBar.visibility != View.VISIBLE || b.topHeaderBar.alpha < 1f) {
+            b.topHeaderBar.visibility = View.VISIBLE
+            if (UiMotion.reducedMotion) {
+                b.topHeaderBar.alpha = 1f
+            } else {
+                b.topHeaderBar.animate()
+                    .alpha(1f)
+                    .setDuration(180L)
+                    .setInterpolator(UiMotion.EASE_OUT)
+                    .start()
+            }
+        }
 
         b.homeContainer.descendantFocusability = if (screen == Screen.HOME) {
             ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -4177,6 +5228,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 b.hintsBar.visibility = View.VISIBLE
                 updateHints(listOf("OK" to "Ouvrir", "Retour" to "Accueil"))
             }
+            Screen.SEARCH -> {
+                b.hintsBar.visibility = View.VISIBLE
+                updateHints(listOf("OK" to "Taper / Ouvrir", "▼" to "Résultats", "Retour" to "Fermer"))
+            }
             Screen.SETTINGS -> {
                 b.hintsBar.visibility = View.GONE
             }
@@ -4202,6 +5257,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
             }
             Screen.IMPORT -> closeImportToSettings()
+            Screen.SEARCH -> closeSearchOverlay(restoreFocus = true)
             Screen.SETTINGS -> {
                 when (settingsSubmenu) {
                     SettingsSubmenu.HOME_APPS -> {
@@ -4212,6 +5268,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                     SettingsSubmenu.WEATHER_SEARCH -> {
                         navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+                    }
+                    SettingsSubmenu.SPORTS_LEAGUES -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "sports_leagues_menu", forward = false)
+                    }
+                    SettingsSubmenu.DAY_NIGHT -> {
+                        navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "day_night_menu", forward = false)
+                    }
+                    SettingsSubmenu.TV_HEALTH -> {
+                        stopHealthMonitoring()
+                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_tv_health", forward = false)
                     }
                     SettingsSubmenu.AUDIO_PICKER -> {
                         navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "ambient_music_custom", forward = false)
@@ -4250,6 +5316,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (welcomePlaying) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                welcomePlaying = false
+                b.welcomeOverlay.cancelAndHide()
+            }
+            return true
+        }
         // Consomme les répétitions et le relâchement (ACTION_UP) de la touche ayant basculé le mode Fond pur
         val consumedKey = pureModeConsumedKeyCode
         if (consumedKey != null && event.keyCode == consumedKey) {
@@ -4285,6 +5358,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                 }
             }
+            if (currentScreen == Screen.SEARCH) {
+                if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                    closeSearchOverlay(restoreFocus = true)
+                    return true
+                }
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                    (b.searchView.searchInput.isFocused || b.searchView.btnSearchClear.isFocused) &&
+                    searchAdapter.itemCount > 0
+                ) {
+                    hideSoftKeyboard()
+                    b.searchView.searchResultsList.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                        ?: b.searchView.searchResultsList.getChildAt(0)?.requestFocus()
+                    return true
+                }
+            }
             if (currentScreen == Screen.IMPORT) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
@@ -4299,7 +5387,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 return true
             }
             if (currentScreen == Screen.HOME &&
-                (b.btnGear.isFocused || isDescendantOf(currentFocus, b.spotifyMiniBar)) &&
+                (b.btnGear.isFocused || b.btnSearch.isFocused || b.btnAmbientMode.isFocused ||
+                    b.sportsContainer.isFocused || isDescendantOf(currentFocus, b.spotifyMiniBar)) &&
                 event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             ) {
                 (lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()

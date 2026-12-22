@@ -1,5 +1,6 @@
 package com.oledtv.launcher
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +9,48 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Build
+import java.util.Locale
+
+/**
+ * Règles pures (testables hors Android) pour la recherche instantanée d'applications en mémoire.
+ */
+object AppSearchMath {
+
+    fun filterApps(
+        apps: List<LauncherConfig.InstalledApp>,
+        rawQuery: String,
+        maxResults: Int = 20
+    ): List<LauncherConfig.InstalledApp> {
+        val q = rawQuery.trim().lowercase(Locale.getDefault())
+        if (q.isEmpty()) {
+            return apps
+                .sortedWith(
+                    compareByDescending<LauncherConfig.InstalledApp> { it.matchedSpec != null }
+                        .thenBy { it.label.lowercase(Locale.getDefault()) }
+                )
+                .take(maxResults)
+        }
+        return apps.mapNotNull { app ->
+            val labelLower = app.label.lowercase(Locale.getDefault())
+            val specLower = app.matchedSpec?.label?.lowercase(Locale.getDefault())
+            val pkgLower = app.packageName.lowercase(Locale.getDefault())
+            val score = when {
+                labelLower == q || specLower == q -> 0
+                labelLower.startsWith(q) || (specLower?.startsWith(q) == true) -> 1
+                labelLower.contains(q) || (specLower?.contains(q) == true) -> 2
+                pkgLower.contains(q) -> 3
+                else -> return@mapNotNull null
+            }
+            score to app
+        }
+            .sortedWith(
+                compareBy<Pair<Int, LauncherConfig.InstalledApp>> { it.first }
+                    .thenBy { it.second.label.lowercase(Locale.getDefault()) }
+            )
+            .take(maxResults)
+            .map { it.second }
+    }
+}
 
 /**
  * Règles pures (testables hors Android) pour la gestion des applications épinglées
@@ -74,6 +117,12 @@ object AppRepository {
         val packageName: String?
     )
 
+    data class AppVisual(
+        val drawable: Drawable?,
+        val isBanner: Boolean,
+        val dominantColor: Int?
+    )
+
     @Suppress("DEPRECATION")
     private fun queryActivities(pm: PackageManager, intent: Intent): List<ResolveInfo> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -83,6 +132,10 @@ object AppRepository {
         }
     }
 
+    /**
+     * Charge uniquement les métadonnées légères (label, paquet, activité) sans décoder aucune bannière/icône
+     * afin de maintenir le Native Heap minimal au démarrage.
+     */
     fun loadInstalledApps(context: Context): List<LauncherConfig.InstalledApp> {
         val pm = context.packageManager
         val selfPkg = context.packageName
@@ -99,32 +152,56 @@ object AppRepository {
             val spec = LauncherConfig.ALL_KNOWN_APPS.firstOrNull { spec ->
                 pkg in spec.packages || spec.matchRegex.containsMatchIn("$label $pkg")
             }
-            val banner = runCatching {
-                ri.activityInfo.loadBanner(pm) ?: pm.getApplicationBanner(pkg)
-            }.getOrNull()
-            val icon = banner ?: runCatching { ri.loadIcon(pm) }.getOrNull()
-            val isBanner = banner != null || (
-                icon != null &&
-                    icon.intrinsicWidth > 0 &&
-                    icon.intrinsicHeight > 0 &&
-                    icon.intrinsicWidth >= (icon.intrinsicHeight * 1.35f)
-                )
-            val dominantColor = if (spec == null && !isBanner && icon != null) {
-                extractDominantColor(icon)
-            } else {
-                null
-            }
             byPackage[pkg] = LauncherConfig.InstalledApp(
                 label = label,
                 packageName = pkg,
                 matchedSpec = spec,
-                bannerOrIcon = icon,
-                isBanner = isBanner,
-                dominantColor = dominantColor
+                bannerOrIcon = null,
+                isBanner = false,
+                dominantColor = null,
+                activityName = ri.activityInfo?.name
             )
         }
 
         return byPackage.values.sortedBy { it.label.lowercase() }
+    }
+
+    /**
+     * Décode paresseusement la bannière ou l'icône d'une app tierce/système (hors thread UI).
+     */
+    fun loadAppVisual(
+        context: Context,
+        packageName: String,
+        activityName: String? = null,
+        computeDominantColor: Boolean = false
+    ): AppVisual {
+        val pm = context.packageManager
+        val component = activityName?.takeIf { it.isNotBlank() }?.let { ComponentName(packageName, it) }
+            ?: (pm.getLeanbackLaunchIntentForPackage(packageName) ?: pm.getLaunchIntentForPackage(packageName))?.component
+        val banner = runCatching {
+            (if (component != null) pm.getActivityBanner(component) else null)
+                ?: pm.getApplicationBanner(packageName)
+        }.getOrNull()
+        val icon = banner ?: runCatching {
+            (if (component != null) pm.getActivityIcon(component) else null)
+                ?: pm.getApplicationIcon(packageName)
+        }.getOrNull()
+        val isBanner = banner != null || (
+            icon != null &&
+                icon.intrinsicWidth > 0 &&
+                icon.intrinsicHeight > 0 &&
+                icon.intrinsicWidth >= (icon.intrinsicHeight * 1.35f)
+            )
+        val dominantColor = if (computeDominantColor && !isBanner && icon != null) {
+            extractDominantColor(icon)
+        } else {
+            null
+        }
+        return AppVisual(
+            drawable = icon,
+            isBanner = isBanner,
+            dominantColor = dominantColor
+        )
     }
 
     private fun extractDominantColor(drawable: Drawable): Int? = runCatching {

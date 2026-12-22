@@ -1,0 +1,496 @@
+package com.oledtv.launcher
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.util.AttributeSet
+import android.view.View
+import android.view.animation.LinearInterpolator
+import androidx.core.content.res.ResourcesCompat
+import kotlin.math.pow
+
+/**
+ * Vue native de l'animation de bienvenue v3.0 :
+ * - Logo validé : Variante A (Prisme / Écran stylisé minimal 16:10 ouvert en espace négatif)
+ * - Message validé : « Votre Smart TV, repensée pour la fluidité. »
+ * - Zéro allocation dans onDraw() : tous les Path, PathMeasure, Paint et Shaders sont pré-alloués.
+ * - Deux modes :
+ *     * FULL (3,60 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
+ *     * FALLBACK (500 ms) : fondu alpha propre sur logo statique + texte complet, zéro halo
+ */
+class WelcomeOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : View(context, attrs, defStyleAttr) {
+
+    companion object {
+        private const val FULL_DURATION_MS = 3600L
+        private const val FALLBACK_DURATION_MS = 1400L
+
+        private const val MSG_LEAD = "Votre Smart TV,"
+        private const val MSG_STRONG = "repensée pour la fluidité."
+        private const val MSG_SUB = "OLED TV LAUNCHER  ·  V3.0"
+    }
+
+    private var animator: ValueAnimator? = null
+    private var elapsedSec: Float = 0f
+    private var isFallbackMode: Boolean = false
+    private var geometryReady: Boolean = false
+    private var onFinishedCallback: (() -> Unit)? = null
+
+    // Géométrie pré-allouée (Variante A — coordonnée source 220×220)
+    private val pathTopLeft = Path()
+    private val pathBottomRight = Path()
+    private val pathDiagonal = Path()
+    private val pathStand = Path()
+    private val pathFacet = Path()
+    private val scratchPath = Path()
+
+    private val measureTopLeft = PathMeasure()
+    private val measureBottomRight = PathMeasure()
+    private val measureDiagonal = PathMeasure()
+    private val measureStand = PathMeasure()
+
+    private var lenTopLeft = 0f
+    private var lenBottomRight = 0f
+    private var lenDiagonal = 0f
+    private var lenStand = 0f
+
+    private var logoCenterX = 0f
+    private var logoCenterY = 0f
+    private var logoScale = 1f
+    private var sparkX = 0f
+    private var sparkY = 0f
+    private var sparkRadius = 4.5f
+    private var msgBaselineY = 0f
+    private var subBaselineY = 0f
+    private var totalMsgWidth = 0f
+    private var leadWidth = 0f
+    private var msgGapPx = 0f
+
+    private val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val facetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokeTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val strokeBottomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xFFF4F5F7.toInt()
+    }
+    private val strokeDiagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = 0xFF93C5FD.toInt()
+    }
+    private val strokeStandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = 0xB8F4F5F7.toInt()
+    }
+    private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+
+    private val leadTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFCFD5E2.toInt()
+        textAlign = Paint.Align.LEFT
+    }
+    private val strongTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.LEFT
+    }
+    private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x57F4F5F7
+        textAlign = Paint.Align.CENTER
+        letterSpacing = 0.24f
+    }
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        isClickable = true
+        isFocusable = false
+        val lightFace = runCatching { ResourcesCompat.getFont(context, R.font.manrope_light) }.getOrNull()
+        val semiFace = runCatching { ResourcesCompat.getFont(context, R.font.manrope_semibold) }.getOrNull()
+        leadTextPaint.typeface = lightFace ?: Typeface.create("sans-serif-light", Typeface.NORMAL)
+        strongTextPaint.typeface = semiFace ?: Typeface.create("sans-serif", Typeface.BOLD)
+        subTextPaint.typeface = semiFace ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        geometryReady = false
+        if (w > 0 && h > 0 && visibility == VISIBLE) {
+            prepareGeometry(w, h)
+        }
+    }
+
+    private fun prepareGeometry(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        geometryReady = true
+
+        val s = (minOf(w / 1920f, h / 1080f)).coerceAtLeast(0.35f)
+        val logoSize = 224f * s
+        logoScale = logoSize / 220f
+        logoCenterX = w * 0.5f
+        logoCenterY = h * 0.43f
+
+        val ox = logoCenterX - logoSize * 0.5f
+        val oy = logoCenterY - logoSize * 0.5f
+        fun px(x: Float) = ox + x * logoScale
+        fun py(y: Float) = oy + y * logoScale
+
+        // 1. Demi-cadre supérieur-gauche (M 146 52 H 50 C 37.8 52 28 61.8 28 74 V 136 C 28 148.2 37.8 158 50 158 H 72)
+        pathTopLeft.reset()
+        pathTopLeft.moveTo(px(146f), py(52f))
+        pathTopLeft.lineTo(px(50f), py(52f))
+        pathTopLeft.cubicTo(px(37.8f), py(52f), px(28f), py(61.8f), px(28f), py(74f))
+        pathTopLeft.lineTo(px(28f), py(136f))
+        pathTopLeft.cubicTo(px(28f), py(148.2f), px(37.8f), py(158f), px(50f), py(158f))
+        pathTopLeft.lineTo(px(72f), py(158f))
+        measureTopLeft.setPath(pathTopLeft, false)
+        lenTopLeft = measureTopLeft.length
+
+        // 2. Demi-cadre inférieur-droit (M 74 158 H 170 C 182.2 158 192 148.2 192 136 V 74 C 192 61.8 182.2 52 170 52 H 164)
+        pathBottomRight.reset()
+        pathBottomRight.moveTo(px(74f), py(158f))
+        pathBottomRight.lineTo(px(170f), py(158f))
+        pathBottomRight.cubicTo(px(182.2f), py(158f), px(192f), py(148.2f), px(192f), py(136f))
+        pathBottomRight.lineTo(px(192f), py(74f))
+        pathBottomRight.cubicTo(px(192f), py(61.8f), px(182.2f), py(52f), px(170f), py(52f))
+        pathBottomRight.lineTo(px(164f), py(52f))
+        measureBottomRight.setPath(pathBottomRight, false)
+        lenBottomRight = measureBottomRight.length
+
+        // 3. Coupe prismatique diagonale (M 68 140 L 146 66)
+        pathDiagonal.reset()
+        pathDiagonal.moveTo(px(68f), py(140f))
+        pathDiagonal.lineTo(px(146f), py(66f))
+        measureDiagonal.setPath(pathDiagonal, false)
+        lenDiagonal = measureDiagonal.length
+
+        // 4. Socle minimaliste (M 80 178 H 140)
+        pathStand.reset()
+        pathStand.moveTo(px(80f), py(178f))
+        pathStand.lineTo(px(140f), py(178f))
+        measureStand.setPath(pathStand, false)
+        lenStand = measureStand.length
+
+        // 5. Facette prismatique interne
+        pathFacet.reset()
+        pathFacet.moveTo(px(48f), py(146f))
+        pathFacet.lineTo(px(138f), py(60f))
+        pathFacet.lineTo(px(174f), py(60f))
+        pathFacet.lineTo(px(174f), py(146f))
+        pathFacet.close()
+
+        sparkX = px(146f)
+        sparkY = py(66f)
+        sparkRadius = 4.5f * logoScale
+
+        strokeTopPaint.strokeWidth = 8.5f * logoScale
+        strokeBottomPaint.strokeWidth = 8.5f * logoScale
+        strokeDiagPaint.strokeWidth = 4.5f * logoScale
+        strokeStandPaint.strokeWidth = 6.0f * logoScale
+
+        strokeTopPaint.shader = LinearGradient(
+            px(28f), py(48f), px(192f), py(162f),
+            intArrayOf(Color.WHITE, 0xFFE5ECFF.toInt(), 0xFF93C5FD.toInt()),
+            floatArrayOf(0f, 0.65f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        facetPaint.shader = LinearGradient(
+            px(60f), py(54f), px(174f), py(156f),
+            Color.argb(36, 255, 255, 255),
+            Color.argb(5, 147, 197, 253),
+            Shader.TileMode.CLAMP
+        )
+
+        backdropPaint.shader = RadialGradient(
+            logoCenterX, logoCenterY, maxOf(w, h) * 0.44f,
+            intArrayOf(
+                Color.argb(72, 44, 54, 128),
+                Color.argb(34, 16, 18, 44),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        auraPaint.shader = RadialGradient(
+            logoCenterX, logoCenterY, logoSize * 0.95f,
+            intArrayOf(
+                Color.argb(62, 147, 197, 253),
+                Color.argb(30, 91, 124, 250),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.40f, 1f),
+            Shader.TileMode.CLAMP
+        )
+
+        val msgSize = 54f * s
+        leadTextPaint.textSize = msgSize
+        strongTextPaint.textSize = msgSize
+        subTextPaint.textSize = 18f * s
+
+        leadWidth = leadTextPaint.measureText(MSG_LEAD)
+        msgGapPx = 16f * s
+        val strongWidth = strongTextPaint.measureText(MSG_STRONG)
+        totalMsgWidth = leadWidth + msgGapPx + strongWidth
+
+        msgBaselineY = logoCenterY + logoSize * 0.5f + 98f * s
+        subBaselineY = msgBaselineY + 52f * s
+    }
+
+    fun play(decision: WelcomeAnimDecision, onFinished: () -> Unit) {
+        cancelAnimationOnly()
+        if (decision == WelcomeAnimDecision.SKIP) {
+            visibility = GONE
+            onFinished()
+            return
+        }
+        isFallbackMode = decision == WelcomeAnimDecision.FALLBACK
+        onFinishedCallback = onFinished
+        elapsedSec = 0f
+        alpha = 1f
+        visibility = VISIBLE
+        if (!geometryReady && width > 0 && height > 0) {
+            prepareGeometry(width, height)
+        }
+
+        val totalMs = if (isFallbackMode) FALLBACK_DURATION_MS else FULL_DURATION_MS
+        animator = ValueAnimator.ofFloat(0f, totalMs / 1000f).apply {
+            duration = totalMs
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim ->
+                elapsedSec = anim.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!cancelled) {
+                        visibility = GONE
+                        releaseNativeResources()
+                        val cb = onFinishedCallback
+                        onFinishedCallback = null
+                        cb?.invoke()
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    fun cancelAndHide() {
+        cancelAnimationOnly()
+        visibility = GONE
+        releaseNativeResources()
+        val cb = onFinishedCallback
+        onFinishedCallback = null
+        cb?.invoke()
+    }
+
+    /** Libère immédiatement les shaders Skia et Path natifs quand l'overlay est masqué. */
+    fun releaseNativeResources() {
+        geometryReady = false
+        backdropPaint.shader = null
+        auraPaint.shader = null
+        facetPaint.shader = null
+        strokeTopPaint.shader = null
+        pathTopLeft.reset()
+        pathBottomRight.reset()
+        pathDiagonal.reset()
+        pathStand.reset()
+        pathFacet.reset()
+        scratchPath.reset()
+        measureTopLeft.setPath(null, false)
+        measureBottomRight.setPath(null, false)
+        measureDiagonal.setPath(null, false)
+        measureStand.setPath(null, false)
+    }
+
+    private fun cancelAnimationOnly() {
+        animator?.cancel()
+        animator = null
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelAnimationOnly()
+        releaseNativeResources()
+        onFinishedCallback = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (width <= 0 || height <= 0) return
+        if (!geometryReady) {
+            prepareGeometry(width, height)
+        }
+
+        val t = elapsedSec
+        if (isFallbackMode) {
+            drawFallbackFrame(canvas, t)
+        } else {
+            drawFullFrame(canvas, t)
+        }
+    }
+
+    private fun drawFallbackFrame(canvas: Canvas, t: Float) {
+        val fadeIn = easeOut((t / 0.50f).coerceIn(0f, 1f))
+        val fadeOut = if (t > 1.12f) 1f - easeOut(((t - 1.12f) / 0.28f).coerceIn(0f, 1f)) else 1f
+        val a = (fadeIn * fadeOut).coerceIn(0f, 1f)
+        if (a <= 0.004f) return
+
+        val alphaInt = (a * 255f).toInt()
+        facetPaint.alpha = alphaInt
+        canvas.drawPath(pathFacet, facetPaint)
+
+        strokeTopPaint.alpha = alphaInt
+        canvas.drawPath(pathTopLeft, strokeTopPaint)
+        strokeBottomPaint.alpha = alphaInt
+        canvas.drawPath(pathBottomRight, strokeBottomPaint)
+        strokeDiagPaint.alpha = alphaInt
+        canvas.drawPath(pathDiagonal, strokeDiagPaint)
+        strokeStandPaint.alpha = (a * 184f).toInt()
+        canvas.drawPath(pathStand, strokeStandPaint)
+
+        val startX = (width - totalMsgWidth) * 0.5f
+        leadTextPaint.alpha = alphaInt
+        strongTextPaint.alpha = alphaInt
+        subTextPaint.alpha = (a * 87f).toInt()
+        canvas.drawText(MSG_LEAD, startX, msgBaselineY, leadTextPaint)
+        canvas.drawText(MSG_STRONG, startX + leadWidth + msgGapPx, msgBaselineY, strongTextPaint)
+        canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY, subTextPaint)
+    }
+
+    private fun drawFullFrame(canvas: Canvas, t: Float) {
+        val exitAlpha = if (t > 3.16f) 1f - easeInOut(((t - 3.16f) / 0.44f).coerceIn(0f, 1f)) else 1f
+        if (exitAlpha <= 0.004f) return
+
+        // 1. Souffle de fond OLED + halo (s'éteint proprement à 0 dès 3,0 s -> #000000)
+        val backdropA = bellEnvelope(t, 0f, 0.90f, 2.95f) * exitAlpha
+        if (backdropA > 0.004f) {
+            backdropPaint.alpha = (backdropA * 255f).toInt()
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdropPaint)
+        }
+        val auraA = bellEnvelope(t, 0.14f, 1.05f, 2.92f) * exitAlpha
+        if (auraA > 0.004f) {
+            auraPaint.alpha = (auraA * 255f).toInt()
+            canvas.drawCircle(logoCenterX, logoCenterY, logoScale * 210f, auraPaint)
+        }
+
+        // 2. Logo Variante A (léger settle scale 0.94 -> 1.00 + tracé progressif cadencé)
+        val logoEnter = easeOutExpo(((t - 0.08f) / 0.85f).coerceIn(0f, 1f))
+        val curLogoScale = 0.94f + 0.06f * logoEnter
+        val exitShiftY = if (t > 3.16f) -18f * logoScale * (1f - exitAlpha) else 0f
+
+        canvas.save()
+        canvas.translate(0f, exitShiftY)
+        canvas.scale(curLogoScale, curLogoScale, logoCenterX, logoCenterY)
+
+        val facetA = easeOut(((t - 0.74f) / 0.80f).coerceIn(0f, 1f)) * exitAlpha
+        if (facetA > 0.004f) {
+            facetPaint.alpha = (facetA * 255f).toInt()
+            canvas.drawPath(pathFacet, facetPaint)
+        }
+
+        drawSegment(canvas, measureTopLeft, lenTopLeft, easeOutExpo(((t - 0.12f) / 0.92f).coerceIn(0f, 1f)), strokeTopPaint, exitAlpha)
+        drawSegment(canvas, measureBottomRight, lenBottomRight, easeOutExpo(((t - 0.28f) / 0.84f).coerceIn(0f, 1f)), strokeBottomPaint, exitAlpha)
+        drawSegment(canvas, measureDiagonal, lenDiagonal, easeOutExpo(((t - 0.46f) / 0.72f).coerceIn(0f, 1f)), strokeDiagPaint, exitAlpha)
+        drawSegment(canvas, measureStand, lenStand, easeOutExpo(((t - 0.62f) / 0.62f).coerceIn(0f, 1f)), strokeStandPaint, exitAlpha * 0.72f)
+
+        val sparkA = bellEnvelope(t, 0.78f, 1.20f, 2.28f) * exitAlpha
+        if (sparkA > 0.004f) {
+            sparkPaint.alpha = (sparkA * 230f).toInt()
+            canvas.drawCircle(sparkX, sparkY, sparkRadius, sparkPaint)
+        }
+        canvas.restore()
+
+        // 3. Message 1 : « Votre Smart TV, » + « repensée pour la fluidité. »
+        val startX = (width - totalMsgWidth) * 0.5f
+        val riseDist = 14f * logoScale
+
+        val leadP = easeOutExpo(((t - 1.18f) / 0.56f).coerceIn(0f, 1f))
+        if (leadP > 0.004f) {
+            leadTextPaint.alpha = (leadP * exitAlpha * 255f).toInt()
+            canvas.drawText(MSG_LEAD, startX, msgBaselineY + riseDist * (1f - leadP) + exitShiftY, leadTextPaint)
+        }
+
+        val strongP = easeOutExpo(((t - 1.54f) / 0.54f).coerceIn(0f, 1f))
+        if (strongP > 0.004f) {
+            strongTextPaint.alpha = (strongP * exitAlpha * 255f).toInt()
+            canvas.drawText(
+                MSG_STRONG,
+                startX + leadWidth + msgGapPx,
+                msgBaselineY + riseDist * (1f - strongP) + exitShiftY,
+                strongTextPaint
+            )
+        }
+
+        val subP = easeOut(((t - 2.18f) / 0.48f).coerceIn(0f, 1f))
+        if (subP > 0.004f) {
+            subTextPaint.alpha = (subP * exitAlpha * 87f).toInt()
+            canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY + (8f * logoScale) * (1f - subP) + exitShiftY, subTextPaint)
+        }
+    }
+
+    private fun drawSegment(
+        canvas: Canvas,
+        measure: PathMeasure,
+        totalLen: Float,
+        progress: Float,
+        paint: Paint,
+        alphaFactor: Float
+    ) {
+        if (progress <= 0.001f || totalLen <= 0f || alphaFactor <= 0.004f) return
+        scratchPath.reset()
+        measure.getSegment(0f, totalLen * progress, scratchPath, true)
+        paint.alpha = (alphaFactor * 255f).toInt().coerceIn(0, 255)
+        canvas.drawPath(scratchPath, paint)
+    }
+
+    private fun easeOutExpo(x: Float): Float {
+        if (x <= 0f) return 0f
+        if (x >= 1f) return 1f
+        return 1f - (1f - x).pow(3.4f)
+    }
+
+    private fun easeOut(x: Float): Float {
+        val u = x.coerceIn(0f, 1f)
+        return 1f - (1f - u) * (1f - u)
+    }
+
+    private fun easeInOut(x: Float): Float {
+        val u = x.coerceIn(0f, 1f)
+        return u * u * (3f - 2f * u)
+    }
+
+    private fun bellEnvelope(t: Float, start: Float, peak: Float, end: Float): Float {
+        if (t <= start || t >= end) return 0f
+        return if (t <= peak) {
+            easeOut((t - start) / (peak - start))
+        } else {
+            1f - easeInOut((t - peak) / (end - peak))
+        }
+    }
+}

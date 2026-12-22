@@ -210,12 +210,80 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <!-- Météo en pilule verre dépoli adaptative en haut à droite (à gauche de l'engrenage) -->
+            <!-- Widget Sports compact (remplace l'orientation météo par défaut, cliquable pour parcourir les ligues) -->
+            <LinearLayout
+                android:id="@+id/sportsContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:clickable="true"
+                android:contentDescription="@string/sports_widget_desc"
+                android:elevation="4dp"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:nextFocusDown="@+id/appsRow"
+                android:nextFocusRight="@+id/btnSearch"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/sportsLeagueBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="9dp"
+                    android:fontFamily="@font/manrope_bold"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="0.08"
+                    android:paddingStart="7dp"
+                    android:paddingTop="3dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="3dp"
+                    android:text="UCL"
+                    android:textColor="#93C5FD"
+                    android:textSize="10.5sp" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/sportsHeadline"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="@font/manrope_bold"
+                        android:includeFontPadding="false"
+                        android:maxWidth="170dp"
+                        android:singleLine="true"
+                        android:textColor="#F4F5F7"
+                        android:textSize="14sp" />
+
+                    <TextView
+                        android:id="@+id/sportsSubtitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:fontFamily="@font/manrope_medium"
+                        android:includeFontPadding="false"
+                        android:maxWidth="170dp"
+                        android:singleLine="true"
+                        android:textColor="#99F4F5F7"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Météo en pilule verre dépoli adaptative en haut à droite (optionnelle en v3.0) -->
             <LinearLayout
                 android:id="@+id/weatherContainer"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="14dp"
+                android:layout_marginEnd="10dp"
                 android:elevation="4dp"
                 android:gravity="end"
                 android:orientation="vertical"
@@ -269,6 +337,40 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
+            <!-- Raccourci Recherche (vocale ou clavier) -->
+            <ImageButton
+                android:id="@+id/btnSearch"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_gear_selector"
+                android:contentDescription="@string/header_search"
+                android:focusable="true"
+                android:nextFocusDown="@+id/appsRow"
+                android:nextFocusLeft="@+id/sportsContainer"
+                android:nextFocusRight="@+id/btnAmbientMode"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_search" />
+
+            <!-- Mode Soirée / Ambiance (un clic -> scène OLED calme + audio) -->
+            <ImageButton
+                android:id="@+id/btnAmbientMode"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_gear_selector"
+                android:contentDescription="@string/header_ambient_mode"
+                android:focusable="true"
+                android:nextFocusDown="@+id/appsRow"
+                android:nextFocusLeft="@+id/btnSearch"
+                android:nextFocusRight="@+id/btnGear"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_ambient_moon" />
+
             <!-- Engrenage Paramètres en haut à droite -->
             <ImageButton
                 android:id="@+id/btnGear"
@@ -279,6 +381,7 @@
                 android:contentDescription="@string/settings_title"
                 android:focusable="true"
                 android:nextFocusDown="@+id/appsRow"
+                android:nextFocusLeft="@+id/btnAmbientMode"
                 android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_gear" />
@@ -391,6 +494,10 @@
         layout="@layout/view_drawer" />
 
     <include
+        android:id="@+id/searchView"
+        layout="@layout/view_search_overlay" />
+
+    <include
         android:id="@+id/settingsView"
         layout="@layout/view_settings" />
 
@@ -429,5 +536,12 @@
         android:paddingBottom="11dp"
         android:textColor="#F4F5F7"
         android:textSize="14sp"
+        android:visibility="gone" />
+
+    <!-- Animation de bienvenue adaptative v3.0 (Variante A + Message 1) -->
+    <com.oledtv.launcher.WelcomeOverlayView
+        android:id="@+id/welcomeOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
         android:visibility="gone" />
 </FrameLayout>

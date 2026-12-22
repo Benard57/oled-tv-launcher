@@ -92,7 +92,14 @@ class OledProtectionTest {
         assertEquals(4, SlideshowMath.calculateInSampleSize(7680, 4320, 1920, 1080))
         assertEquals(1, SlideshowMath.calculateInSampleSize(0, 0, 1920, 1080))
 
-        assertTrue(SlideshowMath.shouldUseHighBitDepth(true))
+        // Plafonnement 1080p + RGB_565 sur toutes les éditions (optimisation Native Heap)
+        assertEquals(1920 to 1080, SlideshowMath.capTargetDimensions(3840, 2160))
+        assertEquals(1280 to 720, SlideshowMath.capTargetDimensions(1280, 720))
+        assertEquals(1920 to 1080, SlideshowMath.computeCappedDimensions(3840, 2160))
+        assertEquals(1920 to 1080, SlideshowMath.computeCappedDimensions(2560, 1440))
+        assertEquals(1280 to 720, SlideshowMath.computeCappedDimensions(1280, 720))
+        assertEquals(1440 to 1080, SlideshowMath.computeCappedDimensions(4000, 3000))
+        assertFalse(SlideshowMath.shouldUseHighBitDepth(true))
         assertFalse(SlideshowMath.shouldUseHighBitDepth(false))
     }
 

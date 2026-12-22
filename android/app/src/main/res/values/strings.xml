@@ -17,4 +17,11 @@
     <string name="spotify_open_app">Ouvrir Spotify TV</string>
     <string name="spotify_play_pause">Lecture ou pause Spotify</string>
     <string name="spotify_next_track">Piste suivante Spotify</string>
+    <string name="header_search">Rechercher une application</string>
+    <string name="header_ambient_mode">Mode Soirée / Ambiance</string>
+    <string name="sports_widget_desc">Prochains matchs et résultats</string>
+    <string name="search_hint">Rechercher une application…</string>
+    <string name="search_clear">Effacer</string>
+    <string name="search_empty">Aucune application trouvée</string>
+    <string name="search_action_open">Ouvrir ↵</string>
 </resources>
