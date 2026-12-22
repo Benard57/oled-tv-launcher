@@ -480,27 +480,27 @@ class LauncherPrefs(context: Context) {
         }
 
     var cachedPerfFingerprint: String
-        get() = prefs.getString("perf_fingerprint_v3", "") ?: ""
+        get() = prefs.getString("perf_fingerprint_v3_1", "") ?: ""
         set(value) {
-            prefs.edit().putString("perf_fingerprint_v3", value).apply()
+            prefs.edit().putString("perf_fingerprint_v3_1", value).apply()
         }
 
     var cachedPerfScore: Int
-        get() = prefs.getInt("perf_score_v3", -1)
+        get() = prefs.getInt("perf_score_v3_1", -1)
         set(value) {
-            prefs.edit().putInt("perf_score_v3", value).apply()
+            prefs.edit().putInt("perf_score_v3_1", value).apply()
         }
 
     var cachedGlRenderer: String
-        get() = prefs.getString("perf_gl_renderer_v3", "") ?: ""
+        get() = prefs.getString("perf_gl_renderer_v3_1", "") ?: ""
         set(value) {
-            prefs.edit().putString("perf_gl_renderer_v3", value).apply()
+            prefs.edit().putString("perf_gl_renderer_v3_1", value).apply()
         }
 
     var cachedMedianFrameMs: Float
-        get() = prefs.getFloat("perf_median_frame_ms_v3", -1f)
+        get() = prefs.getFloat("perf_median_frame_ms_v3_1", -1f)
         set(value) {
-            prefs.edit().putFloat("perf_median_frame_ms_v3", value).apply()
+            prefs.edit().putFloat("perf_median_frame_ms_v3_1", value).apply()
         }
 
     var dayNightMode: String

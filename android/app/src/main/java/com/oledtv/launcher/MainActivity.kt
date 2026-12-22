@@ -26,6 +26,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
+import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -183,6 +184,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }.start()
     }
 
+    private val calmPerfCalibrateRunnable = Runnable {
+        if (activityResumed && !welcomePlaying && currentScreen == Screen.HOME) {
+            DevicePerfProbe.calibrateIfNeeded(applicationContext, prefs, executor)
+        }
+    }
+
     private val importTicker = object : Runnable {
         override fun run() {
             if (currentScreen != Screen.IMPORT || importBusy) return
@@ -295,8 +302,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             maybePlayWelcomeAnimation()
         }
 
-        DevicePerfProbe.calibrateIfNeeded(applicationContext, prefs, executor)
-
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 handleBack()
@@ -368,6 +373,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         super.onPause()
         activityResumed = false
         pureModeConsumedKeyCode = null
+        mainHandler.removeCallbacks(calmPerfCalibrateRunnable)
         stopHealthMonitoring()
         if (welcomePlaying) {
             welcomePlaying = false
@@ -980,34 +986,54 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
+    private fun scheduleCalmPerfCalibration(delayMs: Long = 1400L) {
+        mainHandler.removeCallbacks(calmPerfCalibrateRunnable)
+        mainHandler.postDelayed(calmPerfCalibrateRunnable, delayMs)
+    }
+
     private fun maybePlayWelcomeAnimation(forcedDecision: WelcomeAnimDecision? = null) {
+        val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
+        val source = if (forcedDecision != null) "replay" else "boot"
         if (forcedDecision == null) {
             when (prefs.welcomeAnimTrigger) {
                 LauncherPrefs.WELCOME_TRIGGER_OFF -> {
                     welcomePlaying = false
                     b.welcomeOverlay.visibility = View.GONE
+                    Log.i(
+                        "WelcomeAnim",
+                        "mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=trigger_off source=$source"
+                    )
+                    scheduleCalmPerfCalibration(2000L)
                     return
                 }
                 LauncherPrefs.WELCOME_TRIGGER_FIRST_LAUNCH -> {
                     if (prefs.welcomePlayedOnce) {
                         welcomePlaying = false
                         b.welcomeOverlay.visibility = View.GONE
+                        Log.i(
+                            "WelcomeAnim",
+                            "mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=already_played_once source=$source"
+                        )
+                        scheduleCalmPerfCalibration(2000L)
                         return
                     }
                 }
             }
         }
-        val decision = forcedDecision ?: run {
-            val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
-            DevicePerfScorer.resolveEffectiveDecision(
-                userMode = prefs.welcomeAnimMode,
-                autoResult = autoResult,
-                performanceMode = prefs.performanceMode
-            )
-        }
+        val decision = forcedDecision ?: DevicePerfScorer.resolveEffectiveDecision(
+            userMode = prefs.welcomeAnimMode,
+            autoResult = autoResult,
+            performanceMode = prefs.performanceMode
+        )
+        Log.i(
+            "WelcomeAnim",
+            "mode=${decision.name} score=${autoResult.score}/${autoResult.maxScore} " +
+                "reason=\"${autoResult.reason}\" source=$source userMode=${prefs.welcomeAnimMode} gpu=${autoResult.glRenderer}"
+        )
         if (decision == WelcomeAnimDecision.SKIP) {
             welcomePlaying = false
             b.welcomeOverlay.visibility = View.GONE
+            scheduleCalmPerfCalibration(2000L)
             return
         }
         prefs.welcomePlayedOnce = true
@@ -1016,6 +1042,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             welcomePlaying = false
             if (currentScreen == Screen.HOME) {
                 (lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()
+                scheduleCalmPerfCalibration(1400L)
             }
         }
     }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 27,
-  "versionName": "3.0.0",
-  "changelog": "Animation de bienvenue adaptative, widget Sports compact (7 championnats sans clé API), tableau de bord Santé TV, planificateur Jour/Nuit OLED, clonage complet de configuration par QR code, modale de recherche sombre OLED, Mode Soirée/Ambiance et optimisations Native Heap (~55 Mo PSS).",
+  "versionCode": 28,
+  "versionName": "3.0.1",
+  "changelog": "Correctif démarrage à froid de l'animation de bienvenue adaptative (décision immédiate sur signaux matériels + calibration calme post-accueil, trace logcat WelcomeAnim), durée étendue à ~4,90 s (toujours interruptible), optimisations Native Heap (~55 Mo PSS).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

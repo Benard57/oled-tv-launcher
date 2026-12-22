@@ -25,7 +25,7 @@ import kotlin.math.pow
  * - Message validé : « Votre Smart TV, repensée pour la fluidité. »
  * - Zéro allocation dans onDraw() : tous les Path, PathMeasure, Paint et Shaders sont pré-alloués.
  * - Deux modes :
- *     * FULL (3,60 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
+ *     * FULL (4,90 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
  *     * FALLBACK (500 ms) : fondu alpha propre sur logo statique + texte complet, zéro halo
  */
 class WelcomeOverlayView @JvmOverloads constructor(
@@ -35,8 +35,8 @@ class WelcomeOverlayView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     companion object {
-        private const val FULL_DURATION_MS = 3600L
-        private const val FALLBACK_DURATION_MS = 1400L
+        const val FULL_DURATION_MS = 4900L
+        const val FALLBACK_DURATION_MS = 1400L
 
         private const val MSG_LEAD = "Votre Smart TV,"
         private const val MSG_STRONG = "repensée pour la fluidité."
@@ -44,6 +44,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
     }
 
     private var animator: ValueAnimator? = null
+    private var pendingStartRunnable: Runnable? = null
     private var elapsedSec: Float = 0f
     private var isFallbackMode: Boolean = false
     private var geometryReady: Boolean = false
@@ -274,29 +275,46 @@ class WelcomeOverlayView @JvmOverloads constructor(
         }
 
         val totalMs = if (isFallbackMode) FALLBACK_DURATION_MS else FULL_DURATION_MS
-        animator = ValueAnimator.ofFloat(0f, totalMs / 1000f).apply {
-            duration = totalMs
-            interpolator = LinearInterpolator()
-            addUpdateListener { anim ->
-                elapsedSec = anim.animatedValue as Float
-                invalidate()
+        invalidate()
+
+        // Attend que la vue soit réellement mesurée/affichée (évite de consommer les premières frames pendant le boot à froid)
+        val startRunnable = Runnable {
+            pendingStartRunnable = null
+            if (visibility != VISIBLE) return@Runnable
+            if (!geometryReady && width > 0 && height > 0) {
+                prepareGeometry(width, height)
             }
-            addListener(object : AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) {
-                    cancelled = true
+            elapsedSec = 0f
+            animator = ValueAnimator.ofFloat(0f, totalMs / 1000f).apply {
+                duration = totalMs
+                interpolator = LinearInterpolator()
+                addUpdateListener { anim ->
+                    elapsedSec = anim.animatedValue as Float
+                    invalidate()
                 }
-                override fun onAnimationEnd(animation: Animator) {
-                    if (!cancelled) {
-                        visibility = GONE
-                        releaseNativeResources()
-                        val cb = onFinishedCallback
-                        onFinishedCallback = null
-                        cb?.invoke()
+                addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
                     }
-                }
-            })
-            start()
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (!cancelled) {
+                            visibility = GONE
+                            releaseNativeResources()
+                            val cb = onFinishedCallback
+                            onFinishedCallback = null
+                            cb?.invoke()
+                        }
+                    }
+                })
+                start()
+            }
+        }
+        pendingStartRunnable = startRunnable
+        if (isLaidOut && width > 0 && height > 0) {
+            post(startRunnable)
+        } else {
+            postDelayed(startRunnable, 80L)
         }
     }
 
@@ -329,6 +347,8 @@ class WelcomeOverlayView @JvmOverloads constructor(
     }
 
     private fun cancelAnimationOnly() {
+        pendingStartRunnable?.let { removeCallbacks(it) }
+        pendingStartRunnable = null
         animator?.cancel()
         animator = null
     }
@@ -384,59 +404,59 @@ class WelcomeOverlayView @JvmOverloads constructor(
     }
 
     private fun drawFullFrame(canvas: Canvas, t: Float) {
-        val exitAlpha = if (t > 3.16f) 1f - easeInOut(((t - 3.16f) / 0.44f).coerceIn(0f, 1f)) else 1f
+        val exitAlpha = if (t > 4.25f) 1f - easeInOut(((t - 4.25f) / 0.65f).coerceIn(0f, 1f)) else 1f
         if (exitAlpha <= 0.004f) return
 
-        // 1. Souffle de fond OLED + halo (s'éteint proprement à 0 dès 3,0 s -> #000000)
-        val backdropA = bellEnvelope(t, 0f, 0.90f, 2.95f) * exitAlpha
+        // 1. Souffle de fond OLED + halo (respire calmement puis s'éteint proprement vers #000000)
+        val backdropA = bellEnvelope(t, 0f, 1.25f, 4.15f) * exitAlpha
         if (backdropA > 0.004f) {
             backdropPaint.alpha = (backdropA * 255f).toInt()
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdropPaint)
         }
-        val auraA = bellEnvelope(t, 0.14f, 1.05f, 2.92f) * exitAlpha
+        val auraA = bellEnvelope(t, 0.18f, 1.45f, 4.10f) * exitAlpha
         if (auraA > 0.004f) {
             auraPaint.alpha = (auraA * 255f).toInt()
             canvas.drawCircle(logoCenterX, logoCenterY, logoScale * 210f, auraPaint)
         }
 
-        // 2. Logo Variante A (léger settle scale 0.94 -> 1.00 + tracé progressif cadencé)
-        val logoEnter = easeOutExpo(((t - 0.08f) / 0.85f).coerceIn(0f, 1f))
+        // 2. Logo Variante A (settle scale 0.94 -> 1.00 + tracé progressif cadencé sur ~1,65 s)
+        val logoEnter = easeOutExpo(((t - 0.10f) / 1.15f).coerceIn(0f, 1f))
         val curLogoScale = 0.94f + 0.06f * logoEnter
-        val exitShiftY = if (t > 3.16f) -18f * logoScale * (1f - exitAlpha) else 0f
+        val exitShiftY = if (t > 4.25f) -18f * logoScale * (1f - exitAlpha) else 0f
 
         canvas.save()
         canvas.translate(0f, exitShiftY)
         canvas.scale(curLogoScale, curLogoScale, logoCenterX, logoCenterY)
 
-        val facetA = easeOut(((t - 0.74f) / 0.80f).coerceIn(0f, 1f)) * exitAlpha
+        val facetA = easeOut(((t - 1.00f) / 1.05f).coerceIn(0f, 1f)) * exitAlpha
         if (facetA > 0.004f) {
             facetPaint.alpha = (facetA * 255f).toInt()
             canvas.drawPath(pathFacet, facetPaint)
         }
 
-        drawSegment(canvas, measureTopLeft, lenTopLeft, easeOutExpo(((t - 0.12f) / 0.92f).coerceIn(0f, 1f)), strokeTopPaint, exitAlpha)
-        drawSegment(canvas, measureBottomRight, lenBottomRight, easeOutExpo(((t - 0.28f) / 0.84f).coerceIn(0f, 1f)), strokeBottomPaint, exitAlpha)
-        drawSegment(canvas, measureDiagonal, lenDiagonal, easeOutExpo(((t - 0.46f) / 0.72f).coerceIn(0f, 1f)), strokeDiagPaint, exitAlpha)
-        drawSegment(canvas, measureStand, lenStand, easeOutExpo(((t - 0.62f) / 0.62f).coerceIn(0f, 1f)), strokeStandPaint, exitAlpha * 0.72f)
+        drawSegment(canvas, measureTopLeft, lenTopLeft, easeOutExpo(((t - 0.14f) / 1.20f).coerceIn(0f, 1f)), strokeTopPaint, exitAlpha)
+        drawSegment(canvas, measureBottomRight, lenBottomRight, easeOutExpo(((t - 0.36f) / 1.12f).coerceIn(0f, 1f)), strokeBottomPaint, exitAlpha)
+        drawSegment(canvas, measureDiagonal, lenDiagonal, easeOutExpo(((t - 0.62f) / 0.96f).coerceIn(0f, 1f)), strokeDiagPaint, exitAlpha)
+        drawSegment(canvas, measureStand, lenStand, easeOutExpo(((t - 0.84f) / 0.82f).coerceIn(0f, 1f)), strokeStandPaint, exitAlpha * 0.72f)
 
-        val sparkA = bellEnvelope(t, 0.78f, 1.20f, 2.28f) * exitAlpha
+        val sparkA = bellEnvelope(t, 1.05f, 1.62f, 3.05f) * exitAlpha
         if (sparkA > 0.004f) {
             sparkPaint.alpha = (sparkA * 230f).toInt()
             canvas.drawCircle(sparkX, sparkY, sparkRadius, sparkPaint)
         }
         canvas.restore()
 
-        // 3. Message 1 : « Votre Smart TV, » + « repensée pour la fluidité. »
+        // 3. Message 1 : « Votre Smart TV, » + « repensée pour la fluidité. » (maintenu lisible ~1,6 s)
         val startX = (width - totalMsgWidth) * 0.5f
         val riseDist = 14f * logoScale
 
-        val leadP = easeOutExpo(((t - 1.18f) / 0.56f).coerceIn(0f, 1f))
+        val leadP = easeOutExpo(((t - 1.55f) / 0.65f).coerceIn(0f, 1f))
         if (leadP > 0.004f) {
             leadTextPaint.alpha = (leadP * exitAlpha * 255f).toInt()
             canvas.drawText(MSG_LEAD, startX, msgBaselineY + riseDist * (1f - leadP) + exitShiftY, leadTextPaint)
         }
 
-        val strongP = easeOutExpo(((t - 1.54f) / 0.54f).coerceIn(0f, 1f))
+        val strongP = easeOutExpo(((t - 1.98f) / 0.64f).coerceIn(0f, 1f))
         if (strongP > 0.004f) {
             strongTextPaint.alpha = (strongP * exitAlpha * 255f).toInt()
             canvas.drawText(
@@ -447,7 +467,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
             )
         }
 
-        val subP = easeOut(((t - 2.18f) / 0.48f).coerceIn(0f, 1f))
+        val subP = easeOut(((t - 2.65f) / 0.55f).coerceIn(0f, 1f))
         if (subP > 0.004f) {
             subTextPaint.alpha = (subP * exitAlpha * 87f).toInt()
             canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY + (8f * logoScale) * (1f - subP) + exitShiftY, subTextPaint)

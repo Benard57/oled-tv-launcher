@@ -100,9 +100,16 @@ object DevicePerfScorer {
             else -> 0
         }
         score += if (signals.cpuCores >= 4) 2 else 0
-        score += scoreGlRenderer(signals.glRenderer)
+        val unprobedBoot = signals.glRenderer == null && signals.medianFrameMs == null
+        val gpuScore = if (signals.glRenderer == null) {
+            // Premier boot avant sonde EGL : neutre (+1) sur matériel moderne >= 2 Go / >= 4 cœurs
+            if (!signals.isLowRamDevice && signals.totalRamMb >= 2048L && signals.cpuCores >= 4) 1 else 0
+        } else {
+            scoreGlRenderer(signals.glRenderer)
+        }
+        score += gpuScore
         score += when {
-            signals.medianFrameMs == null -> 1 // neutre avant première sonde Choreographer
+            signals.medianFrameMs == null -> 1 // neutre avant première sonde Choreographer au repos
             signals.medianFrameMs <= 20f -> 2
             signals.medianFrameMs <= 28f -> 1
             else -> 0
@@ -124,10 +131,12 @@ object DevicePerfScorer {
             score >= 3 -> WelcomeAnimDecision.FALLBACK
             else -> WelcomeAnimDecision.SKIP
         }
-        val reason = when (decision) {
-            WelcomeAnimDecision.FULL -> "TV fluide (60 fps)"
-            WelcomeAnimDecision.FALLBACK -> "TV modeste (fondu 500 ms)"
-            WelcomeAnimDecision.SKIP -> "Matériel très modeste (accès direct)"
+        val reason = when {
+            unprobedBoot && decision == WelcomeAnimDecision.FULL ->
+                "Premier démarrage fluide (RAM >= 2 Go, >= 4 cœurs)"
+            decision == WelcomeAnimDecision.FULL -> "TV fluide (60 fps)"
+            decision == WelcomeAnimDecision.FALLBACK -> "TV modeste (fondu 500 ms)"
+            else -> "Matériel très modeste (accès direct)"
         }
         return DevicePerfResult(
             score = score,
@@ -201,8 +210,29 @@ object DevicePerfProbe {
         )
     }
 
-    fun evaluateNow(context: Context, prefs: LauncherPrefs): DevicePerfResult =
-        DevicePerfScorer.evaluate(collectInstantSignals(context, prefs))
+    fun evaluateNow(context: Context, prefs: LauncherPrefs): DevicePerfResult {
+        val signals = collectInstantSignals(context, prefs)
+        val evaluated = DevicePerfScorer.evaluate(signals)
+        // Si une note validée existe déjà en cache pour ce build (et qu'aucun veto global n'est actif),
+        // on s'assure de rester cohérent avec la dernière calibration au repos.
+        if (!signals.performanceMode &&
+            signals.systemAnimatorScale > 0f &&
+            !signals.isLowRamDevice &&
+            prefs.cachedPerfFingerprint == Build.FINGERPRINT &&
+            prefs.cachedPerfScore >= 0
+        ) {
+            val stableScore = maxOf(evaluated.score, prefs.cachedPerfScore).coerceIn(0, DevicePerfScorer.MAX_SCORE)
+            if (stableScore != evaluated.score) {
+                val dec = when {
+                    stableScore >= 6 -> WelcomeAnimDecision.FULL
+                    stableScore >= 3 -> WelcomeAnimDecision.FALLBACK
+                    else -> WelcomeAnimDecision.SKIP
+                }
+                return evaluated.copy(score = stableScore, decision = dec)
+            }
+        }
+        return evaluated
+    }
 
     /**
      * Lit GL_RENDERER via un minuscule contexte EGL pbuffer 1×1 (à exécuter sur un thread de fond, une seule fois par build).
@@ -252,7 +282,9 @@ object DevicePerfProbe {
     }
 
     /**
-     * Micro-sonde Choreographer sur 3 frames (<= 50 ms) sans allocation, puis mise en cache du score.
+     * Sonde calme Choreographer (à appeler uniquement APRÈS l'affichage de l'accueil, hors pic onCreate()).
+     * Échantillonne 5 frames en ignorant les pics isolés (> 100 ms), lit GL_RENDERER hors thread UI,
+     * puis enregistre la note validée dans SharedPreferences pour les prochains démarrages.
      */
     fun calibrateIfNeeded(
         context: Context,
@@ -260,30 +292,46 @@ object DevicePerfProbe {
         backgroundExecutor: java.util.concurrent.Executor,
         onUpdated: (DevicePerfResult) -> Unit = {}
     ) {
-        if (prefs.cachedPerfFingerprint == Build.FINGERPRINT && prefs.cachedPerfScore >= 0) {
+        if (prefs.cachedPerfFingerprint == Build.FINGERPRINT &&
+            prefs.cachedPerfScore >= 0 &&
+            prefs.cachedGlRenderer.isNotBlank()
+        ) {
             return
         }
-        val deltas = FloatArray(3)
+        val deltas = FloatArray(5)
         var count = 0
+        var skippedWarmup = false
         var prevNanos = 0L
         val choreographer = Choreographer.getInstance()
         val cb = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
+                if (!skippedWarmup) {
+                    skippedWarmup = true
+                    prevNanos = frameTimeNanos
+                    choreographer.postFrameCallback(this)
+                    return
+                }
                 if (prevNanos > 0L && count < deltas.size) {
-                    deltas[count++] = (frameTimeNanos - prevNanos) / 1_000_000f
+                    val deltaMs = (frameTimeNanos - prevNanos) / 1_000_000f
+                    if (deltaMs in 4f..100f) {
+                        deltas[count++] = deltaMs
+                    } else if (deltaMs > 100f) {
+                        // Évite de bloquer indéfiniment sur une TV très lente : plafonne après un pic
+                        deltas[count++] = 33.3f
+                    }
                 }
                 prevNanos = frameTimeNanos
                 if (count < deltas.size) {
                     choreographer.postFrameCallback(this)
                 } else {
                     deltas.sort()
-                    val medianMs = deltas[1]
+                    val medianMs = deltas[deltas.size / 2]
                     backgroundExecutor.execute {
                         val renderer = queryGlRendererOffThread() ?: Build.HARDWARE.orEmpty()
                         prefs.cachedGlRenderer = renderer
                         prefs.cachedMedianFrameMs = medianMs
                         prefs.cachedPerfFingerprint = Build.FINGERPRINT
-                        val result = evaluateNow(context, prefs)
+                        val result = DevicePerfScorer.evaluate(collectInstantSignals(context, prefs))
                         prefs.cachedPerfScore = result.score
                         onUpdated(result)
                     }
