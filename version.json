@@ -1,7 +1,7 @@
 {
-  "versionCode": 31,
-  "versionName": "3.0.4",
-  "changelog": "Correctif fond d'écran Diaporama / Aurore boréale (rechargement immédiat depuis Paramètres, protection anti-race et fallback décodage), relance de l'animation de bienvenue et réinitialisation des flocons au retour sur le launcher, et allègement de l'interface (suppression du widget Sports, du Planificateur Jour/Nuit et du Mode Soirée).",
+  "versionCode": 32,
+  "versionName": "3.1.0",
+  "changelog": "Animation de bienvenue jouée uniquement au démarrage à froid de la TV (plus relancée sur Home ou retour d'application, tout en conservant le reset des flocons de neige et le bouton Rejouer dans les Paramètres) et allongement du mode Fallback (scores GPU < 6) à 5,5 s pour laisser le temps de lire le slogan, toujours interruptible instantanément.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

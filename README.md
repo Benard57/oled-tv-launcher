@@ -17,7 +17,7 @@ Un écran d'accueil Android TV / Google TV léger (~2 Mo), sans publicité, sans
 ## Fonctionnalités
 
 - **Interface épurée au D-pad** : vos applications favorites, vos entrées HDMI-CEC (consoles, box TV, barre de son) et un tiroir complet, sans recommandations ni contenu sponsorisé.
-- **Animation de bienvenue adaptative *(v3.0)*** : intro vectorielle OLED (~8,8 s, 60 fps, interruptible instantanément) sur les TV compatibles, bascule automatique vers un fondu sobre (500 ms) ou démarrage direct sur les TV/box modestes, relancée au retour sur le launcher.
+- **Animation de bienvenue adaptative *(v3.1)*** : intro vectorielle OLED (~8,8 s, 60 fps, interruptible instantanément) sur les TV compatibles, bascule automatique vers un fondu léger (5,5 s) ou démarrage direct sur les TV/box modestes, jouée uniquement au démarrage à froid de la TV.
 - **Tableau de bord « Santé TV » *(v3.0)*** : suivi en direct dans les Paramètres de la RAM libre/totale, des FPS / frame-time de l'interface, du score GPU et de l'état des protections OLED actives.
 - **Export / Import complet par QR code *(v3.0)*** : portail web local (`NanoHTTPD`) pour envoyer des photos 4K, importer des musiques ou transférer toute sa configuration (apps épinglées, volume, source audio, thème) vers une autre TV en un scan. Le serveur s'arrête dès que la fenêtre est fermée.
 - **Recherche rapide dans le header *(v3.0)*** : **Modale de recherche sombre OLED** instantanée (filtrage en mémoire au D-pad/clavier sans rechargement d'icônes).

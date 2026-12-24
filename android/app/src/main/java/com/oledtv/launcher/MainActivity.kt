@@ -292,7 +292,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             openOnboarding()
         } else {
             setScreen(Screen.HOME)
-            maybePlayWelcomeAnimation()
+            if (!coldBootWelcomeConsumed) {
+                coldBootWelcomeConsumed = true
+                maybePlayWelcomeAnimation(triggerSource = "boot")
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -321,7 +324,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        val returningFromStop = wasStopped
+        wasStopped = false
         applySeasonalOverlay()
+        if (returningFromStop) {
+            b.seasonalOverlay.resetParticles()
+        }
         updateSeasonalOverlayActive()
         oledProtection.start()
         slideshowController.resume()
@@ -350,11 +358,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.TV_HEALTH) {
             startHealthMonitoring()
-        }
-        val returningFromStop = wasStopped
-        wasStopped = false
-        if (returningFromStop && currentScreen == Screen.HOME) {
-            maybePlayWelcomeAnimation(triggerSource = "resume")
         }
     }
 
@@ -970,7 +973,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     ) {
         val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
         val source = if (forcedDecision != null) "replay" else triggerSource
-        if (forcedDecision == null) {
+        if (forcedDecision == null && source != "replay") {
             when (prefs.welcomeAnimTrigger) {
                 LauncherPrefs.WELCOME_TRIGGER_OFF -> {
                     welcomePlaying = false
@@ -1011,9 +1014,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             b.welcomeOverlay.visibility = View.GONE
             scheduleCalmPerfCalibration(2000L)
             return
-        }
-        if (source == "resume") {
-            b.seasonalOverlay.resetParticles()
         }
         prefs.welcomePlayedOnce = true
         welcomePlaying = true
@@ -2875,7 +2875,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 LauncherPrefs.WELCOME_MODE_OFF -> WelcomeAnimDecision.FULL
                 else -> null
             }
-            b.root.post { maybePlayWelcomeAnimation(forced) }
+            b.root.post { maybePlayWelcomeAnimation(forced, triggerSource = "replay") }
         }
         bindRowFocus(replayWelcomeRow, "welcome_anim_replay", isAction = false)
         list.addView(replayWelcomeRow.root)
@@ -3056,7 +3056,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         testAnimRow.root.setOnClickListener {
             stopHealthMonitoring()
             setScreen(Screen.HOME)
-            b.root.post { maybePlayWelcomeAnimation() }
+            b.root.post { maybePlayWelcomeAnimation(triggerSource = "replay") }
         }
         bindRowFocus(testAnimRow, "health_test_anim", isAction = true)
         list.addView(testAnimRow.root)
@@ -5170,5 +5170,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.toastView.visibility = View.VISIBLE
         b.toastView.animate().alpha(1f).setDuration(160).start()
         mainHandler.postDelayed(toastHideRunnable, 3000L)
+    }
+
+    companion object {
+        // Garantit que l'animation de bienvenue ne se lance qu'au vrai démarrage à froid du processus.
+        private var coldBootWelcomeConsumed = false
     }
 }

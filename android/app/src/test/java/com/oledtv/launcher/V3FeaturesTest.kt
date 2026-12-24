@@ -116,6 +116,8 @@ class V3FeaturesTest {
         assertEquals(7, firstBoot.score)
         assertEquals(WelcomeAnimDecision.FULL, firstBoot.decision)
         assertTrue(WelcomeOverlayView.FULL_DURATION_MS in 8500L..9000L)
+        assertEquals(5500L, WelcomeOverlayView.FALLBACK_DURATION_MS)
+        assertTrue(WelcomeOverlayView.FALLBACK_DURATION_MS in 5000L..6000L)
     }
 
     // ---------- 2. FrameMetricsBuffer (Santé TV) ----------
@@ -148,7 +150,7 @@ class V3FeaturesTest {
             showWeatherWidget = true,
             welcomeAnimMode = LauncherPrefs.WELCOME_MODE_FALLBACK
         )
-        val encodedJson = ConfigBackupSerializer.toJson(v2Snap, appVersion = "3.0.3", includeOledFields = true)
+        val encodedJson = ConfigBackupSerializer.toJson(v2Snap, appVersion = "3.1.0", includeOledFields = true)
         val decoded = ConfigBackupSerializer.fromJson(encodedJson).getOrThrow()
         assertTrue(decoded.showWeatherWidget)
         assertEquals(LauncherPrefs.WELCOME_MODE_FALLBACK, decoded.welcomeAnimMode)

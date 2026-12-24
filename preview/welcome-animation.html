@@ -16,10 +16,10 @@
       * Une seule technique d'animation par logo (tracé progressif cadencé).
       * Propriétés composite-only (transform, opacity) + extinction complète
         du halo OLED vers #000000.
-      * Fallback statique 500 ms (mode TV modeste & prefers-reduced-motion).
+      * Fallback léger 5,50 s (mode TV modeste & prefers-reduced-motion).
   - Raccourcis clavier :
-      [Espace] / [R] : Rejouer l'animation complète (60 fps · 3,60 s)
-      [F]            : Mode TV modeste / fallback (fondu 500 ms)
+      [Espace] / [R] : Rejouer l'animation complète (60 fps · 8,80 s)
+      [F]            : Mode TV modeste / fallback (fondu léger 5,50 s)
       [1] [2] [3]    : Changer de variante de logo (A / B / C)
       [T]            : Basculer la transition finale vers l'aperçu accueil
       [P]            : Mode plein écran 16:9
@@ -440,7 +440,12 @@ html, body {
 }
 
 /* ============================================================================
-   KEYFRAMES — MODE TV MODESTE / FALLBACK (FONDU PROPRE 500 ms, ZÉRO HALO)
+   KEYFRAMES — MODE TV MODESTE / FALLBACK (FONDU LÉGER 5,50 s, ZÉRO HALO)
+   Timeline :
+     0.00–0.90s : Apparition douce du logo statique (zéro tracé)
+     0.45–1.45s : Apparition du slogan complet
+     1.45–4.55s : Maintien lisible (~3,1 s)
+     4.55–5.50s : Extinction progressive vers #000000 + transition accueil
    ============================================================================ */
 
 #stage.mode-fallback .oled-backdrop,
@@ -450,7 +455,7 @@ html, body {
 }
 
 #stage.mode-fallback .brand-svg.active {
-    opacity: 1;
+    opacity: 0;
     transform: none;
 }
 
@@ -464,27 +469,30 @@ html, body {
 
 #stage.mode-fallback .msg-part,
 #stage.mode-fallback .msg-sub {
-    opacity: 1;
+    opacity: 0;
     transform: none;
 }
 
 #stage.mode-fallback #welcome-layer {
-    opacity: 0;
+    opacity: 1;
     transform: translateY(-14px);
 }
 
-#stage.mode-fallback.playing #welcome-layer {
-    animation: fallbackFadeIn 0.50s ease-out 0s forwards;
+#stage.mode-fallback.playing .brand-svg.active {
+    animation: fallbackFadeIn 0.90s ease-out 0s forwards;
+}
+
+#stage.mode-fallback.playing .msg-part,
+#stage.mode-fallback.playing .msg-sub {
+    animation: fallbackFadeIn 1.00s ease-out 0.45s forwards;
 }
 
 #stage.mode-fallback.playing.with-handoff #welcome-layer {
-    animation:
-        fallbackFadeIn 0.50s ease-out 0s forwards,
-        fallbackFadeOut 0.28s ease-out 1.25s forwards;
+    animation: fallbackFadeOut 0.95s var(--ease-in-out) 4.55s forwards;
 }
 
 #stage.mode-fallback.playing.with-handoff #home-preview {
-    animation: fallbackHomeFade 0.30s ease-out 1.32s forwards;
+    animation: fallbackHomeFade 0.60s ease-out 4.90s forwards;
 }
 
 @keyframes fallbackFadeIn {
@@ -1228,19 +1236,19 @@ button.pill-btn.active {
                 <ul>
                     <li>Score final sur <code>9 pts</code> calculé par l'objet pur testable <code>DevicePerfScorer</code> (tests JUnit hors Android).</li>
                     <li>Mis en cache par <code>Build.FINGERPRINT</code> dans <code>SharedPreferences</code> pour éviter tout recalcul aux boots suivants.</li>
-                    <li>Exposé en direct dans <strong>Paramètres → Santé TV</strong> avec choix manuel possible : <em>Auto / Complète / Fallback 500 ms / Désactivée</em>.</li>
+                    <li>Exposé en direct dans <strong>Paramètres → Santé TV</strong> avec choix manuel possible : <em>Auto / Complète / Légère 5,5 s / Désactivée</em>.</li>
                 </ul>
             </div>
         </div>
 
         <div class="tier-row">
             <div class="tier-chip tier-full">
-                <strong>Score ≥ 6 / 9 → Animation complète (60 fps · 3,6 s)</strong>
+                <strong>Score ≥ 6 / 9 → Animation complète (60 fps · 8,8 s)</strong>
                 Tracé vectoriel pré-alloué (<code>PathMeasure</code>, zéro alloc dans <code>onDraw</code>) + propriétés composite (<code>alpha</code>, <code>translation</code>, <code>scale</code>), extinction propre du halo OLED.
             </div>
             <div class="tier-chip tier-fallback">
-                <strong>Score 3 – 5 / 9 → Mode TV modeste (Fallback 500 ms)</strong>
-                Simple fondu <code>alpha</code> de 500 ms sur le logo statique + texte complet sur noir pur <code>#000000</code>, zéro halo et zéro animation de tracé.
+                <strong>Score 3 – 5 / 9 → Mode TV modeste (Fallback 5,5 s)</strong>
+                Fondus <code>alpha</code> légers sur 5,5 s (logo statique puis slogan complet sur noir pur <code>#000000</code>), zéro halo et zéro tracé vectoriel, interruptible instantanément.
             </div>
             <div class="tier-chip tier-skip">
                 <strong>Score &lt; 3 / 9, Low-RAM ou Mode Perf → Accueil direct</strong>
@@ -1268,8 +1276,8 @@ button.pill-btn.active {
  * - Frame time    : <= 20 ms (+2), <= 28 ms (+1), > 28 ms (0)
  *
  * Résultat :
- * - score >= 6  -> WelcomeMode.FULL     (animation vectorielle 60 fps, 3,6 s)
- * - score 3..5  -> WelcomeMode.FALLBACK (fondu propre 500 ms sur logo + texte)
+ * - score >= 6  -> WelcomeMode.FULL     (animation vectorielle 60 fps, 8,8 s)
+ * - score 3..5  -> WelcomeMode.FALLBACK (fondu léger 5,5 s sur logo + texte)
  * - score <= 2  -> WelcomeMode.SKIP     (accueil direct, 0 ms)
  * ============================================================================
  */
@@ -1314,8 +1322,8 @@ button.pill-btn.active {
     ];
 
     const FULL_DURATION_MS = 8800;
-    const FALLBACK_DURATION_MS = 500;
-    const FALLBACK_HANDOFF_MS = 1620;
+    const FALLBACK_DURATION_MS = 5500;
+    const FALLBACK_HANDOFF_MS = 5500;
 
     let currentMode = "full";
     let currentLogo = "a";
@@ -1421,8 +1429,8 @@ button.pill-btn.active {
             totalDurationMs = withHandoff ? FALLBACK_HANDOFF_MS : FALLBACK_DURATION_MS;
             modeDot.classList.add("fallback");
             modeLabel.textContent = withHandoff
-                ? "Mode TV modeste (fallback) · fondu 500 ms + accueil"
-                : "Mode TV modeste (fallback) · fondu 500 ms";
+                ? "Mode TV modeste (fallback) · fondu léger 5,50 s + accueil"
+                : "Mode TV modeste (fallback) · fondu léger 5,50 s";
         } else {
             totalDurationMs = FULL_DURATION_MS;
             modeDot.classList.remove("fallback");

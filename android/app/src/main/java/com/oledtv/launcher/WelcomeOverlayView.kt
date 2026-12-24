@@ -27,7 +27,7 @@ import kotlin.math.sin
  * - Zéro allocation dans onDraw() : tous les Path, PathMeasure, Paint et Shaders sont pré-alloués.
  * - Deux modes :
  *     * FULL (8,80 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
- *     * FALLBACK (500 ms) : fondu alpha propre sur logo statique + texte complet, zéro halo
+ *     * FALLBACK (5,50 s) : fondu alpha léger sur logo statique + texte complet lisible, zéro halo
  */
 class WelcomeOverlayView @JvmOverloads constructor(
     context: Context,
@@ -37,7 +37,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
 
     companion object {
         const val FULL_DURATION_MS = 8800L
-        const val FALLBACK_DURATION_MS = 1400L
+        const val FALLBACK_DURATION_MS = 5500L
 
         private const val MSG_LEAD = "Votre Smart TV,"
         private const val MSG_STRONG = "repensée pour la fluidité."
@@ -377,31 +377,41 @@ class WelcomeOverlayView @JvmOverloads constructor(
     }
 
     private fun drawFallbackFrame(canvas: Canvas, t: Float) {
-        val fadeIn = easeOut((t / 0.50f).coerceIn(0f, 1f))
-        val fadeOut = if (t > 1.12f) 1f - easeOut(((t - 1.12f) / 0.28f).coerceIn(0f, 1f)) else 1f
-        val a = (fadeIn * fadeOut).coerceIn(0f, 1f)
-        if (a <= 0.004f) return
+        // Mode léger (score GPU < 6 · 5,50 s) : zéro halo, zéro tracé PathMeasure, uniquement des fondus alpha.
+        // 0,00–0,90 s : apparition douce du logo statique
+        // 0,45–1,45 s : apparition du slogan complet
+        // 1,45–4,55 s : maintien lisible (~3,1 s)
+        // 4,55–5,50 s : extinction progressive vers #000000
+        val fadeOut = if (t > 4.55f) 1f - easeInOut(((t - 4.55f) / 0.95f).coerceIn(0f, 1f)) else 1f
+        if (fadeOut <= 0.004f) return
 
-        val alphaInt = (a * 255f).toInt()
-        facetPaint.alpha = alphaInt
-        canvas.drawPath(pathFacet, facetPaint)
+        val logoAlpha = (easeOut((t / 0.90f).coerceIn(0f, 1f)) * fadeOut).coerceIn(0f, 1f)
+        if (logoAlpha > 0.004f) {
+            val logoAlphaInt = (logoAlpha * 255f).toInt()
+            facetPaint.alpha = logoAlphaInt
+            canvas.drawPath(pathFacet, facetPaint)
 
-        strokeTopPaint.alpha = alphaInt
-        canvas.drawPath(pathTopLeft, strokeTopPaint)
-        strokeBottomPaint.alpha = alphaInt
-        canvas.drawPath(pathBottomRight, strokeBottomPaint)
-        strokeDiagPaint.alpha = alphaInt
-        canvas.drawPath(pathDiagonal, strokeDiagPaint)
-        strokeStandPaint.alpha = (a * 184f).toInt()
-        canvas.drawPath(pathStand, strokeStandPaint)
+            strokeTopPaint.alpha = logoAlphaInt
+            canvas.drawPath(pathTopLeft, strokeTopPaint)
+            strokeBottomPaint.alpha = logoAlphaInt
+            canvas.drawPath(pathBottomRight, strokeBottomPaint)
+            strokeDiagPaint.alpha = logoAlphaInt
+            canvas.drawPath(pathDiagonal, strokeDiagPaint)
+            strokeStandPaint.alpha = (logoAlpha * 184f).toInt()
+            canvas.drawPath(pathStand, strokeStandPaint)
+        }
 
-        val startX = (width - totalMsgWidth) * 0.5f
-        leadTextPaint.alpha = alphaInt
-        strongTextPaint.alpha = alphaInt
-        subTextPaint.alpha = (a * 87f).toInt()
-        canvas.drawText(MSG_LEAD, startX, msgBaselineY, leadTextPaint)
-        canvas.drawText(MSG_STRONG, startX + leadWidth + msgGapPx, msgBaselineY, strongTextPaint)
-        canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY, subTextPaint)
+        val textAlpha = (easeOut(((t - 0.45f) / 1.00f).coerceIn(0f, 1f)) * fadeOut).coerceIn(0f, 1f)
+        if (textAlpha > 0.004f) {
+            val textAlphaInt = (textAlpha * 255f).toInt()
+            val startX = (width - totalMsgWidth) * 0.5f
+            leadTextPaint.alpha = textAlphaInt
+            strongTextPaint.alpha = textAlphaInt
+            subTextPaint.alpha = (textAlpha * 87f).toInt()
+            canvas.drawText(MSG_LEAD, startX, msgBaselineY, leadTextPaint)
+            canvas.drawText(MSG_STRONG, startX + leadWidth + msgGapPx, msgBaselineY, strongTextPaint)
+            canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY, subTextPaint)
+        }
     }
 
     private fun drawFullFrame(canvas: Canvas, t: Float) {
