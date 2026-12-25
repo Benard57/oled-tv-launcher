@@ -49,7 +49,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipChildren="false"
-        android:clipToPadding="false">
+        android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants">
 
         <!-- Barre supérieure (Horloge · Spotify optionnel · Météo · Paramètres) sans chevauchement -->
         <LinearLayout
@@ -59,6 +60,7 @@
             android:layout_gravity="top"
             android:clipChildren="false"
             android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
             android:gravity="top"
             android:orientation="horizontal"
             android:paddingStart="60dp"
@@ -203,7 +205,7 @@
                         android:focusable="true"
                         android:nextFocusDown="@+id/appsRow"
                         android:nextFocusLeft="@+id/btnSpotifyPlayPause"
-                        android:nextFocusRight="@+id/btnGear"
+                        android:nextFocusRight="@+id/btnSearch"
                         android:padding="6dp"
                         android:scaleType="fitCenter"
                         android:src="@drawable/ic_media_next" />
@@ -309,6 +311,7 @@
             android:layout_marginTop="175dp"
             android:clipChildren="false"
             android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
             android:orientation="vertical">
 
             <TextView
@@ -332,6 +335,8 @@
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:descendantFocusability="afterDescendants"
+                android:focusable="false"
+                android:focusableInTouchMode="false"
                 android:paddingStart="60dp"
                 android:paddingTop="5dp"
                 android:paddingEnd="60dp"
@@ -344,6 +349,8 @@
                     android:layout_height="wrap_content"
                     android:clipChildren="false"
                     android:clipToPadding="false"
+                    android:descendantFocusability="afterDescendants"
+                    android:focusable="false"
                     android:orientation="horizontal" />
             </HorizontalScrollView>
         </LinearLayout>
@@ -356,6 +363,7 @@
             android:layout_marginTop="345dp"
             android:clipChildren="false"
             android:clipToPadding="false"
+            android:descendantFocusability="afterDescendants"
             android:orientation="vertical">
 
             <TextView
@@ -379,6 +387,8 @@
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:descendantFocusability="afterDescendants"
+                android:focusable="false"
+                android:focusableInTouchMode="false"
                 android:paddingStart="60dp"
                 android:paddingTop="5dp"
                 android:paddingEnd="60dp"
@@ -391,6 +401,8 @@
                     android:layout_height="wrap_content"
                     android:clipChildren="false"
                     android:clipToPadding="false"
+                    android:descendantFocusability="afterDescendants"
+                    android:focusable="false"
                     android:orientation="horizontal" />
             </HorizontalScrollView>
         </LinearLayout>

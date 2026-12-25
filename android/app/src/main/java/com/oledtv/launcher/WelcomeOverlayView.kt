@@ -17,11 +17,12 @@ import android.util.AttributeSet
 import android.view.View
 import android.view.animation.LinearInterpolator
 import androidx.core.content.res.ResourcesCompat
+import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Vue native de l'animation de bienvenue v3.0 :
+ * Vue native de l'animation de bienvenue :
  * - Logo validé : Variante A (Prisme / Écran stylisé minimal 16:10 ouvert en espace négatif)
  * - Message validé : « Votre Smart TV, repensée pour la fluidité. »
  * - Zéro allocation dans onDraw() : tous les Path, PathMeasure, Paint et Shaders sont pré-alloués.
@@ -41,8 +42,18 @@ class WelcomeOverlayView @JvmOverloads constructor(
 
         private const val MSG_LEAD = "Votre Smart TV,"
         private const val MSG_STRONG = "repensée pour la fluidité."
-        private const val MSG_SUB = "OLED TV LAUNCHER  ·  V3.0"
+
+        fun formatSubtitle(versionName: String = BuildConfig.VERSION_NAME): String {
+            val clean = versionName.trim()
+            return if (clean.isEmpty()) {
+                "OLED TV LAUNCHER"
+            } else {
+                "OLED TV LAUNCHER  ·  V${clean.uppercase(Locale.ROOT)}"
+            }
+        }
     }
+
+    private val msgSub: String = formatSubtitle(BuildConfig.VERSION_NAME)
 
     private var animator: ValueAnimator? = null
     private var pendingStartRunnable: Runnable? = null
@@ -410,7 +421,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
             subTextPaint.alpha = (textAlpha * 87f).toInt()
             canvas.drawText(MSG_LEAD, startX, msgBaselineY, leadTextPaint)
             canvas.drawText(MSG_STRONG, startX + leadWidth + msgGapPx, msgBaselineY, strongTextPaint)
-            canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY, subTextPaint)
+            canvas.drawText(msgSub, width * 0.5f, subBaselineY, subTextPaint)
         }
     }
 
@@ -487,7 +498,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
         val subP = easeOut(((t - 4.30f) / 0.90f).coerceIn(0f, 1f))
         if (subP > 0.004f) {
             subTextPaint.alpha = (subP * exitAlpha * 87f).toInt()
-            canvas.drawText(MSG_SUB, width * 0.5f, subBaselineY + (8f * logoScale) * (1f - subP) + exitShiftY, subTextPaint)
+            canvas.drawText(msgSub, width * 0.5f, subBaselineY + (8f * logoScale) * (1f - subP) + exitShiftY, subTextPaint)
         }
     }
 

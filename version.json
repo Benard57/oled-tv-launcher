@@ -1,7 +1,7 @@
 {
-  "versionCode": 32,
-  "versionName": "3.1.0",
-  "changelog": "Animation de bienvenue jouée uniquement au démarrage à froid de la TV (plus relancée sur Home ou retour d'application, tout en conservant le reset des flocons de neige et le bouton Rejouer dans les Paramètres) et allongement du mode Fallback (scores GPU < 6) à 5,5 s pour laisser le temps de lire le slogan, toujours interruptible instantanément.",
+  "versionCode": 33,
+  "versionName": "3.1.1",
+  "changelog": "Correctif navigation D-pad : Flèche du bas depuis le header (Spotify, Recherche, Paramètres) ramène systématiquement le focus sur les tuiles d'applications sans devoir ouvrir de modale ; sous-titre de l'animation de bienvenue désormais synchronisé automatiquement avec BuildConfig.VERSION_NAME.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",

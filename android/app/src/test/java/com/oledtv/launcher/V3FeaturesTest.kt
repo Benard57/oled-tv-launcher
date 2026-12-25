@@ -188,4 +188,35 @@ class V3FeaturesTest {
 
         assertTrue(AppSearchMath.filterApps(apps, "inexistant").isEmpty())
     }
+
+    // ---------- 7. HomeFocusMath & sous-titre dynamique de bienvenue ----------
+
+    @Test
+    fun `HomeFocusMath skips detached lastFocused tile and picks first attached visible focusable tile`() {
+        val candidates = listOf(
+            HomeFocusMath.TileFocusState(attached = false, inAppsRow = false, visible = true, focusable = true),
+            HomeFocusMath.TileFocusState(attached = true, inAppsRow = true, visible = false, focusable = true),
+            HomeFocusMath.TileFocusState(attached = true, inAppsRow = true, visible = true, focusable = true)
+        )
+        assertEquals(2, HomeFocusMath.selectBestAppTileIndex(candidates))
+
+        val preAttach = listOf(
+            HomeFocusMath.TileFocusState(attached = false, inAppsRow = true, visible = true, focusable = true),
+            HomeFocusMath.TileFocusState(attached = false, inAppsRow = true, visible = true, focusable = true)
+        )
+        assertEquals(0, HomeFocusMath.selectBestAppTileIndex(preAttach))
+        assertEquals(-1, HomeFocusMath.selectBestAppTileIndex(emptyList()))
+
+        assertTrue(HomeFocusMath.shouldRouteHeaderDownToApps(isHomeScreen = true, focusInHeader = true, appsCount = 3))
+        assertFalse(HomeFocusMath.shouldRouteHeaderDownToApps(isHomeScreen = false, focusInHeader = true, appsCount = 3))
+        assertFalse(HomeFocusMath.shouldRouteHeaderDownToApps(isHomeScreen = true, focusInHeader = false, appsCount = 3))
+        assertFalse(HomeFocusMath.shouldRouteHeaderDownToApps(isHomeScreen = true, focusInHeader = true, appsCount = 0))
+    }
+
+    @Test
+    fun `WelcomeOverlayView subtitle dynamically reflects BuildConfig VERSION_NAME`() {
+        assertEquals("OLED TV LAUNCHER  ·  V3.1.1", WelcomeOverlayView.formatSubtitle("3.1.1"))
+        assertEquals("OLED TV LAUNCHER", WelcomeOverlayView.formatSubtitle("   "))
+        assertTrue(WelcomeOverlayView.formatSubtitle().endsWith(BuildConfig.VERSION_NAME.uppercase()))
+    }
 }

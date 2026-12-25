@@ -105,6 +105,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var pureModeConsumedKeyCode: Int? = null
     private var lastFocusedAppView: View? = null
     private var lastFocusedHomeView: View? = null
+    private var rebuildingHomeApps = false
 
     private lateinit var settingsFocusIndicator: UiMotion.SlidingIndicatorController
     private var pendingSettingsScrollRunnable: Runnable? = null
@@ -729,7 +730,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     val unfocusedTint = if (isLightHeader) 0xFF111111.toInt() else 0xFFF4F5F7.toInt()
                     btn.setColorFilter(if (hasFocus) Color.BLACK else unfocusedTint)
                 }
-                if (hasFocus) lastFocusedHomeView = v
+                if (hasFocus && !rebuildingHomeApps) lastFocusedHomeView = v
             }
         }
 
@@ -839,6 +840,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 lastFocusedHomeView = null
             }
             b.spotifyMiniBar.visibility = View.GONE
+            b.btnSearch.nextFocusLeftId = View.NO_ID
+            syncHeaderFocusTargets()
             return
         }
         b.spotifyMiniBar.visibility = View.VISIBLE
@@ -858,17 +861,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             b.spotifyTrackArtist.text = subtitle
             b.btnSpotifyPlayPause.visibility = View.GONE
             b.btnSpotifyNext.visibility = View.GONE
-            b.btnSpotifyOpen.nextFocusRightId = R.id.btnGear
+            b.btnSpotifyOpen.nextFocusRightId = R.id.btnSearch
+            b.btnSearch.nextFocusLeftId = R.id.btnSpotifyOpen
         } else {
             b.spotifyTrackTitle.text = st.trackTitle ?: "Spotify"
             b.spotifyTrackArtist.text = subtitle
             b.btnSpotifyPlayPause.visibility = View.VISIBLE
             b.btnSpotifyNext.visibility = View.VISIBLE
             b.btnSpotifyOpen.nextFocusRightId = R.id.btnSpotifyPlayPause
+            b.btnSpotifyNext.nextFocusRightId = R.id.btnSearch
+            b.btnSearch.nextFocusLeftId = R.id.btnSpotifyNext
             b.btnSpotifyPlayPause.setImageResource(
                 if (st.isPlaying) R.drawable.ic_media_pause else R.drawable.ic_media_play
             )
         }
+        syncHeaderFocusTargets()
     }
 
     private fun syncAudioConflictAndSpotifyUi() {
@@ -922,7 +929,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             val unfocusedColor = if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
             b.btnGear.setColorFilter(if (hasFocus) Color.BLACK else unfocusedColor)
-            if (hasFocus) lastFocusedHomeView = v
+            if (hasFocus && !rebuildingHomeApps) lastFocusedHomeView = v
         }
         b.btnGear.setColorFilter(if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt())
     }
@@ -951,7 +958,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     else -> 0x99F4F5F7.toInt()
                 }
                 btn.setColorFilter(if (hasFocus) Color.BLACK else unfocusedColor)
-                if (hasFocus) lastFocusedHomeView = v
+                if (hasFocus && !rebuildingHomeApps) lastFocusedHomeView = v
             }
             val initColor = if (isLightWeatherHeader) 0xD9111111.toInt() else 0x99F4F5F7.toInt()
             btn.setColorFilter(initColor)
@@ -1020,7 +1027,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.welcomeOverlay.play(decision) {
             welcomePlaying = false
             if (currentScreen == Screen.HOME) {
-                (lastFocusedHomeView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()
+                ensureHomeFocusContainersReady()
+                syncHeaderFocusTargets()
+                val preferred = lastFocusedHomeView?.takeIf {
+                    it.isAttachedToWindow && it.visibility == View.VISIBLE && it.isFocusable
+                }
+                if (preferred != null) {
+                    preferred.requestFocus()
+                } else {
+                    focusHomeAppsRow()
+                }
                 scheduleCalmPerfCalibration(1400L)
             }
         }
@@ -1321,146 +1337,161 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun renderHomeApps() {
         val hadFocusInAppsRow = isDescendantOf(currentFocus, b.appsRow)
+        val hadFocusInHeader = isFocusInHomeHeader()
         val focusedTag = currentFocus?.tag as? String
         lastFocusedAppView = null
         if (lastFocusedHomeView != null && (isDescendantOf(lastFocusedHomeView, b.appsRow) || !lastFocusedHomeView!!.isAttachedToWindow)) {
             lastFocusedHomeView = null
         }
         var matchedFocusView: View? = null
-        b.appsRow.removeAllViews()
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
         val radius = 11f * density
         val strokePx = (1f * density).toInt().coerceAtLeast(1)
 
-        if (installedApps.isEmpty() && !prefs.pinnedAppsCustomized) {
-            // Rendu immédiat avant la fin du premier scan asynchrone
-            LauncherConfig.CURATED_APPS.forEachIndexed { index, spec ->
-                val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
-                bindCuratedAppTile(item, spec, density, radius, strokePx)
-                item.root.tag = spec.key
-                item.root.setOnClickListener {
-                    showToast("Chargement des applications…")
-                }
-                bindHomeAppFocus(item, item.root)
-                b.appsRow.addView(item.root)
-                if (index == 0) {
-                    lastFocusedAppView = item.root
-                }
-                if (focusedTag == spec.key) {
-                    matchedFocusView = item.root
-                    lastFocusedAppView = item.root
-                }
-            }
-        } else {
-            val displayed = currentDisplayedHomeApps()
-            val displayedCustomPkgs = displayed.filter { it.matchedSpec == null }.map { it.packageName }.toSet()
-            homeVisualCache.keys.retainAll(displayedCustomPkgs)
+        rebuildingHomeApps = true
+        try {
+            b.appsRow.removeAllViews()
 
-            displayed.forEachIndexed { index, app ->
-                val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
-                val spec = app.matchedSpec
-                applyRoundedTileOutline(item.tileBox, radius)
-                if (spec != null) {
+            if (installedApps.isEmpty() && !prefs.pinnedAppsCustomized) {
+                // Rendu immédiat avant la fin du premier scan asynchrone
+                LauncherConfig.CURATED_APPS.forEachIndexed { index, spec ->
+                    val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
+                    item.root.id = View.generateViewId()
                     bindCuratedAppTile(item, spec, density, radius, strokePx)
-                    item.tileLabel.text = spec.label
-                } else {
-                    val visual = homeVisualCache[app.packageName]
-                    if (visual == null) {
-                        ensureHomeVisualLoaded(app)
+                    item.root.tag = spec.key
+                    item.root.setOnClickListener {
+                        showToast("Chargement des applications…")
                     }
-                    val drawable = visual?.drawable ?: app.bannerOrIcon
-                    val isBanner = visual?.isBanner ?: app.isBanner
-                    val domColor = visual?.dominantColor ?: app.dominantColor
+                    bindHomeAppFocus(item, item.root)
+                    b.appsRow.addView(item.root)
+                    if (index == 0) {
+                        lastFocusedAppView = item.root
+                    }
+                    if (focusedTag == spec.key) {
+                        matchedFocusView = item.root
+                        lastFocusedAppView = item.root
+                    }
+                }
+            } else {
+                val displayed = currentDisplayedHomeApps()
+                val displayedCustomPkgs = displayed.filter { it.matchedSpec == null }.map { it.packageName }.toSet()
+                homeVisualCache.keys.retainAll(displayedCustomPkgs)
 
-                    if (isBanner && drawable != null) {
-                        // Bannière TV (leanback) plein cadre sur toute la surface arrondie de la tuile
-                        item.tileBox.background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = radius
-                            setColor(0xFF0E1016.toInt())
-                        }
-                        item.tileLabel.text = app.label
-                        item.tileWordmark.visibility = View.GONE
-                        item.tileIcon.visibility = View.VISIBLE
-                        item.tileIcon.scaleType = ImageView.ScaleType.CENTER_CROP
-                        item.tileIcon.setPadding(0, 0, 0, 0)
-                        item.tileIcon.setImageDrawable(drawable)
+                displayed.forEachIndexed { index, app ->
+                    val item = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
+                    item.root.id = View.generateViewId()
+                    val spec = app.matchedSpec
+                    applyRoundedTileOutline(item.tileBox, radius)
+                    if (spec != null) {
+                        bindCuratedAppTile(item, spec, density, radius, strokePx)
+                        item.tileLabel.text = spec.label
                     } else {
-                        // Icône carrée : fond plein homogène dérivé de la couleur dominante de l'icône
-                        val bgDrawable = domColor?.let { dom ->
-                            val darker = darkenColor(dom, 0.72f)
-                            GradientDrawable(
+                        val visual = homeVisualCache[app.packageName]
+                        if (visual == null) {
+                            ensureHomeVisualLoaded(app)
+                        }
+                        val drawable = visual?.drawable ?: app.bannerOrIcon
+                        val isBanner = visual?.isBanner ?: app.isBanner
+                        val domColor = visual?.dominantColor ?: app.dominantColor
+
+                        if (isBanner && drawable != null) {
+                            // Bannière TV (leanback) plein cadre sur toute la surface arrondie de la tuile
+                            item.tileBox.background = GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = radius
+                                setColor(0xFF0E1016.toInt())
+                            }
+                            item.tileLabel.text = app.label
+                            item.tileWordmark.visibility = View.GONE
+                            item.tileIcon.visibility = View.VISIBLE
+                            item.tileIcon.scaleType = ImageView.ScaleType.CENTER_CROP
+                            item.tileIcon.setPadding(0, 0, 0, 0)
+                            item.tileIcon.setImageDrawable(drawable)
+                        } else {
+                            // Icône carrée : fond plein homogène dérivé de la couleur dominante de l'icône
+                            val bgDrawable = domColor?.let { dom ->
+                                val darker = darkenColor(dom, 0.72f)
+                                GradientDrawable(
+                                    GradientDrawable.Orientation.TL_BR,
+                                    intArrayOf(dom, darker)
+                                ).apply {
+                                    shape = GradientDrawable.RECTANGLE
+                                    cornerRadius = radius
+                                    setStroke(strokePx, 0x33FFFFFF)
+                                }
+                            } ?: GradientDrawable(
                                 GradientDrawable.Orientation.TL_BR,
-                                intArrayOf(dom, darker)
+                                intArrayOf(0xFF1F222B.toInt(), 0xFF111319.toInt())
                             ).apply {
                                 shape = GradientDrawable.RECTANGLE
                                 cornerRadius = radius
-                                setStroke(strokePx, 0x33FFFFFF)
+                                setStroke(strokePx, 0x26FFFFFF)
                             }
-                        } ?: GradientDrawable(
-                            GradientDrawable.Orientation.TL_BR,
-                            intArrayOf(0xFF1F222B.toInt(), 0xFF111319.toInt())
-                        ).apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = radius
-                            setStroke(strokePx, 0x26FFFFFF)
+                            item.tileBox.background = bgDrawable
+                            item.tileLabel.text = app.label
+                            item.tileWordmark.visibility = View.GONE
+                            item.tileIcon.visibility = View.VISIBLE
+                            item.tileIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+                            if (drawable != null) {
+                                item.tileIcon.setImageDrawable(drawable)
+                            } else {
+                                item.tileIcon.setImageResource(R.drawable.ic_all_apps)
+                            }
+                            val pad = (14 * density).toInt()
+                            item.tileIcon.setPadding(pad, pad, pad, pad)
                         }
-                        item.tileBox.background = bgDrawable
-                        item.tileLabel.text = app.label
-                        item.tileWordmark.visibility = View.GONE
-                        item.tileIcon.visibility = View.VISIBLE
-                        item.tileIcon.scaleType = ImageView.ScaleType.FIT_CENTER
-                        if (drawable != null) {
-                            item.tileIcon.setImageDrawable(drawable)
-                        } else {
-                            item.tileIcon.setImageResource(R.drawable.ic_all_apps)
-                        }
-                        val pad = (14 * density).toInt()
-                        item.tileIcon.setPadding(pad, pad, pad, pad)
                     }
-                }
 
-                item.root.tag = app.packageName
-                item.root.setOnClickListener {
-                    if (!AppRepository.launchApp(this, app.packageName)) {
-                        showToast("Impossible de lancer ${app.label}")
+                    item.root.tag = app.packageName
+                    item.root.setOnClickListener {
+                        if (!AppRepository.launchApp(this, app.packageName)) {
+                            showToast("Impossible de lancer ${app.label}")
+                        }
                     }
-                }
-                bindHomeAppFocus(item, item.root)
-                b.appsRow.addView(item.root)
-                if (index == 0) {
-                    lastFocusedAppView = item.root
-                }
-                if (focusedTag != null && (focusedTag == app.packageName || focusedTag == spec?.key)) {
-                    matchedFocusView = item.root
-                    lastFocusedAppView = item.root
+                    bindHomeAppFocus(item, item.root)
+                    b.appsRow.addView(item.root)
+                    if (index == 0) {
+                        lastFocusedAppView = item.root
+                    }
+                    if (focusedTag != null && (focusedTag == app.packageName || focusedTag == spec?.key)) {
+                        matchedFocusView = item.root
+                        lastFocusedAppView = item.root
+                    }
                 }
             }
+
+            // Tuile « Toutes les applis » en fin de rangée
+            val allTile = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
+            allTile.root.id = View.generateViewId()
+            allTile.tileBox.setBackgroundResource(R.drawable.bg_tile_all_apps)
+            allTile.tileLabel.setText(R.string.all_apps_label)
+            allTile.tileWordmark.visibility = View.GONE
+            allTile.tileIcon.visibility = View.VISIBLE
+            allTile.tileIcon.setImageResource(R.drawable.ic_all_apps)
+            val pad = (28 * density).toInt()
+            allTile.tileIcon.setPadding(pad, pad, pad, pad)
+            allTile.root.tag = "all_apps_tile"
+            allTile.root.setOnClickListener { openDrawer(allTile.root) }
+            bindHomeAppFocus(allTile, allTile.root)
+            b.appsRow.addView(allTile.root)
+            if (b.appsRow.childCount == 1) {
+                lastFocusedAppView = allTile.root
+            }
+            if (focusedTag == "all_apps_tile") {
+                matchedFocusView = allTile.root
+                lastFocusedAppView = allTile.root
+            }
+        } finally {
+            rebuildingHomeApps = false
         }
 
-        // Tuile « Toutes les applis » en fin de rangée
-        val allTile = ItemAppTileBinding.inflate(inflater, b.appsRow, false)
-        allTile.tileBox.setBackgroundResource(R.drawable.bg_tile_all_apps)
-        allTile.tileLabel.setText(R.string.all_apps_label)
-        allTile.tileWordmark.visibility = View.GONE
-        allTile.tileIcon.visibility = View.VISIBLE
-        allTile.tileIcon.setImageResource(R.drawable.ic_all_apps)
-        val pad = (28 * density).toInt()
-        allTile.tileIcon.setPadding(pad, pad, pad, pad)
-        allTile.root.tag = "all_apps_tile"
-        allTile.root.setOnClickListener { openDrawer(allTile.root) }
-        bindHomeAppFocus(allTile, allTile.root)
-        b.appsRow.addView(allTile.root)
-        if (b.appsRow.childCount == 1) {
-            lastFocusedAppView = allTile.root
-        }
-        if (focusedTag == "all_apps_tile") {
-            matchedFocusView = allTile.root
-            lastFocusedAppView = allTile.root
-        }
-        if (currentScreen == Screen.HOME && (hadFocusInAppsRow || currentFocus == null)) {
-            val target = matchedFocusView ?: lastFocusedAppView ?: b.appsRow.getChildAt(0)
+        ensureHomeFocusContainersReady()
+        syncHeaderFocusTargets()
+
+        val focusDriftedToHeader = hadFocusInAppsRow && isFocusInHomeHeader()
+        if (currentScreen == Screen.HOME && (hadFocusInAppsRow || focusDriftedToHeader || (!hadFocusInHeader && currentFocus == null))) {
+            val target = matchedFocusView ?: resolveHomeAppsFocusTarget()
             target?.post { target.requestFocus() }
         }
     }
@@ -1517,7 +1548,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             item.tileLabel.setTextColor(if (hasFocus) 0xFFF4F5F7.toInt() else 0x8CF4F5F7.toInt())
             if (hasFocus) {
                 lastFocusedAppView = v
-                lastFocusedHomeView = v
+                if (!rebuildingHomeApps) lastFocusedHomeView = v
+                syncHeaderFocusTargets()
                 scrollRowToChild(b.appsScroll, v)
             }
         }
@@ -4866,6 +4898,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         } else {
             ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
+        if (screen == Screen.HOME) {
+            ensureHomeFocusContainersReady()
+            syncHeaderFocusTargets()
+        }
 
         if (screen == Screen.IMPORT) {
             b.importView.importRoot.requestFocus()
@@ -4882,9 +4918,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                 }
                 updateHints(homeHints)
-                val target = listOfNotNull(lastFocusedHomeView, lastFocusedAppView, b.appsRow.getChildAt(0))
-                    .firstOrNull { it.isAttachedToWindow }
-                    ?: b.appsRow.getChildAt(0)
+                val target = listOfNotNull(lastFocusedHomeView, resolveHomeAppsFocusTarget(), b.appsRow.getChildAt(0))
+                    .firstOrNull { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.isFocusable }
+                    ?: resolveHomeAppsFocusTarget()
                 target?.post { target.requestFocus() }
             }
             Screen.DRAWER -> {
@@ -4961,6 +4997,89 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         while (cur is View) {
             if (cur === ancestor) return true
             cur = cur.parent
+        }
+        return false
+    }
+
+    private fun isFocusInHomeHeader(): Boolean {
+        val focused = currentFocus
+        return b.btnGear.isFocused ||
+            b.btnSearch.isFocused ||
+            b.btnSpotifyOpen.isFocused ||
+            b.btnSpotifyPlayPause.isFocused ||
+            b.btnSpotifyNext.isFocused ||
+            isDescendantOf(focused, b.topHeaderBar)
+    }
+
+    private fun ensureHomeFocusContainersReady() {
+        if (currentScreen == Screen.HOME) {
+            b.homeContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        b.topHeaderBar.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        b.appsSection.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        b.appsScroll.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        b.appsRow.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        b.consolesSection.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        b.consolesScroll.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        b.consolesRow.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+    }
+
+    private fun resolveHomeAppsFocusTarget(): View? {
+        val candidates = ArrayList<View>(b.appsRow.childCount + 1)
+        lastFocusedAppView?.let { candidates.add(it) }
+        for (i in 0 until b.appsRow.childCount) {
+            b.appsRow.getChildAt(i)?.let { child ->
+                if (child !== lastFocusedAppView) {
+                    candidates.add(child)
+                }
+            }
+        }
+        val idx = HomeFocusMath.selectBestAppTileIndex(
+            candidates.map { view ->
+                HomeFocusMath.TileFocusState(
+                    attached = view.isAttachedToWindow,
+                    inAppsRow = view.parent === b.appsRow,
+                    visible = view.visibility == View.VISIBLE,
+                    focusable = view.isFocusable
+                )
+            }
+        )
+        return if (idx in candidates.indices) candidates[idx] else null
+    }
+
+    private fun syncHeaderFocusTargets() {
+        val target = resolveHomeAppsFocusTarget()
+        if (target != null && target.id == View.NO_ID) {
+            target.id = View.generateViewId()
+        }
+        val nextDownId = target?.id ?: R.id.appsRow
+        b.btnSearch.nextFocusDownId = nextDownId
+        b.btnGear.nextFocusDownId = nextDownId
+        b.btnSpotifyOpen.nextFocusDownId = nextDownId
+        b.btnSpotifyPlayPause.nextFocusDownId = nextDownId
+        b.btnSpotifyNext.nextFocusDownId = nextDownId
+        b.weatherContainer.nextFocusDownId = nextDownId
+    }
+
+    private fun focusHomeAppsRow(): Boolean {
+        if (currentScreen != Screen.HOME) return false
+        ensureHomeFocusContainersReady()
+        syncHeaderFocusTargets()
+        val target = resolveHomeAppsFocusTarget()
+        if (target != null) {
+            if (target.requestFocus() || target.requestFocusFromTouch()) {
+                scrollRowToChild(b.appsScroll, target)
+                return true
+            }
+        }
+        for (i in 0 until b.appsRow.childCount) {
+            val child = b.appsRow.getChildAt(i) ?: continue
+            if (child !== target && child.visibility == View.VISIBLE && child.isFocusable) {
+                if (child.requestFocus() || child.requestFocusFromTouch()) {
+                    scrollRowToChild(b.appsScroll, child)
+                    return true
+                }
+            }
         }
         return false
     }
@@ -5043,13 +5162,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
                 return true
             }
-            if (currentScreen == Screen.HOME &&
-                (b.btnGear.isFocused || b.btnSearch.isFocused ||
-                    isDescendantOf(currentFocus, b.spotifyMiniBar)) &&
-                event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                HomeFocusMath.shouldRouteHeaderDownToApps(
+                    isHomeScreen = currentScreen == Screen.HOME,
+                    focusInHeader = isFocusInHomeHeader(),
+                    appsCount = b.appsRow.childCount
+                )
             ) {
-                (lastFocusedAppView ?: b.appsRow.getChildAt(0))?.requestFocus()
-                return true
+                if (focusHomeAppsRow()) {
+                    return true
+                }
             }
             if (currentScreen == Screen.HOME && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 val focused = currentFocus
@@ -5101,6 +5223,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+            HomeFocusMath.shouldRouteHeaderDownToApps(
+                isHomeScreen = currentScreen == Screen.HOME,
+                focusInHeader = isFocusInHomeHeader(),
+                appsCount = b.appsRow.childCount
+            )
+        ) {
+            if (focusHomeAppsRow()) {
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun updateHints(items: List<Pair<String, String>>) {
