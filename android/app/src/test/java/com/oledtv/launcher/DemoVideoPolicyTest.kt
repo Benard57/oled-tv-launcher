@@ -3,6 +3,7 @@ package com.oledtv.launcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,7 +67,8 @@ class DemoVideoPolicyTest {
         )
         assertEquals(DemoVideoDecision.PLAY_STREAM, res.decision)
         assertEquals("eligible", res.reason)
-        assertEquals(2_000L, DemoVideoPolicy.PREPARE_TIMEOUT_MS)
+        assertEquals(2_500L, DemoVideoPolicy.PREPARE_TIMEOUT_MS)
+        assertEquals(7_500L, DemoVideoPolicy.MANUAL_REPLAY_TIMEOUT_MS)
         assertEquals(120_000L, DemoVideoPolicy.REAL_BOOT_MAX_UPTIME_MS)
         assertEquals(6, DemoVideoPolicy.MIN_GPU_SCORE)
     }
@@ -191,5 +193,46 @@ class DemoVideoPolicyTest {
         val parsedLegacy = OtaUpdateParser.parseReleaseInfo(withoutDemo, "tv")
         assertNotNull(parsedLegacy)
         assertEquals(OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL, parsedLegacy!!.demoVideoUrl)
+    }
+
+    @Test
+    fun `DemoVideoUrlResolver detects redirect status codes and validates targets`() {
+        listOf(301, 302, 303, 307, 308).forEach { code ->
+            assertTrue("Expected $code to be redirect", DemoVideoUrlResolver.isRedirectStatus(code))
+        }
+        listOf(200, 206, 403, 404, 500).forEach { code ->
+            assertFalse("Expected $code not to be redirect", DemoVideoUrlResolver.isRedirectStatus(code))
+        }
+
+        val absTarget = DemoVideoUrlResolver.resolveRedirectTarget(
+            "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/demo.mp4"
+        )
+        assertEquals("https://release-assets.githubusercontent.com/github-production-release-asset/demo.mp4", absTarget)
+
+        val relTarget = DemoVideoUrlResolver.resolveRedirectTarget(
+            "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
+            "/Benard57/oled-tv-launcher/releases/download/v3.2.1/demo-tv-30fps.mp4"
+        )
+        assertEquals("https://github.com/Benard57/oled-tv-launcher/releases/download/v3.2.1/demo-tv-30fps.mp4", relTarget)
+
+        assertNull(
+            DemoVideoUrlResolver.resolveRedirectTarget(
+                "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
+                "http://insecure.example/demo.mp4"
+            )
+        )
+        assertNull(
+            DemoVideoUrlResolver.resolveRedirectTarget(
+                "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
+                "   "
+            )
+        )
+        assertNull(
+            DemoVideoUrlResolver.resolveRedirectTarget(
+                "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
+                null
+            )
+        )
     }
 }

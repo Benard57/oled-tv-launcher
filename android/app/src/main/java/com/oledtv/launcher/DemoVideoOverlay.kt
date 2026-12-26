@@ -13,6 +13,8 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
+import java.net.HttpURLConnection
+import java.net.URL
 
 enum class DemoVideoDecision {
     PLAY_STREAM,
@@ -30,8 +32,8 @@ data class DemoVideoEligibility(
  */
 object DemoVideoPolicy {
     const val MIN_GPU_SCORE = 6
-    const val PREPARE_TIMEOUT_MS = 2_000L
-    const val MANUAL_REPLAY_TIMEOUT_MS = 4_000L
+    const val PREPARE_TIMEOUT_MS = 2_500L
+    const val MANUAL_REPLAY_TIMEOUT_MS = 7_500L
     const val REAL_BOOT_MAX_UPTIME_MS = 120_000L
 
     fun isRealTvBoot(elapsedRealtimeMs: Long): Boolean =
@@ -78,12 +80,96 @@ object DemoVideoPolicy {
     }
 }
 
+data class DemoUrlResolution(
+    val finalUrl: String,
+    val httpCode: Int,
+    val redirectCount: Int
+)
+
+/**
+ * Résout manuellement la chaîne de redirections HTTPS (301/302/307/308) en amont
+ * pour fournir l'URL finale directe à MediaPlayer sans dépendre du suivi interne
+ * de redirections cross-host d'Android TV.
+ */
+object DemoVideoUrlResolver {
+    const val MAX_REDIRECTS = 6
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+    fun isRedirectStatus(code: Int): Boolean = code in REDIRECT_CODES
+
+    fun resolveRedirectTarget(currentUrl: String, locationHeader: String?): String? {
+        if (locationHeader.isNullOrBlank()) return null
+        val resolved = runCatching { URL(URL(currentUrl), locationHeader.trim()).toString() }.getOrNull()
+            ?: return null
+        return resolved.takeIf { OtaUpdateParser.isSafeHttpsUrl(it) }
+    }
+
+    fun resolveFinalUrl(
+        initialUrl: String,
+        connectTimeoutMs: Int = 3_500,
+        readTimeoutMs: Int = 3_500
+    ): DemoUrlResolution {
+        require(OtaUpdateParser.isSafeHttpsUrl(initialUrl)) { "URL non HTTPS refusée" }
+        var currentUrl = initialUrl
+        var redirects = 0
+        while (redirects <= MAX_REDIRECTS) {
+            val (code, location) = probeUrl(currentUrl, "HEAD", connectTimeoutMs, readTimeoutMs)
+            val effectiveResult = if (code == 405 || code == 403) {
+                probeUrl(currentUrl, "GET", connectTimeoutMs, readTimeoutMs)
+            } else {
+                code to location
+            }
+            val finalCode = effectiveResult.first
+            val nextLocation = effectiveResult.second
+            if (isRedirectStatus(finalCode)) {
+                val nextUrl = resolveRedirectTarget(currentUrl, nextLocation)
+                    ?: throw IllegalStateException("Redirection invalide ($finalCode) depuis $currentUrl")
+                currentUrl = nextUrl
+                redirects++
+            } else {
+                return DemoUrlResolution(
+                    finalUrl = currentUrl,
+                    httpCode = finalCode,
+                    redirectCount = redirects
+                )
+            }
+        }
+        throw IllegalStateException("Trop de redirections (>$MAX_REDIRECTS)")
+    }
+
+    private fun probeUrl(
+        url: String,
+        method: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): Pair<Int, String?> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            instanceFollowRedirects = false
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            setRequestProperty("User-Agent", "OLED-TV-Launcher/${BuildConfig.VERSION_NAME}")
+            if (method == "GET") {
+                setRequestProperty("Range", "bytes=0-0")
+            }
+        }
+        return try {
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location")
+            code to location
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
 /**
  * Overlay plein écran ultra-léger (MediaPlayer + SurfaceView natifs, zéro dépendance)
  * pour la vidéo de démo produit jouée une seule fois au tout premier lancement.
  *
  * - Crée sa SurfaceView uniquement pendant la lecture et la détruit immédiatement après.
- * - Watchdog strict de 2 000 ms sur onPrepared pour éviter tout écran noir si le réseau rame.
+ * - Résout les redirections HTTPS en amont sur un thread IO avant d'appeler MediaPlayer.
+ * - Watchdog configurable (2 500 ms au boot, 7 500 ms en replay manuel).
  * - Interruptible instantanément sur n'importe quelle touche (skipAndHide()).
  */
 class DemoVideoOverlay @JvmOverloads constructor(
@@ -101,10 +187,14 @@ class DemoVideoOverlay @JvmOverloads constructor(
     private var active = false
     private var playbackStarted = false
     private var settled = false
+    private var playGeneration = 0
+    private var activeTimeoutMs = DemoVideoPolicy.PREPARE_TIMEOUT_MS
+    private var pendingSurfaceHolder: SurfaceHolder? = null
+    private var resolvedVideoUrl: String? = null
 
     private val prepareTimeoutRunnable = Runnable {
         if (!active || playbackStarted || settled) return@Runnable
-        Log.w(TAG, "Demo video prepare timeout (>${DemoVideoPolicy.PREPARE_TIMEOUT_MS} ms) -> fallback")
+        Log.e(TAG, "Demo video prepare timeout (>${activeTimeoutMs} ms) resolvedUrl=$resolvedVideoUrl -> fallback")
         finishWithFallback()
     }
 
@@ -137,6 +227,10 @@ class DemoVideoOverlay @JvmOverloads constructor(
         active = true
         playbackStarted = false
         settled = false
+        val generation = ++playGeneration
+        activeTimeoutMs = timeoutMs.coerceAtLeast(500L)
+        pendingSurfaceHolder = null
+        resolvedVideoUrl = null
         onCompletedCallback = onCompleted
         onFallbackCallback = onFallback
 
@@ -156,22 +250,70 @@ class DemoVideoOverlay @JvmOverloads constructor(
         removeAllViews()
         addView(sv)
 
-        mainHandler.postDelayed(prepareTimeoutRunnable, timeoutMs.coerceAtLeast(500L))
+        mainHandler.postDelayed(prepareTimeoutRunnable, activeTimeoutMs)
 
         val cb = object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                if (!active || settled) return
-                startMediaPlayer(holder, videoUrl)
+                if (generation != playGeneration || !active || settled) return
+                pendingSurfaceHolder = holder
+                val url = resolvedVideoUrl
+                if (url != null && mediaPlayer == null) {
+                    startMediaPlayer(holder, url)
+                }
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                pendingSurfaceHolder = null
                 releaseMediaPlayerOnly()
             }
         }
         surfaceCallback = cb
         sv.holder.addCallback(cb)
+
+        val ioTimeoutMs = activeTimeoutMs.coerceAtMost(5_000L).toInt().coerceAtLeast(1_500)
+        Thread({
+            val result = runCatching {
+                DemoVideoUrlResolver.resolveFinalUrl(
+                    initialUrl = videoUrl,
+                    connectTimeoutMs = ioTimeoutMs,
+                    readTimeoutMs = ioTimeoutMs
+                )
+            }
+            mainHandler.post {
+                if (generation != playGeneration || !active || settled) return@post
+                result.onSuccess { res ->
+                    if (res.httpCode !in 200..299) {
+                        Log.e(
+                            TAG,
+                            "Demo URL HTTP error: httpCode=${res.httpCode} redirects=${res.redirectCount} finalUrl=${res.finalUrl}"
+                        )
+                        finishWithFallback()
+                        return@post
+                    }
+                    Log.i(
+                        TAG,
+                        "Demo URL resolved: httpCode=${res.httpCode} redirects=${res.redirectCount} finalUrl=${res.finalUrl}"
+                    )
+                    resolvedVideoUrl = res.finalUrl
+                    val holder = pendingSurfaceHolder
+                    if (holder != null && mediaPlayer == null) {
+                        startMediaPlayer(holder, res.finalUrl)
+                    }
+                }.onFailure { err ->
+                    Log.e(
+                        TAG,
+                        "Demo URL resolution failed: initialUrl=$videoUrl error=${err.javaClass.simpleName}: ${err.message}",
+                        err
+                    )
+                    finishWithFallback()
+                }
+            }
+        }, "DemoVideoUrlResolve").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     /**
@@ -215,9 +357,9 @@ class DemoVideoOverlay @JvmOverloads constructor(
                 }
                 mainHandler.removeCallbacks(prepareTimeoutRunnable)
                 playbackStarted = true
-                Log.i(TAG, "Demo video prepared (${player.videoWidth}x${player.videoHeight}, ${player.duration} ms)")
+                Log.i(TAG, "Demo video prepared (${player.videoWidth}x${player.videoHeight}, ${player.duration} ms) finalUrl=$videoUrl")
                 runCatching { player.start() }.onFailure { err ->
-                    Log.w(TAG, "Demo video start failed: ${err.message}")
+                    Log.e(TAG, "MediaPlayer start failed: finalUrl=$videoUrl error=${err.message}", err)
                     finishWithFallback()
                 }
             }
@@ -228,7 +370,7 @@ class DemoVideoOverlay @JvmOverloads constructor(
             }
             mp.setOnErrorListener { _, what, extra ->
                 if (!active || settled) return@setOnErrorListener true
-                Log.w(TAG, "Demo video MediaPlayer error what=$what extra=$extra started=$playbackStarted")
+                Log.e(TAG, "MediaPlayer error: what=$what extra=$extra started=$playbackStarted finalUrl=$videoUrl")
                 if (!playbackStarted) {
                     finishWithFallback()
                 } else {
@@ -239,7 +381,7 @@ class DemoVideoOverlay @JvmOverloads constructor(
             mp.setDataSource(videoUrl)
             mp.prepareAsync()
         } catch (t: Throwable) {
-            Log.w(TAG, "Demo video setup failed: ${t.message}")
+            Log.e(TAG, "MediaPlayer setup failed: finalUrl=$videoUrl error=${t.message}", t)
             finishWithFallback()
         }
     }
@@ -284,6 +426,9 @@ class DemoVideoOverlay @JvmOverloads constructor(
     }
 
     private fun releaseInternal() {
+        playGeneration++
+        pendingSurfaceHolder = null
+        resolvedVideoUrl = null
         mainHandler.removeCallbacks(prepareTimeoutRunnable)
         releaseMediaPlayerOnly()
         val sv = surfaceView
@@ -297,6 +442,6 @@ class DemoVideoOverlay @JvmOverloads constructor(
     }
 
     companion object {
-        private const val TAG = "DemoVideoOverlay"
+        private const val TAG = "DemoVideo"
     }
 }

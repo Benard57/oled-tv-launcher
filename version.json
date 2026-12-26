@@ -1,7 +1,7 @@
 {
-  "versionCode": 35,
-  "versionName": "3.2.1",
-  "changelog": "Déclenchement intelligent de la vidéo de démo 3D uniquement au vrai démarrage TV (uptime < 2 min + flag pendingFirstBootDemo) pour ne pas la griller lors d'une configuration manuelle post-installation, et ajout du bouton « Rejouer la démo vidéo » dans Paramètres → Système.",
+  "versionCode": 36,
+  "versionName": "3.2.2",
+  "changelog": "Correction de la lecture de la démo vidéo sur Android TV : résolution préalable des redirections HTTPS GitHub (301/302/307/308) avant MediaPlayer, watchdog assoupli à 7 500 ms en replay manuel (2 500 ms au boot) et logs explicites DemoVideo.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
