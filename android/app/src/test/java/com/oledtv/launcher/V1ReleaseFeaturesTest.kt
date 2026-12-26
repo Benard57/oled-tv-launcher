@@ -13,16 +13,16 @@ import kotlin.random.Random
 class V1ReleaseFeaturesTest {
 
     @Test
-    fun `versionCode 40 with versionName 1_1_0 is treated as an OTA upgrade over 1_0_0`() {
-        assertEquals(40, BuildConfig.VERSION_CODE)
-        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
-        assertEquals("OLED TV LAUNCHER  ·  V1.1.0", WelcomeOverlayView.formatSubtitle())
+    fun `versionCode 41 with versionName 1_1_2 is treated as an OTA upgrade over 1_1_0`() {
+        assertEquals(41, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.2", BuildConfig.VERSION_NAME)
+        assertEquals("OLED TV LAUNCHER  ·  V1.1.2", WelcomeOverlayView.formatSubtitle())
 
         val json = """
             {
-              "versionCode": 40,
-              "versionName": "1.1.0",
-              "changelog": "Version v1.1.0 : démo Cinetic HEVC 10 bits et animation de démarrage refondue",
+              "versionCode": 41,
+              "versionName": "1.1.2",
+              "changelog": "Version v1.1.2 : Mode Hiver Léger auto et cache score GPU anti-régression",
               "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
               "apks": {
                 "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
@@ -32,10 +32,10 @@ class V1ReleaseFeaturesTest {
         """.trimIndent()
         val release = OtaUpdateParser.parseReleaseInfo(json, "tv")
         assertNotNull(release)
-        assertEquals(40, release!!.versionCode)
-        assertEquals("1.1.0", release.versionName)
-        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 39, remote = release))
-        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 40, remote = release))
+        assertEquals(41, release!!.versionCode)
+        assertEquals("1.1.2", release.versionName)
+        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 40, remote = release))
+        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 41, remote = release))
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.Shader
 import java.util.Calendar
 import kotlin.math.PI
@@ -98,6 +99,50 @@ object SnowAccumulationMath {
     }
 }
 
+/**
+ * Profil de rendu hivernal dérivé du score GPU (0..9) de [DevicePerfScorer].
+ * - Score <= 4/9 : mode Hiver Léger (~1/3 des flocons, redessin ~24-30 FPS, sprites pré-rendus sans tas de neige Path).
+ * - Score >= 5/9 : rendu hivernal complet actuel.
+ */
+data class WinterRenderProfile(
+    val lightMode: Boolean,
+    val winterFlakeCount: Int,
+    val weatherSnowFlakeCount: Int,
+    val frameIntervalMs: Long,
+    val drawTileSnowCaps: Boolean
+)
+
+object SeasonalPerfProfile {
+    const val LOW_GPU_SCORE_THRESHOLD = 4
+    const val FULL_WINTER_FLAKE_COUNT = 58
+    const val LIGHT_WINTER_FLAKE_COUNT = 20
+    const val FULL_WEATHER_SNOW_FLAKE_COUNT = 34
+    const val LIGHT_WEATHER_SNOW_FLAKE_COUNT = 12
+    const val FULL_FRAME_INTERVAL_MS = 16L
+    const val LIGHT_FRAME_INTERVAL_MS = 36L
+
+    val FULL_WINTER_PROFILE = WinterRenderProfile(
+        lightMode = false,
+        winterFlakeCount = FULL_WINTER_FLAKE_COUNT,
+        weatherSnowFlakeCount = FULL_WEATHER_SNOW_FLAKE_COUNT,
+        frameIntervalMs = FULL_FRAME_INTERVAL_MS,
+        drawTileSnowCaps = true
+    )
+
+    val LIGHT_WINTER_PROFILE = WinterRenderProfile(
+        lightMode = true,
+        winterFlakeCount = LIGHT_WINTER_FLAKE_COUNT,
+        weatherSnowFlakeCount = LIGHT_WEATHER_SNOW_FLAKE_COUNT,
+        frameIntervalMs = LIGHT_FRAME_INTERVAL_MS,
+        drawTileSnowCaps = false
+    )
+
+    fun isLowGpuScore(gpuScore: Int): Boolean = gpuScore <= LOW_GPU_SCORE_THRESHOLD
+
+    fun resolveWinterProfile(gpuScore: Int): WinterRenderProfile =
+        if (isLowGpuScore(gpuScore)) LIGHT_WINTER_PROFILE else FULL_WINTER_PROFILE
+}
+
 object SeasonalCatalog {
 
     /**
@@ -158,15 +203,27 @@ object SeasonalCatalog {
         }
     }
 
-    fun createEffectForKey(effectKey: String): SeasonalEffect? = when (effectKey) {
-        "season:winter" -> WinterSnowEffect()
-        "season:spring" -> SpringBlossomEffect()
-        "season:summer" -> SummerFirefliesEffect()
-        "season:autumn" -> AutumnLeavesEffect()
-        "weather:rain" -> LiveRainEffect()
-        "weather:mist" -> LiveMistEffect()
-        "weather:snow" -> WinterSnowEffect(flakeCount = 34).apply { garlandEnabled = false }
-        else -> null
+    fun createEffectForKey(
+        effectKey: String,
+        gpuPerfScore: Int = DevicePerfScorer.MAX_SCORE
+    ): SeasonalEffect? {
+        val winterProfile = SeasonalPerfProfile.resolveWinterProfile(gpuPerfScore)
+        return when (effectKey) {
+            "season:winter" -> WinterSnowEffect(
+                flakeCount = winterProfile.winterFlakeCount,
+                lightMode = winterProfile.lightMode
+            )
+            "season:spring" -> SpringBlossomEffect()
+            "season:summer" -> SummerFirefliesEffect()
+            "season:autumn" -> AutumnLeavesEffect()
+            "weather:rain" -> LiveRainEffect()
+            "weather:mist" -> LiveMistEffect()
+            "weather:snow" -> WinterSnowEffect(
+                flakeCount = winterProfile.weatherSnowFlakeCount,
+                lightMode = winterProfile.lightMode
+            ).apply { garlandEnabled = false }
+            else -> null
+        }
     }
 
     fun createEffect(season: Season): SeasonalEffect? = when (season) {
@@ -219,7 +276,8 @@ object SeasonalCatalog {
  * Zéro allocation par frame.
  */
 class WinterSnowEffect(
-    private val flakeCount: Int = 58,
+    val flakeCount: Int = SeasonalPerfProfile.FULL_WINTER_FLAKE_COUNT,
+    val lightMode: Boolean = false,
     private val rng: Random = Random(System.nanoTime())
 ) : SeasonalEffect {
 
@@ -243,8 +301,16 @@ class WinterSnowEffect(
     private var lastWidth = 0f
     var garlandEnabled: Boolean = true
 
-    // Guirlande lumineuse fine le long du bord supérieur (zéro allocation par frame)
+    // Guirlande lumineuse fine le long du bord supérieur (sprites pré-rendus, zéro allocation par frame)
     private val garlandWirePath = Path()
+    private var garlandWireBuiltWidth = -1f
+    private var garlandWireBuiltDensity = -1f
+    private val garlandSwags = 4
+    private val garlandBulbsPerSwag = 5
+    private val garlandBulbCount = garlandSwags * garlandBulbsPerSwag
+    private val garlandBulbX = FloatArray(garlandBulbCount)
+    private val garlandBulbY = FloatArray(garlandBulbCount)
+    private val bulbDstRect = RectF()
     private val garlandWirePaint by lazy {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -252,15 +318,8 @@ class WinterSnowEffect(
             strokeCap = Paint.Cap.ROUND
         }
     }
-    private val garlandGlowPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-    }
-    private val garlandBulbPaint by lazy {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+    private val garlandSpritePaint by lazy {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     }
     private val garlandPalette = intArrayOf(
         0xF4F5F7, // blanc pur doux
@@ -268,6 +327,7 @@ class WinterSnowEffect(
         0xE4ECF8, // blanc givré neutre
         0xB8C2D4  // gris bleuté discret
     )
+    private val garlandBulbBitmaps = arrayOfNulls<Bitmap>(garlandPalette.size)
 
     // 3 sprites de cristaux géométriques à 6 branches pré-rendus (zéro point/rond flou)
     private var crystalFineBitmap: Bitmap? = null
@@ -321,6 +381,9 @@ class WinterSnowEffect(
         if (crystalFineBitmap == null || crystalFineBitmap?.isRecycled == true) {
             buildCrystalSprites()
         }
+        if (garlandBulbBitmaps[0] == null || garlandBulbBitmaps[0]?.isRecycled == true) {
+            buildGarlandBulbSprites()
+        }
     }
 
     override fun resetFromTop(width: Int, height: Int) {
@@ -338,6 +401,13 @@ class WinterSnowEffect(
     }
 
     override fun release() {
+        releaseCrystalSprites()
+        releaseGarlandBulbSprites()
+        garlandWireBuiltWidth = -1f
+        garlandWireBuiltDensity = -1f
+    }
+
+    private fun releaseCrystalSprites() {
         crystalFineBitmap?.recycle()
         crystalFineBitmap = null
         crystalHexStarBitmap?.recycle()
@@ -346,11 +416,68 @@ class WinterSnowEffect(
         crystalDendriteBitmap = null
     }
 
+    private fun releaseGarlandBulbSprites() {
+        for (i in garlandBulbBitmaps.indices) {
+            garlandBulbBitmaps[i]?.recycle()
+            garlandBulbBitmaps[i] = null
+        }
+    }
+
     private fun buildCrystalSprites() {
-        release()
-        crystalFineBitmap = renderCrystalSprite(size = 40, crystalKind = 0)
-        crystalHexStarBitmap = renderCrystalSprite(size = 52, crystalKind = 1)
-        crystalDendriteBitmap = renderCrystalSprite(size = 64, crystalKind = 2)
+        releaseCrystalSprites()
+        if (lightMode) {
+            crystalFineBitmap = renderCrystalSprite(size = 28, crystalKind = 0)
+            crystalHexStarBitmap = renderCrystalSprite(size = 36, crystalKind = 1)
+            crystalDendriteBitmap = renderCrystalSprite(size = 44, crystalKind = 2)
+        } else {
+            crystalFineBitmap = renderCrystalSprite(size = 40, crystalKind = 0)
+            crystalHexStarBitmap = renderCrystalSprite(size = 52, crystalKind = 1)
+            crystalDendriteBitmap = renderCrystalSprite(size = 64, crystalKind = 2)
+        }
+    }
+
+    private fun buildGarlandBulbSprites() {
+        releaseGarlandBulbSprites()
+        val spriteSize = if (lightMode) 28 else 36
+        for (i in garlandPalette.indices) {
+            garlandBulbBitmaps[i] = renderGarlandBulbSprite(spriteSize, garlandPalette[i])
+        }
+    }
+
+    /**
+     * Pré-rend une seule fois le halo lumineux + cœur d'une ampoule de guirlande dans un petit
+     * Bitmap ARGB_8888 (aucun RadialGradient, BlurMaskFilter ni drawCircle dans onDraw()).
+     */
+    private fun renderGarlandBulbSprite(size: Int, rgb: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val c = size / 2f
+        val r = (rgb shr 16) and 0xFF
+        val g = (rgb shr 8) and 0xFF
+        val bl = rgb and 0xFF
+
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                c, c, c,
+                intArrayOf(
+                    Color.argb(245, r, g, bl),
+                    Color.argb(196, r, g, bl),
+                    Color.argb(92, r, g, bl),
+                    Color.argb(30, r, g, bl),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.19f, 0.45f, 0.78f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawCircle(c, c, c, haloPaint)
+
+        val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(235, r, g, bl)
+        }
+        canvas.drawCircle(c, c, c * 0.19f, corePaint)
+        return bmp
     }
 
     /**
@@ -549,8 +676,8 @@ class WinterSnowEffect(
             if (x[i] < -margin) x[i] += w + margin * 2f
             else if (x[i] > w + margin) x[i] -= w + margin * 2f
 
-            // Certains flocons de couche moyenne/avant se posent sur le bord supérieur des tuiles
-            if (tileCount > 0 && d >= 0.30f) {
+            // Certains flocons de couche moyenne/avant se posent sur le bord supérieur des tuiles (mode complet uniquement)
+            if (!lightMode && tileCount > 0 && d >= 0.30f) {
                 val drawX = computeFlakeDrawX(i)
                 var settled = false
                 for (t in 0 until tileCount) {
@@ -593,8 +720,8 @@ class WinterSnowEffect(
             drawTopGarland(canvas, lastWidth)
         }
 
-        // 1. Accumulation progressive de neige (0dp au lancement -> 7.5dp max) sur le haut des tuiles
-        if (tileCount > 0) {
+        // 1. Accumulation progressive de neige (0dp au lancement -> 7.5dp max) sur le haut des tuiles (mode complet)
+        if (!lightMode && tileCount > 0) {
             drawTileSnowCaps(canvas, tileTargets, tileCount)
         }
 
@@ -708,61 +835,58 @@ class WinterSnowEffect(
 
     /**
      * Guirlande lumineuse très fine (4 drapés doux + 20 micro-ampoules chaudes à scintillement lent,
-     * basse luminosité adaptée aux dalles OLED). Zéro allocation par frame.
+     * basse luminosité adaptée aux dalles OLED). Utilise uniquement les sprites Bitmap pré-rendus
+     * avec variation d'alpha lente (zéro RadialGradient/drawCircle/allocation dans onDraw()).
      */
     private fun drawTopGarland(canvas: Canvas, widthPx: Float) {
-        val swags = 4
-        val swagW = widthPx / swags.toFloat()
-        val topY = 2.5f * density
-        val sagPx = 15.5f * density
+        if (widthPx != garlandWireBuiltWidth || density != garlandWireBuiltDensity) {
+            val swagW = widthPx / garlandSwags.toFloat()
+            val topY = 2.5f * density
+            val sagPx = 15.5f * density
 
-        garlandWirePath.reset()
-        garlandWirePath.moveTo(0f, topY)
-        for (s in 0 until swags) {
-            val x0 = s * swagW
-            val xMid = x0 + swagW * 0.5f
-            val x1 = x0 + swagW
-            garlandWirePath.quadTo(xMid, topY + sagPx * 2f, x1, topY)
+            garlandWirePath.reset()
+            garlandWirePath.moveTo(0f, topY)
+            for (s in 0 until garlandSwags) {
+                val x0 = s * swagW
+                val xMid = x0 + swagW * 0.5f
+                val x1 = x0 + swagW
+                garlandWirePath.quadTo(xMid, topY + sagPx * 2f, x1, topY)
+            }
+
+            var idx = 0
+            for (s in 0 until garlandSwags) {
+                val x0 = s * swagW
+                for (b in 1..garlandBulbsPerSwag) {
+                    val u = b.toFloat() / (garlandBulbsPerSwag + 1).toFloat()
+                    garlandBulbX[idx] = x0 + swagW * u
+                    // Courbe quadratique exacte B(u) = 2*u*(1-u)*sag + topY
+                    garlandBulbY[idx] = topY + (2f * u * (1f - u) * sagPx * 2f) + 1.8f * density
+                    idx++
+                }
+            }
+            garlandWireBuiltWidth = widthPx
+            garlandWireBuiltDensity = density
         }
+
         garlandWirePaint.strokeWidth = (1.1f * density).coerceAtLeast(1f)
         canvas.drawPath(garlandWirePath, garlandWirePaint)
 
-        val bulbsPerSwag = 5
-        val outerR = 11.5f * density
-        val midR = 5.6f * density
-        val coreR = 2.15f * density
+        val halfSprite = 11.5f * density
+        for (bulbIdx in 0 until garlandBulbCount) {
+            val bmp = garlandBulbBitmaps[bulbIdx % garlandBulbBitmaps.size]
+            if (bmp == null || bmp.isRecycled) continue
 
-        var bulbIdx = 0
-        for (s in 0 until swags) {
-            val x0 = s * swagW
-            for (b in 1..bulbsPerSwag) {
-                val u = b.toFloat() / (bulbsPerSwag + 1).toFloat()
-                val bx = x0 + swagW * u
-                // Courbe quadratique exacte B(u) = 2*u*(1-u)*sag + topY
-                val by = topY + (2f * u * (1f - u) * sagPx * 2f) + 1.8f * density
+            // Scintillement sinusoïdal très lent et asynchrone (cycle ~4 à 7 s), uniquement par alpha
+            val speed = 0.85f + (bulbIdx % 5) * 0.19f
+            val ph = bulbIdx * 1.31f
+            val pulse = 0.5f + 0.5f * sin((elapsed * speed + ph).toDouble()).toFloat()
+            val intensity = 0.34f + 0.54f * pulse
 
-                val rgb = garlandPalette[bulbIdx % garlandPalette.size]
-                val r = (rgb shr 16) and 0xFF
-                val g = (rgb shr 8) and 0xFF
-                val bl = rgb and 0xFF
-
-                // Scintillement sinusoïdal très lent et asynchrone (cycle ~4 à 7 s)
-                val speed = 0.85f + (bulbIdx % 5) * 0.19f
-                val ph = bulbIdx * 1.31f
-                val pulse = 0.5f + 0.5f * sin((elapsed * speed + ph).toDouble()).toFloat()
-                val intensity = 0.34f + 0.54f * pulse
-
-                // Halo doux multicouche à faible luminance (sans shader alloué par frame)
-                garlandGlowPaint.color = Color.argb((intensity * 30f).toInt().coerceIn(6, 36), r, g, bl)
-                canvas.drawCircle(bx, by, outerR, garlandGlowPaint)
-
-                garlandGlowPaint.color = Color.argb((intensity * 78f).toInt().coerceIn(18, 92), r, g, bl)
-                canvas.drawCircle(bx, by, midR, garlandGlowPaint)
-
-                garlandBulbPaint.color = Color.argb((intensity * 195f).toInt().coerceIn(70, 205), r, g, bl)
-                canvas.drawCircle(bx, by, coreR, garlandBulbPaint)
-                bulbIdx++
-            }
+            garlandSpritePaint.alpha = (intensity * 230f).toInt().coerceIn(58, 220)
+            val bx = garlandBulbX[bulbIdx]
+            val by = garlandBulbY[bulbIdx]
+            bulbDstRect.set(bx - halfSprite, by - halfSprite, bx + halfSprite, by + halfSprite)
+            canvas.drawBitmap(bmp, null, bulbDstRect, garlandSpritePaint)
         }
     }
 }

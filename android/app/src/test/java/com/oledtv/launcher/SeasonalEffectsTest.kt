@@ -1,6 +1,7 @@
 package com.oledtv.launcher
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,5 +66,57 @@ class SeasonalEffectsTest {
         assertEquals(0f, SnowAccumulationMath.driftProfile(1f, seed = 42), 0.001f)
         val mid = SnowAccumulationMath.driftProfile(0.5f, seed = 42)
         assertTrue("Expected positive mid snowdrift, got $mid", mid > 0.3f && mid <= 1f)
+    }
+
+    @Test
+    fun winterPerfProfileSwitchesToLightModeAtOrBelowScore4AndKeepsFullAt5Plus() {
+        for (score in 0..4) {
+            assertTrue("Score $score should be low GPU", SeasonalPerfProfile.isLowGpuScore(score))
+            val profile = SeasonalPerfProfile.resolveWinterProfile(score)
+            assertTrue(profile.lightMode)
+            assertEquals(SeasonalPerfProfile.LIGHT_WINTER_FLAKE_COUNT, profile.winterFlakeCount)
+            assertEquals(SeasonalPerfProfile.LIGHT_WEATHER_SNOW_FLAKE_COUNT, profile.weatherSnowFlakeCount)
+            assertFalse(profile.drawTileSnowCaps)
+            val fps = 1000f / profile.frameIntervalMs.toFloat()
+            assertTrue("Expected ~24-30 FPS throttle, got $fps fps", fps in 24f..30f)
+        }
+
+        // Flocons divisés par ~3 en mode léger (58 -> 20, 34 -> 12)
+        val ratio = SeasonalPerfProfile.FULL_WINTER_FLAKE_COUNT.toFloat() /
+            SeasonalPerfProfile.LIGHT_WINTER_FLAKE_COUNT.toFloat()
+        assertTrue("Expected ~3x flake reduction, got $ratio", ratio in 2.5f..3.5f)
+
+        for (score in 5..DevicePerfScorer.MAX_SCORE) {
+            assertFalse("Score $score should use full winter", SeasonalPerfProfile.isLowGpuScore(score))
+            val profile = SeasonalPerfProfile.resolveWinterProfile(score)
+            assertFalse(profile.lightMode)
+            assertEquals(SeasonalPerfProfile.FULL_WINTER_FLAKE_COUNT, profile.winterFlakeCount)
+            assertEquals(SeasonalPerfProfile.FULL_WEATHER_SNOW_FLAKE_COUNT, profile.weatherSnowFlakeCount)
+            assertEquals(SeasonalPerfProfile.FULL_FRAME_INTERVAL_MS, profile.frameIntervalMs)
+            assertTrue(profile.drawTileSnowCaps)
+        }
+    }
+
+    @Test
+    fun seasonalCatalogCreatesLightOrFullWinterEffectKeepingGarlandActive() {
+        val philipsLight = SeasonalCatalog.createEffectForKey("season:winter", gpuPerfScore = 3) as WinterSnowEffect
+        assertTrue(philipsLight.lightMode)
+        assertEquals(SeasonalPerfProfile.LIGHT_WINTER_FLAKE_COUNT, philipsLight.flakeCount)
+        assertTrue("Garland must remain enabled in light winter mode", philipsLight.garlandEnabled)
+
+        val weatherLight = SeasonalCatalog.createEffectForKey("weather:snow", gpuPerfScore = 4) as WinterSnowEffect
+        assertTrue(weatherLight.lightMode)
+        assertEquals(SeasonalPerfProfile.LIGHT_WEATHER_SNOW_FLAKE_COUNT, weatherLight.flakeCount)
+        assertFalse(weatherLight.garlandEnabled)
+
+        val fullWinter = SeasonalCatalog.createEffectForKey("season:winter", gpuPerfScore = 5) as WinterSnowEffect
+        assertFalse(fullWinter.lightMode)
+        assertEquals(SeasonalPerfProfile.FULL_WINTER_FLAKE_COUNT, fullWinter.flakeCount)
+        assertTrue(fullWinter.garlandEnabled)
+
+        // release() est sûr et idempotent (aucune exception ni référence pendante)
+        philipsLight.release()
+        philipsLight.release()
+        fullWinter.release()
     }
 }

@@ -21,6 +21,7 @@ class SeasonalOverlayView @JvmOverloads constructor(
     private var hostActive = false
     private var activeEffectKey: String = "none"
     private var effect: SeasonalEffect? = null
+    private var winterProfile: WinterRenderProfile = SeasonalPerfProfile.FULL_WINTER_PROFILE
 
     private var homeContainerRef: View? = null
     private var tileRows: List<ViewGroup> = emptyList()
@@ -38,18 +39,24 @@ class SeasonalOverlayView @JvmOverloads constructor(
     private val frameRunnable = object : Runnable {
         override fun run() {
             if (!running) return
+            val winterEffect = effect as? WinterSnowEffect
+            val frameDelayMs = if (winterEffect != null) {
+                winterProfile.frameIntervalMs
+            } else {
+                SeasonalPerfProfile.FULL_FRAME_INTERVAL_MS
+            }
             val now = SystemClock.uptimeMillis()
-            val dtMs = if (lastFrameMs == 0L) 16L else (now - lastFrameMs).coerceIn(1L, 50L)
+            val dtMs = if (lastFrameMs == 0L) frameDelayMs else (now - lastFrameMs).coerceIn(1L, 100L)
             lastFrameMs = now
-            if (effect is WinterSnowEffect) {
+            if (winterEffect != null && !winterEffect.lightMode) {
                 refreshVisibleTileTargets()
             } else {
                 activeTileCount = 0
             }
             effect?.update(dtMs / 1000f, width, height, tileTargets, activeTileCount)
             invalidate()
-            // ~30–40 fps fluide et sobre pour le GPU TV
-            postOnAnimationDelayed(this, 16L)
+            // Mode complet : ~30–40 fps ; Mode Hiver Léger (GPU <= 4/9) : ~24–30 fps sans freiner le D-pad 60 fps
+            postOnAnimationDelayed(this, frameDelayMs)
         }
     }
 
@@ -70,7 +77,8 @@ class SeasonalOverlayView @JvmOverloads constructor(
         effectMode: String = LauncherPrefsDefaults.SEASONAL_EFFECT_MODE,
         performanceMode: Boolean = false,
         liveWeatherCode: Int? = null,
-        garlandEnabled: Boolean = true
+        garlandEnabled: Boolean = true,
+        gpuPerfScore: Int = DevicePerfScorer.MAX_SCORE
     ) {
         val effectiveEnabled = enabled && !performanceMode
         val nextKey = if (!effectiveEnabled) {
@@ -83,13 +91,17 @@ class SeasonalOverlayView @JvmOverloads constructor(
             )
         }
 
+        val nextProfile = SeasonalPerfProfile.resolveWinterProfile(gpuPerfScore)
         val keyChanged = nextKey != activeEffectKey
+        val winterProfileChanged = nextProfile.lightMode != winterProfile.lightMode &&
+            (nextKey == "season:winter" || nextKey == "weather:snow")
         effectsEnabled = effectiveEnabled && nextKey != "none"
         activeEffectKey = nextKey
+        winterProfile = nextProfile
 
-        if (keyChanged) {
+        if (keyChanged || winterProfileChanged) {
             effect?.release()
-            effect = SeasonalCatalog.createEffectForKey(nextKey)
+            effect = SeasonalCatalog.createEffectForKey(nextKey, gpuPerfScore)
             if (width > 0 && height > 0) {
                 effect?.init(width, height, resources.displayMetrics.density)
             }
@@ -115,6 +127,14 @@ class SeasonalOverlayView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         if (w > 0 && h > 0) {
             effect?.init(w, h, resources.displayMetrics.density)
+        }
+        updateRunningState()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (width > 0 && height > 0) {
+            effect?.init(width, height, resources.displayMetrics.density)
         }
         updateRunningState()
     }

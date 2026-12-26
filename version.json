@@ -1,7 +1,7 @@
 {
-  "versionCode": 40,
-  "versionName": "1.1.0",
-  "changelog": "Version v1.1.0 : nouvelle vidéo de démo produit Cinetic (28 s, 1080p 30 fps, HEVC Main 10 / 10 bits, fond #000000 pur et dernière seconde en vrai noir OLED, badges grand public) et refonte native de l'animation de démarrage WelcomeOverlayView (3,2 s complet / 2,5 s fallback, courbes PathInterpolator + ressort amorti, zéro halo, fondu GPU vers le launcher, rotation des 20 phrases).",
+  "versionCode": 41,
+  "versionName": "1.1.2",
+  "changelog": "Version v1.1.2 : Mode Hiver Léger automatique sur TV à GPU modeste (score <= 4/9 : 20 flocons au lieu de 58, cadence décor ~27-28 FPS, guirlandes 100 % drawBitmap sans allocation, D-pad maintenu à 60 FPS, release() propre des bitmaps) et persistance anti-régression du score GPU dans SharedPreferences (SCORER_VERSION = 2, restauration immédiate même si EGL renvoie null, jamais écrasé par 0/Inconnu, bouton Recalculer le score GPU dans Santé TV). Validé sur Philips 55POS901F/12 (Android 8, QM161E, 51 Mo PSS).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

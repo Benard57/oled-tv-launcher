@@ -541,4 +541,10 @@ class LauncherPrefs(context: Context) {
         set(value) {
             prefs.edit().putFloat("perf_median_frame_ms_v3_1", value).apply()
         }
+
+    var cachedPerfScorerVersion: Int
+        get() = prefs.getInt("perf_scorer_version_v3_1", 0)
+        set(value) {
+            prefs.edit().putInt("perf_scorer_version_v3_1", value).apply()
+        }
 }

@@ -189,7 +189,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private val calmPerfCalibrateRunnable = Runnable {
         if (activityResumed && !welcomePlaying && !demoVideoPlaying && currentScreen == Screen.HOME) {
-            DevicePerfProbe.calibrateIfNeeded(applicationContext, prefs, executor)
+            DevicePerfProbe.calibrateIfNeeded(applicationContext, prefs, executor) {
+                mainHandler.post { applySeasonalOverlay() }
+            }
         }
     }
 
@@ -496,12 +498,14 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun applySeasonalOverlay() {
+        val perfScore = DevicePerfProbe.evaluateNow(this, prefs).score
         b.seasonalOverlay.configure(
             enabled = prefs.seasonalEffectsEnabled,
             effectMode = prefs.seasonalEffectMode,
             performanceMode = prefs.performanceMode,
             liveWeatherCode = lastWeatherReading?.weatherCode,
-            garlandEnabled = prefs.isGarlandEnabled
+            garlandEnabled = prefs.isGarlandEnabled,
+            gpuPerfScore = perfScore
         )
     }
 
@@ -3308,6 +3312,27 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         bindRowFocus(testAnimRow, "health_test_anim", isAction = true)
         list.addView(testAnimRow.root)
+
+        val recalcGpuRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        recalcGpuRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
+        recalcGpuRow.rowLabel.text = "Recalculer le score GPU"
+        recalcGpuRow.rowSub.visibility = View.VISIBLE
+        recalcGpuRow.rowSub.text = "Relance la sonde EGL/GPU et met à jour le cache"
+        recalcGpuRow.rowValue.visibility = View.VISIBLE
+        recalcGpuRow.rowValue.text = "Recalculer ↻"
+        recalcGpuRow.root.setOnClickListener {
+            recalcGpuRow.rowValue.text = "Mesure…"
+            DevicePerfProbe.recalibrateNow(applicationContext, prefs, executor) { result ->
+                mainHandler.post {
+                    recalcGpuRow.rowValue.text = "Recalculer ↻"
+                    updateTvHealthRowsInPlace()
+                    applySeasonalOverlay()
+                    showToast("Score GPU : ${result.score}/${result.maxScore} (${result.glRenderer})")
+                }
+            }
+        }
+        bindRowFocus(recalcGpuRow, "health_recalc_gpu", isAction = true)
+        list.addView(recalcGpuRow.root)
 
         updateTvHealthRowsInPlace()
         startHealthMonitoring()

@@ -121,6 +121,97 @@ class V3FeaturesTest {
         assertTrue(WelcomeOverlayView.FALLBACK_DURATION_MS in 2000L..3000L)
     }
 
+    @Test
+    fun `PerfCachePolicy saves first valid score and restores it on next boot when EGL is null`() {
+        val fp = "Philips/QM161E/55POS901F:8.0.0"
+
+        // 1. Premier calcul valide (Philips 55POS901F/12 : score réel 3/9)
+        val initialCache = PerfCacheSnapshot()
+        val saved = PerfCachePolicy.mergeForSave(
+            previous = initialCache,
+            candidateScore = 3,
+            candidateRenderer = "PowerVR Rogue GE8300",
+            candidateMedianFrameMs = 26.5f,
+            currentFingerprint = fp
+        )
+        assertEquals(3, saved.score)
+        assertEquals("PowerVR Rogue GE8300", saved.glRenderer)
+        assertEquals(fp, saved.fingerprint)
+        assertEquals(DevicePerfScorer.SCORER_VERSION, saved.scorerVersion)
+        assertTrue(PerfCachePolicy.isUsableCache(saved, fp))
+
+        // 2. Démarrage suivant : EGL pas prêt (glRenderer = null) et frame-time mauvais/absent
+        val nextBootSignals = DevicePerfSignals(
+            isLowRamDevice = false,
+            totalRamMb = 1024L,
+            cpuCores = 2,
+            glRenderer = null,
+            medianFrameMs = 45f,
+            performanceMode = false
+        )
+        // Sans cache, le calcul brut tomberait à 0/9 (SKIP / Inconnu)
+        val rawWithoutCache = DevicePerfScorer.evaluate(nextBootSignals)
+        assertEquals(0, rawWithoutCache.score)
+        assertEquals(WelcomeAnimDecision.SKIP, rawWithoutCache.decision)
+
+        // Avec cache, le score 3/9 et le renderer sont restaurés immédiatement (FALLBACK, pas 0/9)
+        val resolved = PerfCachePolicy.resolveWithCache(nextBootSignals, saved, fp)
+        assertEquals(3, resolved.score)
+        assertEquals("PowerVR Rogue GE8300", resolved.glRenderer)
+        assertEquals(WelcomeAnimDecision.FALLBACK, resolved.decision)
+    }
+
+    @Test
+    fun `PerfCachePolicy never overwrites a valid cached score with temporary 0 or Unknown failure`() {
+        val fp = "Philips/QM161E/55POS901F:8.0.0"
+        val validCache = PerfCacheSnapshot(
+            score = 3,
+            glRenderer = "PowerVR Rogue GE8300",
+            medianFrameMs = 25f,
+            fingerprint = fp,
+            scorerVersion = DevicePerfScorer.SCORER_VERSION
+        )
+
+        // Échec temporaire au boot : score 0 + renderer null
+        val afterNullFailure = PerfCachePolicy.mergeForSave(
+            previous = validCache,
+            candidateScore = 0,
+            candidateRenderer = null,
+            candidateMedianFrameMs = null,
+            currentFingerprint = fp
+        )
+        assertEquals(3, afterNullFailure.score)
+        assertEquals("PowerVR Rogue GE8300", afterNullFailure.glRenderer)
+        assertEquals(25f, afterNullFailure.medianFrameMs, 0.01f)
+
+        // Échec temporaire même lors d'un recalcul forcé : score 0 + "Inconnu"
+        val afterForcedFailure = PerfCachePolicy.mergeForSave(
+            previous = validCache,
+            candidateScore = 0,
+            candidateRenderer = "Inconnu",
+            candidateMedianFrameMs = -1f,
+            currentFingerprint = fp,
+            allowScoreDecrease = true
+        )
+        assertEquals(3, afterForcedFailure.score)
+        assertEquals("PowerVR Rogue GE8300", afterForcedFailure.glRenderer)
+
+        // Le Mode Performance reste prioritaire côté décision sans corrompre le cache
+        val perfVeto = PerfCachePolicy.resolveWithCache(
+            signals = DevicePerfSignals(
+                isLowRamDevice = false,
+                totalRamMb = 1536L,
+                cpuCores = 4,
+                glRenderer = null,
+                medianFrameMs = null,
+                performanceMode = true
+            ),
+            cache = validCache,
+            currentFingerprint = fp
+        )
+        assertEquals(WelcomeAnimDecision.SKIP, perfVeto.decision)
+    }
+
     // ---------- 2. FrameMetricsBuffer (Santé TV) ----------
 
     @Test
