@@ -1,7 +1,7 @@
 {
-  "versionCode": 45,
-  "versionName": "1.1.6",
-  "changelog": "Version v1.1.6 : Retrait du branchement du slider « Volume musique » sur AudioManager.STREAM_MUSIC (évite toute modification du volume global TV / barre de son via HDMI eARC / CEC). Le réglage de volume gère à nouveau uniquement le gain interne des musiques locales d'ambiance du launcher. Les améliorations HDMI-CEC (playback_1 -> Lecteur Blu-ray, logos officiels Blu-ray Disc et Canal+) et la correction DPAD_LEFT des Paramètres sont conservées.",
+  "versionCode": 46,
+  "versionName": "1.1.7",
+  "changelog": "Version v1.1.7 : Portail téléphone QR code enrichi d'un outil de recadrage interactif 16:9 verrouillé (glisser-déposer tactile, pincement 2 doigts, curseur de zoom et aperçu multi-photos avant envoi 4K, avec export exact 16:9 et support serveur X-Crop-Rect) ; harmonisation visuelle complète du bouton « Importer .json » avec « Exporter .json » et les autres boutons d'action.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

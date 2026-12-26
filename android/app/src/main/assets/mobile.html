@@ -108,8 +108,53 @@
             transition-duration: 0.01ms !important;
         }
     }
-    button.ghost { width: 100%; padding: 11px 14px; border: 1px solid rgba(255,255,255,.14); border-radius: 12px;
-        background: rgba(255,255,255,.06); color: #f4f5f7; font: 600 14px inherit; cursor: pointer; }
+    .ghost {
+        width: 100%; min-height: 44px; padding: 11px 14px;
+        border: 1px solid rgba(255,255,255,.14); border-radius: 12px;
+        background: rgba(255,255,255,.06); color: #f4f5f7;
+        font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        text-align: center; text-decoration: none; cursor: pointer; margin: 0;
+        appearance: none; -webkit-appearance: none;
+        transition: transform .15s ease, background .15s ease, border-color .15s ease;
+    }
+    .ghost:active:not(:disabled) { transform: scale(0.98); background: rgba(255,255,255,.1); }
+    .ghost:disabled { opacity: .4; cursor: default; }
+    .crop-card { display: none; margin-bottom: 12px; }
+    .crop-card.active { display: block; }
+    .crop-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .crop-nav { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .crop-step-btn { width: 32px; height: 32px; padding: 0; border-radius: 10px; border: 1px solid rgba(255,255,255,.14);
+        background: rgba(255,255,255,.06); color: #f4f5f7; font: 700 14px inherit; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .crop-step-btn:disabled { opacity: .3; cursor: default; }
+    .crop-title { font-size: 13px; font-weight: 600; color: #f4f5f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .crop-badge { font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 99px; white-space: nowrap; flex-shrink: 0;
+        background: rgba(165,180,252,.16); color: #c7d2fe; border: 1px solid rgba(165,180,252,.32); }
+    .crop-badge.ok { background: rgba(74,222,128,.14); color: #86efac; border-color: rgba(74,222,128,.32); }
+    .crop-change-btn { padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14);
+        background: rgba(255,255,255,.06); color: rgba(244,245,247,.88); font: 600 12px inherit; cursor: pointer;
+        display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; flex-shrink: 0; }
+    .crop-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden;
+        background: #000; border: 1.5px solid rgba(255,255,255,.28); touch-action: none; user-select: none;
+        -webkit-user-select: none; cursor: grab; }
+    .crop-stage.dragging { cursor: grabbing; border-color: #a5b4fc; }
+    .crop-stage canvas { display: block; width: 100%; height: 100%; }
+    .crop-grid { position: absolute; inset: 0; pointer-events: none; opacity: .28; transition: opacity .18s ease;
+        background-image:
+            linear-gradient(to right, transparent 33.2%, rgba(255,255,255,.55) 33.3%, transparent 33.7%, transparent 66.5%, rgba(255,255,255,.55) 66.6%, transparent 67%),
+            linear-gradient(to bottom, transparent 33.2%, rgba(255,255,255,.55) 33.3%, transparent 33.7%, transparent 66.5%, rgba(255,255,255,.55) 66.6%, transparent 67%); }
+    .crop-stage.dragging .crop-grid { opacity: .65; }
+    .crop-ratio-pill { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 99px; pointer-events: none;
+        background: rgba(5,5,11,.76); border: 1px solid rgba(255,255,255,.18); color: #f4f5f7; font-size: 11px; font-weight: 700; }
+    .crop-drag-hint { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); pointer-events: none;
+        padding: 4px 10px; border-radius: 99px; background: rgba(5,5,11,.78); color: rgba(244,245,247,.9);
+        font-size: 11.5px; font-weight: 600; white-space: nowrap; transition: opacity .25s ease; }
+    .crop-drag-hint.hidden { opacity: 0; }
+    .crop-controls { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    .crop-zoom-label { font-size: 12px; font-weight: 600; color: rgba(244,245,247,.7); min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
+    .crop-zoom { flex: 1; accent-color: #a5b4fc; height: 28px; margin: 0; cursor: pointer; }
+    .crop-reset { width: auto; min-height: 34px; padding: 6px 11px; font-size: 12.5px; border-radius: 10px; }
     .search-row { display: flex; gap: 8px; }
     input[type="text"] { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.16);
         background: rgba(0,0,0,.35); color: #f4f5f7; font: 15px inherit; outline: none; }
@@ -122,7 +167,11 @@
     .backup-box { margin-top: 16px; padding: 14px 16px; border-radius: 16px; background: rgba(255,255,255,.03);
         border: 1px solid rgba(255,255,255,.08); }
     .backup-box h2 { margin: 0 0 8px; font-size: 14px; color: rgba(244,245,247,.8); }
-    .backup-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .backup-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: stretch; }
+    .backup-actions .primary {
+        min-height: 44px; padding: 11px 14px; border-radius: 12px; font-size: 14px; line-height: 1.2;
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
     .season-block { margin-bottom: 14px; }
     .season-label { font-size: 12.5px; color: rgba(244,245,247,.62); margin-bottom: 8px; font-weight: 600; }
     .season-grid { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -149,15 +198,40 @@
 
     <!-- Onglet Photos -->
     <section class="panel active" id="panel-photos">
-        <label class="pick" id="photo-pick">
+        <label class="pick" id="photo-pick" for="photo-file">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>
             </svg>
             <span>Choisir une ou plusieurs photos</span>
             <span class="count-pill" id="photo-pill"></span>
-            <input id="photo-file" type="file" accept="image/*" multiple hidden>
         </label>
-        <div class="info" id="photo-info">Les photos sont adaptées en 4K et ajoutées au diaporama.</div>
+        <input id="photo-file" type="file" accept="image/*" multiple hidden>
+
+        <div class="crop-card" id="crop-card">
+            <div class="crop-top">
+                <div class="crop-nav">
+                    <button class="crop-step-btn" id="crop-prev" type="button" aria-label="Photo précédente" style="display:none">◀</button>
+                    <span class="crop-title" id="crop-title">Photo 1 / 1</span>
+                    <button class="crop-step-btn" id="crop-next" type="button" aria-label="Photo suivante" style="display:none">▶</button>
+                    <span class="crop-badge" id="crop-badge">Recadrage 16:9</span>
+                </div>
+                <label class="crop-change-btn" for="photo-file">Changer</label>
+            </div>
+            <div class="crop-stage" id="crop-stage">
+                <canvas id="crop-canvas"></canvas>
+                <div class="crop-grid" aria-hidden="true"></div>
+                <span class="crop-ratio-pill">16:9 TV</span>
+                <span class="crop-drag-hint" id="crop-drag-hint">Glisse pour recadrer · Pince pour zoomer</span>
+            </div>
+            <div class="crop-controls">
+                <span style="font-size:13px;opacity:.75" aria-hidden="true">🔍</span>
+                <input class="crop-zoom" id="crop-zoom" type="range" min="1" max="3" step="0.02" value="1" aria-label="Zoom du recadrage">
+                <span class="crop-zoom-label" id="crop-zoom-val">1.0×</span>
+                <button class="ghost crop-reset" id="crop-reset" type="button">Centrer</button>
+            </div>
+        </div>
+
+        <div class="info" id="photo-info">Les photos sont recadrées en 16:9 selon ton cadrage, adaptées en 4K et ajoutées au diaporama.</div>
         <div class="send-slot">
             <button class="primary send-btn" id="photo-send" disabled type="button">
                 <span class="send-progress" id="photo-fill" aria-hidden="true"></span>
@@ -245,11 +319,9 @@
         <h2>Sauvegarde &amp; Clonage inter-TV (.json)</h2>
         <div class="backup-actions">
             <button class="ghost" id="cfg-export" type="button">⬇ Exporter .json</button>
-            <label class="ghost" style="display:flex;align-items:center;justify-content:center;cursor:pointer">
-                ⬆ Importer .json
-                <input id="cfg-import" type="file" accept="application/json,.json" hidden>
-            </label>
+            <label class="ghost" for="cfg-import">⬆ Importer .json</label>
         </div>
+        <input id="cfg-import" type="file" accept="application/json,.json" hidden>
         <div class="backup-actions" style="margin-top:8px">
             <button class="ghost" id="cfg-save-phone" type="button">📱 Mémoriser cette TV</button>
             <button class="primary" id="cfg-apply-phone" type="button" style="display:none">⚡ Appliquer sur cette TV</button>
@@ -278,6 +350,9 @@
         document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('active'); });
         var target = document.getElementById('panel-' + tabName);
         if (target) target.classList.add('active');
+        if (tabName === 'photos' && typeof renderActiveCrop === 'function' && cropCard && cropCard.classList.contains('active')) {
+            renderActiveCrop();
+        }
     }
     tabs.forEach(function (t) {
         t.addEventListener('click', function () {
@@ -494,74 +569,404 @@
         };
     }
 
-    // --- Photos ---
-    var photoFiles = [];
+    // --- Photos + Recadrage interactif 16:9 ---
+    var TARGET_RATIO = 16 / 9;
+    var photoItems = [];
+    var activePhotoIdx = 0;
     var photoInput = document.getElementById('photo-file');
     var photoPick = document.getElementById('photo-pick');
-    var photoPill = document.getElementById('photo-pill');
     var photoInfo = document.getElementById('photo-info');
     var photoSend = document.getElementById('photo-send');
+    var cropCard = document.getElementById('crop-card');
+    var cropStage = document.getElementById('crop-stage');
+    var cropCanvas = document.getElementById('crop-canvas');
+    var cropPrev = document.getElementById('crop-prev');
+    var cropNext = document.getElementById('crop-next');
+    var cropTitle = document.getElementById('crop-title');
+    var cropBadge = document.getElementById('crop-badge');
+    var cropDragHint = document.getElementById('crop-drag-hint');
+    var cropZoomInput = document.getElementById('crop-zoom');
+    var cropZoomVal = document.getElementById('crop-zoom-val');
+    var cropResetBtn = document.getElementById('crop-reset');
     var photoMorph = createMorphButton(
         photoSend,
         document.getElementById('photo-send-label'),
         document.getElementById('photo-fill')
     );
 
+    function clampVal(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    function computeItemCrop(item) {
+        var natW = item.naturalW || 16;
+        var natH = item.naturalH || 9;
+        var baseW = natW;
+        var baseH = natW / TARGET_RATIO;
+        if (baseH > natH) {
+            baseH = natH;
+            baseW = natH * TARGET_RATIO;
+        }
+        var zoom = clampVal(item.zoom || 1, 1, 3);
+        var sw = baseW / zoom;
+        var sh = baseH / zoom;
+        var minCx = sw / (2 * natW);
+        var maxCx = 1 - minCx;
+        var minCy = sh / (2 * natH);
+        var maxCy = 1 - minCy;
+        item.cx = clampVal(item.cx, minCx, maxCx);
+        item.cy = clampVal(item.cy, minCy, maxCy);
+        item.zoom = zoom;
+        var sx = clampVal(item.cx * natW - sw / 2, 0, Math.max(0, natW - sw));
+        var sy = clampVal(item.cy * natH - sh / 2, 0, Math.max(0, natH - sh));
+        return { sx: sx, sy: sy, sw: sw, sh: sh, natW: natW, natH: natH };
+    }
+
+    function renderActiveCrop() {
+        var item = photoItems[activePhotoIdx];
+        if (!item || !item.img) return;
+        var rect = computeItemCrop(item);
+
+        var stageRect = cropStage.getBoundingClientRect();
+        var cssW = Math.max(240, Math.round(stageRect.width || 400));
+        var cssH = Math.max(135, Math.round(cssW / TARGET_RATIO));
+        var dpr = Math.min(2, window.devicePixelRatio || 1);
+        var targetW = Math.round(cssW * dpr);
+        var targetH = Math.round(cssH * dpr);
+        if (cropCanvas.width !== targetW || cropCanvas.height !== targetH) {
+            cropCanvas.width = targetW;
+            cropCanvas.height = targetH;
+        }
+        var ctx = cropCanvas.getContext('2d');
+        if (ctx) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.clearRect(0, 0, targetW, targetH);
+            ctx.drawImage(item.img, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, targetW, targetH);
+        }
+
+        var multi = photoItems.length > 1;
+        cropPrev.style.display = multi ? 'inline-flex' : 'none';
+        cropNext.style.display = multi ? 'inline-flex' : 'none';
+        cropPrev.disabled = activePhotoIdx <= 0;
+        cropNext.disabled = activePhotoIdx >= photoItems.length - 1;
+        cropTitle.textContent = multi
+            ? ('Photo ' + (activePhotoIdx + 1) + ' / ' + photoItems.length)
+            : item.file.name;
+
+        if (!item.needsCrop && !item.edited) {
+            cropBadge.textContent = '16:9 natif ✓';
+            cropBadge.classList.add('ok');
+        } else if (item.edited) {
+            cropBadge.textContent = 'Cadrage 16:9 ✓';
+            cropBadge.classList.add('ok');
+        } else {
+            cropBadge.textContent = 'Recadrage 16:9';
+            cropBadge.classList.remove('ok');
+        }
+
+        cropDragHint.classList.toggle('hidden', item.edited || (!item.needsCrop && item.zoom <= 1.001));
+        cropZoomInput.value = item.zoom.toFixed(2);
+        cropZoomVal.textContent = item.zoom.toFixed(1) + '×';
+
+        var cropW = Math.round(rect.sw);
+        var cropH = Math.round(rect.sh);
+        var needCropCount = photoItems.filter(function (it) { return it.needsCrop; }).length;
+        var extra = multi && needCropCount > 0
+            ? (' · ' + needCropCount + ' non-16:9 (navigue avec ◀ ▶ pour ajuster)')
+            : '';
+        photoInfo.innerHTML = 'Zone 16:9 : <b>' + cropW + ' × ' + cropH + ' px</b> · <span class="hint4k">adaptation 4K</span>' + extra;
+    }
+
+    function revokeOldPhotoUrls() {
+        photoItems.forEach(function (it) {
+            if (it.url) {
+                try { URL.revokeObjectURL(it.url); } catch (e) {}
+            }
+        });
+    }
+
+    function loadPhotoItem(file) {
+        return new Promise(function (resolve) {
+            var url = URL.createObjectURL(file);
+            var img = new Image();
+            img.onload = function () {
+                var w = img.naturalWidth || 16;
+                var h = img.naturalHeight || 9;
+                var ratio = w / h;
+                resolve({
+                    file: file,
+                    url: url,
+                    img: img,
+                    naturalW: w,
+                    naturalH: h,
+                    needsCrop: Math.abs(ratio - TARGET_RATIO) > 0.02,
+                    cx: 0.5,
+                    cy: 0.5,
+                    zoom: 1.0,
+                    edited: false
+                });
+            };
+            img.onerror = function () {
+                resolve({
+                    file: file,
+                    url: url,
+                    img: null,
+                    naturalW: 16,
+                    naturalH: 9,
+                    needsCrop: false,
+                    cx: 0.5,
+                    cy: 0.5,
+                    zoom: 1.0,
+                    edited: false
+                });
+            };
+            img.src = url;
+        });
+    }
+
     photoInput.addEventListener('change', function () {
-        photoFiles = photoInput.files ? Array.prototype.slice.call(photoInput.files) : [];
-        if (!photoFiles.length) return;
+        var files = photoInput.files ? Array.prototype.slice.call(photoInput.files) : [];
+        photoInput.value = '';
+        if (!files.length) return;
+
+        revokeOldPhotoUrls();
         photoMorph.cancelPendingReset();
         photoSend.classList.remove('is-uploading', 'is-done');
         document.getElementById('photo-fill').style.transform = 'scaleX(0)';
-        photoPick.style.backgroundImage = 'url(' + URL.createObjectURL(photoFiles[0]) + ')';
-        photoPick.classList.add('has');
-        photoPill.textContent = photoFiles.length > 1 ? (photoFiles.length + ' photos') : '1 photo';
-        var mb = (photoFiles.reduce(function (a, f) { return a + f.size; }, 0) / 1048576).toFixed(1) + ' Mo';
-        photoInfo.innerHTML = '<b>' + (photoFiles.length === 1 ? esc(photoFiles[0].name) : photoFiles.length + ' photos') +
-            '</b> · ' + mb + ' · <span class="hint4k">adaptation 4K</span>';
-        photoSend.disabled = false;
-        photoMorph.setLabel(photoFiles.length > 1 ? ('Envoyer ' + photoFiles.length + ' photos') : 'Envoyer sur la TV');
+        photoSend.disabled = true;
+        photoInfo.textContent = 'Chargement de l’aperçu 16:9…';
+
+        Promise.all(files.map(loadPhotoItem)).then(function (items) {
+            photoItems = items;
+            var firstNeedingCrop = items.findIndex(function (it) { return it.needsCrop; });
+            activePhotoIdx = firstNeedingCrop >= 0 ? firstNeedingCrop : 0;
+
+            var hasRenderable = items.some(function (it) { return !!it.img; });
+            if (hasRenderable) {
+                photoPick.style.display = 'none';
+                cropCard.classList.add('active');
+                renderActiveCrop();
+            } else {
+                cropCard.classList.remove('active');
+                photoPick.style.display = '';
+                photoInfo.innerHTML = '<b>' + items.length + ' photo(s)</b> · <span class="hint4k">adaptation 4K</span>';
+            }
+            photoSend.disabled = false;
+            photoMorph.setLabel(items.length > 1 ? ('Envoyer ' + items.length + ' photos (16:9)') : 'Envoyer sur la TV');
+        });
     });
 
+    cropPrev.addEventListener('click', function () {
+        if (activePhotoIdx > 0) {
+            activePhotoIdx--;
+            renderActiveCrop();
+        }
+    });
+    cropNext.addEventListener('click', function () {
+        if (activePhotoIdx < photoItems.length - 1) {
+            activePhotoIdx++;
+            renderActiveCrop();
+        }
+    });
+    cropZoomInput.addEventListener('input', function () {
+        var item = photoItems[activePhotoIdx];
+        if (!item) return;
+        item.zoom = clampVal(parseFloat(cropZoomInput.value) || 1, 1, 3);
+        item.edited = true;
+        renderActiveCrop();
+    });
+    cropResetBtn.addEventListener('click', function () {
+        var item = photoItems[activePhotoIdx];
+        if (!item) return;
+        item.cx = 0.5;
+        item.cy = 0.5;
+        item.zoom = 1.0;
+        item.edited = false;
+        renderActiveCrop();
+    });
+
+    // Glisser-déposer + pincement tactile (2 doigts) + molette sur l'aperçu 16:9
+    var activePointers = new Map();
+    var dragState = null;
+    var pinchState = null;
+
+    function pointerDistance(a, b) {
+        var dx = a.x - b.x;
+        var dy = a.y - b.y;
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    cropStage.addEventListener('pointerdown', function (e) {
+        var item = photoItems[activePhotoIdx];
+        if (!item || !item.img) return;
+        e.preventDefault();
+        try { cropStage.setPointerCapture(e.pointerId); } catch (err) {}
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        cropStage.classList.add('dragging');
+
+        if (activePointers.size === 1) {
+            dragState = {
+                startX: e.clientX,
+                startY: e.clientY,
+                startCx: item.cx,
+                startCy: item.cy
+            };
+            pinchState = null;
+        } else if (activePointers.size === 2) {
+            var pts = Array.from(activePointers.values());
+            pinchState = {
+                startDist: Math.max(10, pointerDistance(pts[0], pts[1])),
+                startZoom: item.zoom
+            };
+            dragState = null;
+        }
+    });
+
+    cropStage.addEventListener('pointermove', function (e) {
+        if (!activePointers.has(e.pointerId)) return;
+        var item = photoItems[activePhotoIdx];
+        if (!item || !item.img) return;
+        e.preventDefault();
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (activePointers.size === 2 && pinchState) {
+            var pts = Array.from(activePointers.values());
+            var dist = pointerDistance(pts[0], pts[1]);
+            item.zoom = clampVal(pinchState.startZoom * (dist / pinchState.startDist), 1, 3);
+            item.edited = true;
+            renderActiveCrop();
+        } else if (activePointers.size === 1 && dragState) {
+            var rect = computeItemCrop(item);
+            var stageW = Math.max(1, cropStage.clientWidth);
+            var dispScale = stageW / rect.sw;
+            var dx = e.clientX - dragState.startX;
+            var dy = e.clientY - dragState.startY;
+            item.cx = dragState.startCx - (dx / dispScale) / rect.natW;
+            item.cy = dragState.startCy - (dy / dispScale) / rect.natH;
+            item.edited = true;
+            renderActiveCrop();
+        }
+    });
+
+    function endCropPointer(e) {
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 0) {
+            cropStage.classList.remove('dragging');
+            dragState = null;
+            pinchState = null;
+        } else if (activePointers.size === 1) {
+            var item = photoItems[activePhotoIdx];
+            var remaining = Array.from(activePointers.values())[0];
+            if (item && remaining) {
+                dragState = {
+                    startX: remaining.x,
+                    startY: remaining.y,
+                    startCx: item.cx,
+                    startCy: item.cy
+                };
+            }
+            pinchState = null;
+        }
+    }
+    cropStage.addEventListener('pointerup', endCropPointer);
+    cropStage.addEventListener('pointercancel', endCropPointer);
+    cropStage.addEventListener('wheel', function (e) {
+        var item = photoItems[activePhotoIdx];
+        if (!item || !item.img) return;
+        e.preventDefault();
+        var delta = e.deltaY < 0 ? 0.1 : -0.1;
+        item.zoom = clampVal(item.zoom + delta, 1, 3);
+        item.edited = true;
+        renderActiveCrop();
+    }, { passive: false });
+
+    window.addEventListener('resize', function () {
+        if (cropCard.classList.contains('active')) renderActiveCrop();
+    });
+
+    function preparePhotoPayload(item) {
+        return new Promise(function (resolve) {
+            if (!item.img || (!item.needsCrop && !item.edited)) {
+                resolve({ blob: item.file, mime: item.file.type || 'image/jpeg', cropHeader: null });
+                return;
+            }
+            var rect = computeItemCrop(item);
+            var cropHeader = [
+                (rect.sx / rect.natW).toFixed(6),
+                (rect.sy / rect.natH).toFixed(6),
+                (rect.sw / rect.natW).toFixed(6),
+                (rect.sh / rect.natH).toFixed(6)
+            ].join(',');
+            try {
+                var outW = Math.min(3840, Math.max(16, Math.round(rect.sw)));
+                var outH = outW >= 3840 ? 2160 : Math.max(9, Math.round(outW / TARGET_RATIO));
+                var c = document.createElement('canvas');
+                c.width = outW;
+                c.height = outH;
+                var ctx = c.getContext('2d');
+                if (!ctx) throw new Error('no-2d');
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                ctx.drawImage(item.img, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, outW, outH);
+                c.toBlob(function (blob) {
+                    if (blob && blob.size > 0) {
+                        resolve({ blob: blob, mime: 'image/jpeg', cropHeader: null });
+                    } else {
+                        resolve({ blob: item.file, mime: item.file.type || 'image/jpeg', cropHeader: cropHeader });
+                    }
+                }, 'image/jpeg', 0.94);
+            } catch (err) {
+                resolve({ blob: item.file, mime: item.file.type || 'image/jpeg', cropHeader: cropHeader });
+            }
+        });
+    }
+
     photoSend.addEventListener('click', function () {
-        if (!photoFiles.length) return;
+        if (!photoItems.length) return;
         photoMorph.startUpload();
         sendPhoto(0);
     });
 
     function sendPhoto(idx) {
-        if (idx >= photoFiles.length) {
-            photoInfo.innerHTML = '<span class="ok-msg">✓ ' + photoFiles.length + ' photo(s) envoyée(s) sur la TV !</span>';
+        if (idx >= photoItems.length) {
+            photoInfo.innerHTML = '<span class="ok-msg">✓ ' + photoItems.length + ' photo(s) recadrée(s) en 16:9 et envoyée(s) sur la TV !</span>';
             photoMorph.complete('Envoyer d’autres photos');
             setTimeout(refreshStatus, 1200);
             return;
         }
-        var f = photoFiles[idx], total = photoFiles.length;
-        photoInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… 0 %';
-        var xhr = new XMLHttpRequest();
-        xhr.open('POST', base + '/upload');
-        xhr.setRequestHeader('Content-Type', f.type || 'image/jpeg');
-        xhr.setRequestHeader('X-Photo-Index', String(idx + 1));
-        xhr.setRequestHeader('X-Photo-Total', String(total));
-        xhr.upload.onprogress = function (e) {
-            if (e.lengthComputable) {
-                var ratio = (idx + e.loaded / e.total) / total;
-                photoMorph.setProgress(ratio);
-                photoInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… ' + Math.round(ratio * 100) + ' %';
+        var item = photoItems[idx], total = photoItems.length;
+        photoInfo.textContent = (total > 1 ? ('Préparation 16:9 ' + (idx + 1) + ' / ' + total) : 'Préparation du cadrage 16:9') + '…';
+        preparePhotoPayload(item).then(function (payload) {
+            photoInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… 0 %';
+            var xhr = new XMLHttpRequest();
+            xhr.open('POST', base + '/upload');
+            xhr.setRequestHeader('Content-Type', payload.mime);
+            xhr.setRequestHeader('X-Photo-Index', String(idx + 1));
+            xhr.setRequestHeader('X-Photo-Total', String(total));
+            if (payload.cropHeader) {
+                xhr.setRequestHeader('X-Crop-Rect', payload.cropHeader);
             }
-        };
-        xhr.onload = function () {
-            if (xhr.status === 200) sendPhoto(idx + 1);
-            else {
-                photoInfo.innerHTML = '<span class="err">' + esc(xhr.responseText || ('Erreur ' + xhr.status)) + '</span>';
+            xhr.upload.onprogress = function (e) {
+                if (e.lengthComputable) {
+                    var ratio = (idx + e.loaded / e.total) / total;
+                    photoMorph.setProgress(ratio);
+                    photoInfo.textContent = (total > 1 ? ('Envoi ' + (idx + 1) + ' / ' + total) : 'Envoi en cours') + '… ' + Math.round(ratio * 100) + ' %';
+                }
+            };
+            xhr.onload = function () {
+                if (xhr.status === 200) sendPhoto(idx + 1);
+                else {
+                    photoInfo.innerHTML = '<span class="err">' + esc(xhr.responseText || ('Erreur ' + xhr.status)) + '</span>';
+                    photoMorph.fail('Réessayer');
+                }
+            };
+            xhr.onerror = function () {
+                photoInfo.innerHTML = '<span class="err">Connexion perdue.</span>';
                 photoMorph.fail('Réessayer');
-            }
-        };
-        xhr.onerror = function () {
-            photoInfo.innerHTML = '<span class="err">Connexion perdue.</span>';
-            photoMorph.fail('Réessayer');
-        };
-        xhr.send(f);
+            };
+            xhr.send(payload.blob);
+        });
     }
 
     // --- Musique ---
@@ -722,6 +1127,7 @@
     });
     document.getElementById('cfg-import').addEventListener('change', function (e) {
         var f = e.target.files && e.target.files[0];
+        e.target.value = '';
         if (!f) return;
         f.text().then(sendConfigJson);
     });

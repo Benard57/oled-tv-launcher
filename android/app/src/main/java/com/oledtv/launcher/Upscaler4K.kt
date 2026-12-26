@@ -25,6 +25,20 @@ object Upscaler4K {
     const val TARGET_H = 2160
     const val DEFAULT_SHARPEN = 0.35f
 
+    data class NormalizedCropRect(
+        val x: Float,
+        val y: Float,
+        val w: Float,
+        val h: Float
+    )
+
+    data class PixelCropRect(
+        val x: Int,
+        val y: Int,
+        val width: Int,
+        val height: Int
+    )
+
     data class UpscaleResult(
         val origW: Int,
         val origH: Int,
@@ -33,6 +47,66 @@ object Upscaler4K {
         val upscaled: Boolean,
         val durationMs: Long
     )
+
+    /**
+     * Calcule la zone source 16:9 en pixels à partir d'un cadrage normalisé optionnel (0..1)
+     * envoyé par le portail téléphone, ou d'un recadrage centré 16:9 par défaut.
+     */
+    fun computeCropRect(
+        origW: Int,
+        origH: Int,
+        customCrop: NormalizedCropRect? = null
+    ): PixelCropRect {
+        require(origW > 0 && origH > 0) { "Dimensions invalides" }
+
+        if (customCrop != null &&
+            customCrop.x.isFinite() && customCrop.y.isFinite() &&
+            customCrop.w.isFinite() && customCrop.h.isFinite() &&
+            customCrop.w > 0.01f && customCrop.h > 0.01f
+        ) {
+            val nx = customCrop.x.coerceIn(0f, 1f)
+            val ny = customCrop.y.coerceIn(0f, 1f)
+            val nw = customCrop.w.coerceIn(0.01f, 1f - nx)
+            val nh = customCrop.h.coerceIn(0.01f, 1f - ny)
+
+            var rawW = (nw * origW).roundToInt().coerceIn(1, origW)
+            var rawH = (nh * origH).roundToInt().coerceIn(1, origH)
+            val centerX = (nx + nw * 0.5f) * origW
+            val centerY = (ny + nh * 0.5f) * origH
+
+            // Verrouille strictement au ratio 16:9 autour du centre choisi par l'utilisateur
+            var cropW = rawW
+            var cropH = (cropW * 9.0 / 16.0).roundToInt().coerceAtLeast(1)
+            if (cropH > rawH) {
+                cropH = rawH
+                cropW = (cropH * 16.0 / 9.0).roundToInt().coerceAtLeast(1)
+            }
+            if (cropW > origW) {
+                cropW = origW
+                cropH = (cropW * 9.0 / 16.0).roundToInt().coerceIn(1, origH)
+            }
+            if (cropH > origH) {
+                cropH = origH
+                cropW = (cropH * 16.0 / 9.0).roundToInt().coerceIn(1, origW)
+            }
+
+            val sx = (centerX - cropW * 0.5f).roundToInt().coerceIn(0, (origW - cropW).coerceAtLeast(0))
+            val sy = (centerY - cropH * 0.5f).roundToInt().coerceIn(0, (origH - cropH).coerceAtLeast(0))
+            return PixelCropRect(sx, sy, cropW, cropH)
+        }
+
+        var cropW = origW
+        var cropH = (origW * 9.0 / 16.0).roundToInt()
+        if (cropH > origH) {
+            cropH = origH
+            cropW = (origH * 16.0 / 9.0).roundToInt()
+        }
+        cropW = cropW.coerceAtLeast(1)
+        cropH = cropH.coerceAtLeast(1)
+        val sx = ((origW - cropW) / 2).coerceAtLeast(0)
+        val sy = ((origH - cropH) / 2).coerceAtLeast(0)
+        return PixelCropRect(sx, sy, cropW, cropH)
+    }
 
     internal class Kernel(val taps: Int, val idx: IntArray, val weights: FloatArray)
 
@@ -255,7 +329,11 @@ object Upscaler4K {
         return dest
     }
 
-    fun processTo4K(sourceFile: File, destFile: File): UpscaleResult {
+    fun processTo4K(
+        sourceFile: File,
+        destFile: File,
+        customCrop: NormalizedCropRect? = null
+    ): UpscaleResult {
         val t0 = System.currentTimeMillis()
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -282,16 +360,11 @@ object Upscaler4K {
         val origW = decoded.width
         val origH = decoded.height
 
-        var cropW = origW
-        var cropH = (origW * 9.0 / 16.0).roundToInt()
-        if (cropH > origH) {
-            cropH = origH
-            cropW = (origH * 16.0 / 9.0).roundToInt()
-        }
-        cropW = cropW.coerceAtLeast(1)
-        cropH = cropH.coerceAtLeast(1)
-        val sx = ((origW - cropW) / 2).coerceAtLeast(0)
-        val sy = ((origH - cropH) / 2).coerceAtLeast(0)
+        val rect = computeCropRect(origW, origH, customCrop)
+        val sx = rect.x
+        val sy = rect.y
+        val cropW = rect.width
+        val cropH = rect.height
 
         val cropped = if (sx == 0 && sy == 0 && cropW == origW && cropH == origH) {
             decoded

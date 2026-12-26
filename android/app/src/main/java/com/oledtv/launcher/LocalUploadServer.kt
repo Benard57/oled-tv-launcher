@@ -81,6 +81,27 @@ object LocalServerRoutes {
             .orEmpty()
         return decoded.ifEmpty { fallback }
     }
+
+    /**
+     * Parse l'en-tête optionnel `X-Crop-Rect: x,y,w,h` (coordonnées normalisées 0..1).
+     */
+    fun parseCropRect(raw: String?): Upscaler4K.NormalizedCropRect? {
+        if (raw.isNullOrBlank()) return null
+        val parts = raw.split(',')
+        if (parts.size != 4) return null
+        val x = parts[0].trim().toFloatOrNull() ?: return null
+        val y = parts[1].trim().toFloatOrNull() ?: return null
+        val w = parts[2].trim().toFloatOrNull() ?: return null
+        val h = parts[3].trim().toFloatOrNull() ?: return null
+        if (!x.isFinite() || !y.isFinite() || !w.isFinite() || !h.isFinite()) return null
+        if (x < 0f || y < 0f || w <= 0.01f || h <= 0.01f || x >= 1f || y >= 1f) return null
+        return Upscaler4K.NormalizedCropRect(
+            x = x.coerceIn(0f, 1f),
+            y = y.coerceIn(0f, 1f),
+            w = w.coerceIn(0.01f, 1f - x.coerceIn(0f, 1f)),
+            h = h.coerceIn(0.01f, 1f - y.coerceIn(0f, 1f))
+        )
+    }
 }
 
 /**
@@ -116,7 +137,12 @@ class LocalUploadServer private constructor(
     interface Listener {
         fun onPageOpened()
         fun onUploadProgress(progress: Float, batchIndex: Int, batchTotal: Int, kind: String)
-        fun onUploadReceived(tempFile: File, batchIndex: Int, batchTotal: Int)
+        fun onUploadReceived(
+            tempFile: File,
+            batchIndex: Int,
+            batchTotal: Int,
+            cropRect: Upscaler4K.NormalizedCropRect? = null
+        )
         fun onAudioUploadReceived(
             tempFile: File,
             originalFileName: String,
@@ -366,6 +392,7 @@ class LocalUploadServer private constructor(
         }
         val batchIndex = session.headers["x-photo-index"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val batchTotal = session.headers["x-photo-total"]?.toIntOrNull()?.coerceAtLeast(batchIndex) ?: 1
+        val cropRect = LocalServerRoutes.parseCropRect(session.headers["x-crop-rect"])
         val tmpFile = File(context.cacheDir, "incoming_photo_${System.nanoTime()}.tmp")
         return streamUploadToFile(
             session = session,
@@ -375,7 +402,7 @@ class LocalUploadServer private constructor(
             batchTotal = batchTotal,
             kind = "photo"
         ) {
-            mainHandler.post { listener.onUploadReceived(tmpFile, batchIndex, batchTotal) }
+            mainHandler.post { listener.onUploadReceived(tmpFile, batchIndex, batchTotal, cropRect) }
         }
     }
 

@@ -4896,7 +4896,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.importView.importProgress.progress = pct
     }
 
-    override fun onUploadReceived(tempFile: File, batchIndex: Int, batchTotal: Int) {
+    override fun onUploadReceived(
+        tempFile: File,
+        batchIndex: Int,
+        batchTotal: Int,
+        cropRect: Upscaler4K.NormalizedCropRect?
+    ) {
         if (currentScreen != Screen.IMPORT) {
             tempFile.delete()
             return
@@ -4919,7 +4924,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             if (legacy.isFile && legacy.length() > 0L && slideshowDir.listFiles().isNullOrEmpty()) {
                 runCatching { legacy.copyTo(File(slideshowDir, "photo_0000_legacy.jpg"), overwrite = false) }
             }
-            val result = runCatching { Upscaler4K.processTo4K(tempFile, destFile) }
+            val result = runCatching { Upscaler4K.processTo4K(tempFile, destFile, cropRect) }
             tempFile.delete()
             mainHandler.post {
                 result.onSuccess { res ->
