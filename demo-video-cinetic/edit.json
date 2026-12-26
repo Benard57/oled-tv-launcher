@@ -1,0 +1,141 @@
+[
+  {
+    "frame": 0,
+    "kind": "brand",
+    "label": "Faisceau prismatique diagonal et tracé du Prisme Variante A sur noir OLED pur",
+    "readable": 14,
+    "carry": "la coupe diagonale cyan du prisme"
+  },
+  {
+    "frame": 30,
+    "kind": "copy",
+    "label": "Promesse d'ouverture centrée : Votre Smart TV, repensée pour la fluidité.",
+    "line": "Votre Smart TV, repensée pour la fluidité.",
+    "role": "promise",
+    "readable": 46,
+    "read_until": 128,
+    "carry": "trois bandes nettes de vraies tuiles glissent sous le slogan"
+  },
+  {
+    "frame": 66,
+    "kind": "effect",
+    "label": "Moving bands nettes révélant les tuiles YouTube, Netflix, Spotify, Disney+, PS5, Switch",
+    "sample": 96,
+    "carry": "coupe franche vers l'écran d'accueil sur le beat 9"
+  },
+  {
+    "frame": 135,
+    "kind": "product",
+    "label": "Allumage OLED 16:9 cadencé 120 BPM : Allumé. Prêt. Fluide.",
+    "line": "Allumé. Prêt. Fluide.",
+    "role": "hook",
+    "feature": "Démarrage instantané",
+    "readable": 138,
+    "read_until": 201,
+    "sample": 174,
+    "carry": "interface d'accueil complète verrouillée en plein cadre"
+  },
+  {
+    "frame": 202,
+    "kind": "action",
+    "label": "Navigation 100 % D-pad authentique : YouTube, Netflix, Spotify (+ réaction Spotify TV), Disney+",
+    "line": "Navigation 100 % D-pad.",
+    "role": "proof",
+    "feature": "D-pad & Spotify TV",
+    "readable": 208,
+    "read_until": 340,
+    "sample": 244,
+    "carry": "anneau de focus blanc OLED"
+  },
+  {
+    "frame": 277,
+    "kind": "action",
+    "label": "Descente D-pad sur Consoles & Sources HDMI-CEC : PlayStation 5 connectée puis Nintendo Switch",
+    "feature": "HDMI-CEC",
+    "sample": 292,
+    "carry": "remontée D-pad vers la loupe Recherche du header"
+  },
+  {
+    "frame": 345,
+    "kind": "action",
+    "label": "Clic OK sur la loupe -> ouverture en gros plan de la Modale de recherche sombre OLED",
+    "feature": "Recherche sombre OLED",
+    "sample": 355,
+    "carry": "champ de saisie actif avec caret cyan"
+  },
+  {
+    "frame": 360,
+    "kind": "product",
+    "label": "Frappe temps réel YouTube et filtrage en mémoire 6 applis -> 1 résultat",
+    "line": "Recherche instantanée.",
+    "role": "proof",
+    "feature": "Filtrage en mémoire",
+    "readable": 366,
+    "read_until": 432,
+    "sample": 405,
+    "carry": "ligne YouTube ancrée au sommet de la liste"
+  },
+  {
+    "frame": 435,
+    "kind": "result",
+    "label": "Remplacement sur même baseline : Zéro chargement. Focus & OK sur YouTube Ouvrir",
+    "line": "Zéro chargement.",
+    "role": "payoff",
+    "feature": "Lancement direct",
+    "readable": 440,
+    "read_until": 488,
+    "sample": 465,
+    "carry": "filet horizontal cyan qui fend le panneau en deux"
+  },
+  {
+    "frame": 490,
+    "kind": "effect",
+    "label": "Transition Open a seam : couture cyan qui ouvre vers le noir pur",
+    "sample": 506,
+    "carry": "le filet cyan devient l'accent central sous le slogan suivant"
+  },
+  {
+    "frame": 525,
+    "kind": "copy",
+    "label": "Slogan central : Le luxe d'une interface légère.",
+    "line": "Le luxe d'une interface légère.",
+    "role": "promise",
+    "readable": 538,
+    "read_until": 688,
+    "sample": 552,
+    "carry": "le slogan monte en en-tête pendant que la jauge Santé TV se déploie dessous"
+  },
+  {
+    "frame": 570,
+    "kind": "result",
+    "label": "Preuve Santé TV mesurée : Google TV 149 Mo vs OLED TV Launcher 63 Mo (-58 % RAM)",
+    "feature": "Santé TV / RAM",
+    "sample": 612,
+    "carry": "les trois piliers architecturaux glissent sous la jauge RAM"
+  },
+  {
+    "frame": 630,
+    "kind": "result",
+    "label": "Piliers vérifiés : 0 pub · ~2 Mo Kotlin natif · Noir absolu #000000 OLED",
+    "feature": "Architecture légère",
+    "sample": 664,
+    "carry": "extinction propre vers le noir pur"
+  },
+  {
+    "frame": 705,
+    "kind": "brand",
+    "label": "Signature verrouillée au centre optique : Prisme + OLED TV Launcher + Allumé. Prêt. Fluide.",
+    "line": "OLED TV Launcher",
+    "role": "brand",
+    "readable": 735,
+    "read_until": 788,
+    "sample": 760,
+    "carry": "extinction douce vers le noir absolu"
+  },
+  {
+    "frame": 810,
+    "kind": "brand",
+    "label": "Dernière seconde complète en vrai noir pur RGB(0,0,0) sur 100 % de l'image",
+    "sample": 825
+  }
+]

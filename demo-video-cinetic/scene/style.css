@@ -1,0 +1,1154 @@
+@font-face {
+    font-family: "Manrope";
+    src: url("../assets/manrope.woff2") format("woff2");
+    font-weight: 200 800;
+    font-style: normal;
+    font-display: block;
+}
+
+:root {
+    --black: #000000;
+    --surface: #07090f;
+    --surface-card: #0b0e16;
+    --fg: #ffffff;
+    --fg-soft: #cbd5e1;
+    --fg-muted: rgba(244, 245, 247, 0.56);
+    --cyan: #7dd3fc;
+    --cyan-deep: #38bdf8;
+    --border: rgba(255, 255, 255, 0.14);
+}
+
+*, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #000000;
+    color: var(--fg);
+    font-family: "Manrope", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    user-select: none;
+}
+
+#viewport {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: #000000;
+}
+
+.stage-layer {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+#blackoutLayer {
+    position: absolute;
+    inset: 0;
+    background: #000000;
+    opacity: 0;
+    z-index: 200;
+    pointer-events: none;
+}
+
+/* ========================================================================= */
+/* ACTE 1 : Prisme + Slogan 1 + Moving Bands (zéro halo flou OLED)           */
+/* ========================================================================= */
+#openingSlash {
+    position: absolute;
+    left: 50%;
+    top: 480px;
+    width: 240px;
+    height: 3px;
+    margin-left: -120px;
+    margin-top: -1.5px;
+    background: #7dd3fc;
+    border-radius: 2px;
+    transform-origin: center center;
+    opacity: 0;
+}
+
+.prism-wrap {
+    position: absolute;
+    left: 50%;
+    top: 480px;
+    width: 230px;
+    height: 230px;
+    margin-left: -115px;
+    margin-top: -115px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.prism-svg {
+    width: 224px;
+    height: 224px;
+    display: block;
+    overflow: visible;
+}
+
+#act1CopyWrap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 472px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+}
+
+.copy-clip {
+    overflow: hidden;
+    padding: 6px 12px;
+}
+
+.hero-line {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 18px;
+    font-size: 64px;
+    line-height: 1.14;
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+}
+
+.hero-line .soft {
+    font-weight: 300;
+    color: var(--fg-soft);
+    display: inline-block;
+}
+
+.hero-line .strong {
+    font-weight: 600;
+    color: #ffffff;
+    display: inline-block;
+}
+
+.accent-rule {
+    width: 56px;
+    height: 2.5px;
+    border-radius: 2px;
+    background: var(--cyan);
+    transform-origin: center center;
+}
+
+#act1Bands {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 668px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    overflow: hidden;
+    padding: 8px 0;
+}
+
+.band-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    white-space: nowrap;
+}
+
+.mini-tile {
+    width: 214px;
+    height: 92px;
+    border-radius: 16px;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: 18px;
+    font-weight: 600;
+    color: #f4f5f7;
+    letter-spacing: -0.01em;
+}
+
+.mini-tile svg {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+}
+
+.wordmark-dplus {
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+}
+
+.wordmark-prime {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #38bdf8;
+}
+
+.mini-pill {
+    height: 50px;
+    padding: 0 22px;
+    border-radius: 999px;
+    background: #0b0e16;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    font-weight: 500;
+    color: #d6dde9;
+}
+
+.dot-green, .dot-cyan, .dot-muted {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+.dot-green { background: #4ade80; }
+.dot-cyan { background: #7dd3fc; }
+.dot-muted { background: rgba(244, 245, 247, 0.35); }
+
+/* ========================================================================= */
+/* ACTES 2 & 3 : Bandeau éditorial + Dalle TV OLED frontale + Recherche      */
+/* ========================================================================= */
+#topEditorialBar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 46px;
+    height: 78px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+}
+
+.editorial-line {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    font-size: 50px;
+    line-height: 1.12;
+    letter-spacing: -0.028em;
+    white-space: nowrap;
+    opacity: 0;
+}
+
+.editorial-line .soft {
+    font-weight: 300;
+    color: var(--fg-soft);
+}
+
+.editorial-line .strong {
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.tri-word {
+    display: inline-block;
+    font-weight: 400;
+    color: var(--fg-soft);
+    opacity: 0;
+}
+
+.tri-word.strong {
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.editorial-line.with-dpad {
+    gap: 28px;
+}
+
+.editorial-text {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 14px;
+}
+
+.dpad-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 12px;
+    background: #0b0e16;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.dp-key {
+    min-width: 30px;
+    height: 30px;
+    padding: 0 7px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0;
+    color: rgba(244, 245, 247, 0.45);
+}
+
+.dp-key.active {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
+}
+
+.dp-key.dp-ok.active {
+    background: #7dd3fc;
+    border-color: #7dd3fc;
+    color: #000000;
+}
+
+#oledWakeLine {
+    position: absolute;
+    left: 192px;
+    top: 590px;
+    width: 1536px;
+    height: 2px;
+    background: #ffffff;
+    opacity: 0;
+    z-index: 35;
+}
+
+#tvFrameWrap {
+    position: absolute;
+    left: 192px;
+    top: 158px;
+    width: 1536px;
+    height: 864px;
+    z-index: 20;
+    transform-origin: center center;
+}
+
+#tvViewport {
+    position: relative;
+    width: 1536px;
+    height: 864px;
+    border-radius: 22px;
+    background: #040509;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+}
+
+#homeScreen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, #070910 0%, #030408 55%, #000000 100%);
+}
+
+/* Header TV */
+#homeHeader {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    padding: 54px 78px 0;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.clock-block {
+    display: flex;
+    flex-direction: column;
+}
+
+.clock-time {
+    font-size: 88px;
+    font-weight: 300;
+    line-height: 0.96;
+    letter-spacing: -0.03em;
+    color: #f4f5f7;
+    font-variant-numeric: tabular-nums;
+}
+
+.clock-date {
+    margin-top: 10px;
+    font-size: 21px;
+    font-weight: 500;
+    color: rgba(244, 245, 247, 0.62);
+}
+
+.spotify-mini {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 18px 10px 12px;
+    border-radius: 999px;
+    background: #0c0f18;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.spotify-mini.active {
+    background: #0e1714;
+    border-color: rgba(30, 215, 96, 0.65);
+}
+
+.spotify-mini-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(30, 215, 96, 0.15);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.spotify-mini-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.spotify-mini-text {
+    display: flex;
+    flex-direction: column;
+}
+
+.spotify-mini-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: #f4f5f7;
+    line-height: 1.2;
+}
+
+.spotify-mini-artist {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(244, 245, 247, 0.58);
+    line-height: 1.25;
+}
+
+.spotify-eq {
+    display: flex;
+    align-items: flex-end;
+    gap: 3px;
+    height: 16px;
+    margin-left: 4px;
+}
+
+.eq-bar {
+    width: 3px;
+    height: 6px;
+    border-radius: 2px;
+    background: #1ed760;
+    transform-origin: bottom center;
+}
+
+.header-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 4px;
+}
+
+.weather-pill {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding: 11px 18px;
+    border-radius: 16px;
+    background: #0c0f18;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.weather-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.weather-top svg {
+    width: 24px;
+    height: 24px;
+}
+
+.weather-temp {
+    font-size: 26px;
+    font-weight: 500;
+    color: #f4f5f7;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.weather-detail {
+    margin-top: 4px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: rgba(244, 245, 247, 0.60);
+}
+
+.header-btn {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1.5px solid rgba(255, 255, 255, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(244, 245, 247, 0.82);
+}
+
+.header-btn svg {
+    width: 22px;
+    height: 22px;
+}
+
+.header-btn.focused {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
+}
+
+/* Rangées APPS & CONSOLES */
+.section-block {
+    position: absolute;
+    left: 78px;
+    right: 78px;
+}
+
+#appsSection {
+    top: 264px;
+}
+
+#consolesSection {
+    top: 534px;
+}
+
+.section-title {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    color: rgba(244, 245, 247, 0.56);
+    text-transform: uppercase;
+    margin-bottom: 18px;
+}
+
+.apps-row {
+    display: flex;
+    gap: 20px;
+}
+
+.app-tile {
+    position: relative;
+    width: 180px;
+    display: flex;
+    flex-direction: column;
+    transform-origin: center center;
+}
+
+.tile-box {
+    position: relative;
+    width: 180px;
+    height: 108px;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+}
+
+.tile-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    border: 3px solid #ffffff;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.tile-sheen {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(125deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.04) 42%, rgba(255, 255, 255, 0) 70%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.tile-icon {
+    position: relative;
+    z-index: 2;
+    width: 48px;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.tile-icon.wide {
+    width: 112px;
+    height: 50px;
+}
+
+.tile-icon svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.tile-label {
+    margin-top: 12px;
+    font-size: 15px;
+    font-weight: 500;
+    color: rgba(244, 245, 247, 0.56);
+    letter-spacing: -0.005em;
+    white-space: nowrap;
+}
+
+/* Couleurs authentiques LauncherConfig.kt (nettes, sans halos flous) */
+.bg-youtube {
+    background: linear-gradient(135deg, #3a121c 0%, #110d15 100%);
+    border-color: rgba(255, 70, 96, 0.30);
+}
+.bg-netflix {
+    background: linear-gradient(135deg, #361118 0%, #100c14 100%);
+    border-color: rgba(229, 9, 20, 0.32);
+}
+.bg-spotify {
+    background: linear-gradient(135deg, #123024 0%, #0b1216 100%);
+    border-color: rgba(30, 215, 96, 0.30);
+}
+.bg-disney {
+    background: linear-gradient(135deg, #1a3370 0%, #0a1434 100%);
+    border-color: rgba(125, 211, 252, 0.28);
+}
+.bg-twitch {
+    background: linear-gradient(135deg, #271842 0%, #0e0e19 100%);
+    border-color: rgba(145, 70, 255, 0.32);
+}
+.bg-prime {
+    background: linear-gradient(135deg, #0e2a3e 0%, #0a101a 100%);
+    border-color: rgba(0, 168, 225, 0.30);
+}
+.bg-all {
+    background: linear-gradient(135deg, #202430 0%, #0f1118 100%);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+.consoles-row {
+    display: flex;
+    gap: 24px;
+}
+
+.console-tile {
+    position: relative;
+    width: 374px;
+    height: 118px;
+    border-radius: 16px;
+    padding: 0 26px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    overflow: hidden;
+    transform-origin: center center;
+}
+
+.console-ps5 {
+    background: linear-gradient(135deg, #14264e 0%, #0a0f1c 100%);
+}
+
+.console-switch {
+    background: linear-gradient(135deg, #40141c 0%, #0e0d16 100%);
+}
+
+.console-icon {
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.console-icon svg {
+    width: 42px;
+    height: 42px;
+}
+
+.console-info {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.console-name {
+    font-size: 20px;
+    font-weight: 600;
+    color: #f4f5f7;
+    letter-spacing: -0.01em;
+}
+
+.console-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14.5px;
+    font-weight: 500;
+    color: rgba(244, 245, 247, 0.64);
+}
+
+.status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: rgba(244, 245, 247, 0.32);
+}
+
+.status-dot.connected {
+    background: #4ade80;
+}
+
+.hints-bar {
+    position: absolute;
+    left: 78px;
+    bottom: 38px;
+    display: flex;
+    gap: 28px;
+    align-items: center;
+    opacity: 0.78;
+}
+
+.hint-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    color: #b8bfcc;
+}
+
+.hint-key {
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #f4f5f7;
+}
+
+/* ---------- Modale de recherche sombre OLED (Acte 3) ---------- */
+#searchScrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.88);
+    opacity: 0;
+    z-index: 25;
+}
+
+#searchPanel {
+    position: absolute;
+    left: 50%;
+    top: 108px;
+    width: 860px;
+    margin-left: -430px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    opacity: 0;
+    z-index: 30;
+    transform-origin: top center;
+}
+
+.search-input-card {
+    height: 82px;
+    border-radius: 20px;
+    background: #10131b;
+    border: 2px solid rgba(255, 255, 255, 0.34);
+    padding: 0 26px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+
+.search-input-icon {
+    width: 26px;
+    height: 26px;
+    color: #7dd3fc;
+    flex-shrink: 0;
+}
+
+.search-query-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    font-size: 26px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: #ffffff;
+    white-space: nowrap;
+}
+
+.search-placeholder {
+    color: rgba(244, 245, 247, 0.42);
+    font-weight: 400;
+}
+
+.search-caret {
+    display: inline-block;
+    width: 2.5px;
+    height: 28px;
+    background: #7dd3fc;
+    margin-left: 3px;
+    border-radius: 2px;
+}
+
+.search-badge {
+    font-size: 15px;
+    font-weight: 600;
+    color: #cbd5e1;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    font-variant-numeric: tabular-nums;
+}
+
+.search-badge.matched {
+    color: #000000;
+    background: #7dd3fc;
+}
+
+.search-results-card {
+    border-radius: 20px;
+    background: #0b0e16;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: hidden;
+}
+
+.search-row {
+    height: 70px;
+    border-radius: 14px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    background: transparent;
+    border: 1px solid transparent;
+    overflow: hidden;
+}
+
+.search-row.focused {
+    background: #f4f5f7;
+    border-color: #ffffff;
+}
+
+.search-row.focused .search-row-name {
+    color: #06070a;
+}
+
+.search-row.focused .search-row-action {
+    opacity: 1;
+    color: #06070a;
+    background: rgba(6, 7, 10, 0.10);
+}
+
+.search-row.pressed {
+    background: #7dd3fc;
+    border-color: #7dd3fc;
+}
+
+.search-row-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.search-row-icon svg {
+    width: 24px;
+    height: 24px;
+}
+
+.icon-txt {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.icon-txt.prime-c {
+    color: #38bdf8;
+}
+
+.search-row-name {
+    font-size: 20px;
+    font-weight: 600;
+    color: #f4f5f7;
+    flex: 1;
+}
+
+.search-row-action {
+    font-size: 15px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 999px;
+    opacity: 0;
+}
+
+/* Transition Cinetic "Open a seam" (volets noirs nets + filet cyan central) */
+.seam-mask {
+    position: absolute;
+    left: 0;
+    right: 0;
+    background: #000000;
+    z-index: 60;
+    opacity: 0;
+}
+
+#seamMaskTop {
+    top: 0;
+    height: 540px;
+    transform-origin: bottom center;
+}
+
+#seamMaskBottom {
+    bottom: 0;
+    height: 540px;
+    transform-origin: top center;
+}
+
+#seamLine {
+    position: absolute;
+    left: 50%;
+    top: 539px;
+    width: 1920px;
+    height: 2.5px;
+    margin-left: -960px;
+    background: #7dd3fc;
+    z-index: 65;
+    opacity: 0;
+    transform-origin: center center;
+}
+
+/* ========================================================================= */
+/* ACTE 4 : "Le luxe d'une interface légère." + Santé TV RAM + 3 Piliers     */
+/* ========================================================================= */
+#act4HeadlineWrap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 472px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+    transform-origin: center center;
+}
+
+.oled-card {
+    position: absolute;
+    left: 380px;
+    top: 246px;
+    width: 1160px;
+    padding: 38px 44px 34px;
+    border-radius: 22px;
+    background: #090c14;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    opacity: 0;
+}
+
+.ram-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.ram-kicker {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    color: rgba(244, 245, 247, 0.56);
+}
+
+.delta-pill {
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: #7dd3fc;
+    color: #000000;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+}
+
+.ram-row {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.ram-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+}
+
+.ram-label {
+    font-size: 22px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+
+.ram-label.muted { color: #94a3b8; }
+.ram-label.bright { color: #ffffff; font-weight: 600; }
+
+.ram-value {
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+.ram-value.muted { color: #94a3b8; }
+.ram-value.bright { color: #7dd3fc; }
+
+.ram-track {
+    width: 100%;
+    height: 18px;
+    border-radius: 999px;
+    background: #141926;
+    overflow: hidden;
+}
+
+.ram-bar {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+}
+
+.bar-muted {
+    background: #3b4458;
+}
+
+.bar-oled {
+    background: linear-gradient(90deg, #38bdf8 0%, #7dd3fc 55%, #ffffff 100%);
+}
+
+.ram-foot {
+    font-size: 14.5px;
+    font-weight: 500;
+    color: rgba(244, 245, 247, 0.48);
+}
+
+#pillarsRow {
+    position: absolute;
+    left: 380px;
+    top: 668px;
+    width: 1160px;
+    display: flex;
+    gap: 22px;
+}
+
+.pillar-card {
+    flex: 1;
+    padding: 30px 28px;
+    border-radius: 20px;
+    background: #090c14;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    opacity: 0;
+}
+
+.pillar-num {
+    font-size: 40px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.05;
+}
+
+.pillar-num.cyan {
+    color: #7dd3fc;
+}
+
+.pillar-sub {
+    font-size: 17px;
+    font-weight: 400;
+    color: #cbd5e1;
+    line-height: 1.3;
+}
+
+/* ========================================================================= */
+/* ACTE 5 : Signature verrouillée au centre optique sur #000000 pur          */
+/* ========================================================================= */
+#act5Layer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#act5Signature {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+}
+
+.prism-wrap.outro {
+    position: relative;
+    left: auto;
+    top: auto;
+    margin: 0 0 12px 0;
+    width: 214px;
+    height: 214px;
+}
+
+.prism-svg.outro {
+    width: 210px;
+    height: 210px;
+}
+
+#outroTitle {
+    font-size: 58px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: #ffffff;
+    line-height: 1.1;
+}
+
+#outroSub {
+    font-size: 28px;
+    font-weight: 300;
+    letter-spacing: -0.01em;
+    color: #cbd5e1;
+    line-height: 1.25;
+}

@@ -115,9 +115,10 @@ class V3FeaturesTest {
         )
         assertEquals(7, firstBoot.score)
         assertEquals(WelcomeAnimDecision.FULL, firstBoot.decision)
-        assertTrue(WelcomeOverlayView.FULL_DURATION_MS in 8500L..9000L)
-        assertEquals(5500L, WelcomeOverlayView.FALLBACK_DURATION_MS)
-        assertTrue(WelcomeOverlayView.FALLBACK_DURATION_MS in 5000L..6000L)
+        assertEquals(3200L, WelcomeOverlayView.FULL_DURATION_MS)
+        assertTrue(WelcomeOverlayView.FULL_DURATION_MS in 2500L..3500L)
+        assertEquals(2500L, WelcomeOverlayView.FALLBACK_DURATION_MS)
+        assertTrue(WelcomeOverlayView.FALLBACK_DURATION_MS in 2000L..3000L)
     }
 
     // ---------- 2. FrameMetricsBuffer (Santé TV) ----------

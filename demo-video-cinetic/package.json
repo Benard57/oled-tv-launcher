@@ -1,0 +1,15 @@
+{
+  "name": "oled-tv-launcher-demo-cinetic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Démo produit Cinetic v3 (28 s · 1080p · 30 fps · HEVC 10 bits OLED) pour OLED TV Launcher",
+  "scripts": {
+    "audio": "node scripts/synth-audio.mjs",
+    "preview-frames": "node scripts/render.mjs --stills",
+    "render": "node scripts/render.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}

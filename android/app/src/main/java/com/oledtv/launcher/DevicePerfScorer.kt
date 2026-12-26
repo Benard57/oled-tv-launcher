@@ -135,7 +135,7 @@ object DevicePerfScorer {
             unprobedBoot && decision == WelcomeAnimDecision.FULL ->
                 "Premier démarrage fluide (RAM >= 2 Go, >= 4 cœurs)"
             decision == WelcomeAnimDecision.FULL -> "TV fluide (60 fps)"
-            decision == WelcomeAnimDecision.FALLBACK -> "TV modeste (fondu 5,5 s)"
+            decision == WelcomeAnimDecision.FALLBACK -> "TV modeste (fondu 2,5 s)"
             else -> "Matériel très modeste (accès direct)"
         }
         return DevicePerfResult(
@@ -162,14 +162,14 @@ object DevicePerfScorer {
 
     fun formatModeLabel(mode: String): String = when (mode) {
         LauncherPrefs.WELCOME_MODE_FULL -> "Complète (60 fps)"
-        LauncherPrefs.WELCOME_MODE_FALLBACK -> "Légère (5,5 s)"
+        LauncherPrefs.WELCOME_MODE_FALLBACK -> "Légère (2,5 s)"
         LauncherPrefs.WELCOME_MODE_OFF -> "Désactivée"
         else -> "Auto (score GPU)"
     }
 
     fun formatDecisionLabel(decision: WelcomeAnimDecision): String = when (decision) {
         WelcomeAnimDecision.FULL -> "Complète (60 fps)"
-        WelcomeAnimDecision.FALLBACK -> "Fallback (5,5 s)"
+        WelcomeAnimDecision.FALLBACK -> "Fallback (2,5 s)"
         WelcomeAnimDecision.SKIP -> "Accès direct (0 ms)"
     }
 }

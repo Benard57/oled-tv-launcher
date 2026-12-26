@@ -1,7 +1,7 @@
 {
-  "versionCode": 39,
-  "versionName": "1.0.0",
-  "changelog": "Version majeure v1.0.0 : déclenchement de la démo vidéo uniquement au premier vrai redémarrage à froid (uptime < 2 min, non-interruptible au premier boot, replay interruptible dans Paramètres), fondu au noir fluide (250 ms + 700 ms) vers le launcher, mode hiver et musiques locales activés par défaut, et rotation de 20 phrases de démarrage sans répétition immédiate.",
+  "versionCode": 40,
+  "versionName": "1.1.0",
+  "changelog": "Version v1.1.0 : nouvelle vidéo de démo produit Cinetic (28 s, 1080p 30 fps, HEVC Main 10 / 10 bits, fond #000000 pur et dernière seconde en vrai noir OLED, badges grand public) et refonte native de l'animation de démarrage WelcomeOverlayView (3,2 s complet / 2,5 s fallback, courbes PathInterpolator + ressort amorti, zéro halo, fondu GPU vers le launcher, rotation des 20 phrases).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
