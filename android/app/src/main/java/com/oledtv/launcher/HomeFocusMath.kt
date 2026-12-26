@@ -63,7 +63,6 @@ object SettingsKeyMath {
             rowTag == "ambient_audio_source" ||
             rowTag == "ambient_music_track" ||
             rowTag == "ambient_music_mode" ||
-            rowTag == "media_music_volume" ||
             rowTag == "ambient_music_volume" ||
             rowTag == "oled_pure_delay" ||
             rowTag == "welcome_anim_trigger" ||

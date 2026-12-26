@@ -290,35 +290,6 @@ class AmbientMusicTest {
     }
 
     @Test
-    fun systemVolumeMathMapsStreamMusicStepsMuteAndBounds() {
-        assertEquals(1, SystemVolumeMath.stepSizeForMax(15))
-        assertEquals(1, SystemVolumeMath.stepSizeForMax(25))
-        assertEquals(3, SystemVolumeMath.stepSizeForMax(60))
-        assertEquals(5, SystemVolumeMath.stepSizeForMax(100))
-
-        assertEquals(0, SystemVolumeMath.percentFromStream(0, 15))
-        assertEquals(53, SystemVolumeMath.percentFromStream(8, 15))
-        assertEquals(100, SystemVolumeMath.percentFromStream(15, 15))
-        assertEquals(0, SystemVolumeMath.percentFromStream(8, 15, isMuted = true))
-
-        assertEquals("0 % (Muet)", SystemVolumeMath.formatVolumeLabel(0, 15))
-        assertEquals("0 % (Muet)", SystemVolumeMath.formatVolumeLabel(10, 15, isMuted = true))
-        assertEquals("50 %", SystemVolumeMath.formatVolumeLabel(30, 60))
-
-        assertEquals(0, SystemVolumeMath.stepStreamVolume(0, 15, -1, wrap = false))
-        assertEquals(15, SystemVolumeMath.stepStreamVolume(15, 15, 1, wrap = false))
-        assertEquals(0, SystemVolumeMath.stepStreamVolume(15, 15, 1, wrap = true))
-        assertEquals(15, SystemVolumeMath.stepStreamVolume(0, 15, -1, wrap = true))
-        assertEquals(33, SystemVolumeMath.stepStreamVolume(30, 60, 1, wrap = false))
-        assertEquals(27, SystemVolumeMath.stepStreamVolume(30, 60, -1, wrap = false))
-
-        assertEquals(false to true, SystemVolumeMath.arrowBounds(0, 15))
-        assertEquals(true to true, SystemVolumeMath.arrowBounds(7, 15))
-        assertEquals(true to false, SystemVolumeMath.arrowBounds(15, 15))
-        assertEquals(false to true, SystemVolumeMath.arrowBounds(10, 15, isMuted = true))
-    }
-
-    @Test
     fun settingsDpadLeftNeverTogglesSwitchRows() {
         val toggleRows = listOf(
             "oled_protection_toggle",
@@ -337,7 +308,6 @@ class AmbientMusicTest {
         }
 
         val valueRows = listOf(
-            "media_music_volume",
             "ambient_music_volume",
             "bg_mode_cycle",
             "slideshow_interval",

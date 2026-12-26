@@ -1,7 +1,7 @@
 {
-  "versionCode": 44,
-  "versionName": "1.1.5",
-  "changelog": "Version v1.1.5 : Correction du mapping HDMI-CEC pour les labels avec underscore/tiret (playback_1, Playback_1, playback_2, playback1) et fallback input.id : normalisation (_ et - vers espaces) dans le resolver HDMI pour afficher proprement « Lecteur Blu-ray » avec le logo officiel Blu-ray Disc (ic_bluray).",
+  "versionCode": 45,
+  "versionName": "1.1.6",
+  "changelog": "Version v1.1.6 : Retrait du branchement du slider « Volume musique » sur AudioManager.STREAM_MUSIC (évite toute modification du volume global TV / barre de son via HDMI eARC / CEC). Le réglage de volume gère à nouveau uniquement le gain interne des musiques locales d'ambiance du launcher. Les améliorations HDMI-CEC (playback_1 -> Lecteur Blu-ray, logos officiels Blu-ray Disc et Canal+) et la correction DPAD_LEFT des Paramètres sont conservées.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
