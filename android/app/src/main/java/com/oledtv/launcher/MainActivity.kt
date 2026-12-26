@@ -1,6 +1,7 @@
 package com.oledtv.launcher
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -99,6 +100,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var auroraLoadGen = 0
     private var lastWeatherReading: WeatherController.WeatherReading? = null
     private var welcomePlaying = false
+    private var welcomeOnFinished: (() -> Unit)? = null
+    private var demoVideoPlaying = false
+    private var demoSkipConsumedKeyCode: Int? = null
     private var wasStopped = false
     private var isLightHeader = false
     private var isLightWeatherHeader = false
@@ -182,7 +186,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private val calmPerfCalibrateRunnable = Runnable {
-        if (activityResumed && !welcomePlaying && currentScreen == Screen.HOME) {
+        if (activityResumed && !welcomePlaying && !demoVideoPlaying && currentScreen == Screen.HOME) {
             DevicePerfProbe.calibrateIfNeeded(applicationContext, prefs, executor)
         }
     }
@@ -289,7 +293,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         renderHomeApps()
         renderConsoles()
 
-        if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
+        if (DemoVideoPolicy.shouldTriggerFirstLaunchDemo(prefs.firstLaunchDemoDone)) {
+            coldBootWelcomeConsumed = true
+            startFirstLaunchDemoThenOnboarding()
+        } else if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
             openOnboarding()
         } else {
             setScreen(Screen.HOME)
@@ -336,7 +343,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         slideshowController.resume()
         spotifyController.onHostResume()
         syncAudioConflictAndSpotifyUi()
-        ambientMusic.onHostResume()
+        if (!demoVideoPlaying) {
+            ambientMusic.onHostResume()
+        }
         if (currentScreen == Screen.SETTINGS &&
             (settingsSubmenu == SettingsSubmenu.APPEARANCE || settingsSubmenu == SettingsSubmenu.MAIN)
         ) {
@@ -373,11 +382,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         super.onPause()
         activityResumed = false
         pureModeConsumedKeyCode = null
+        demoSkipConsumedKeyCode = null
         mainHandler.removeCallbacks(calmPerfCalibrateRunnable)
         stopHealthMonitoring()
+        if (demoVideoPlaying) {
+            demoVideoPlaying = false
+            b.demoVideoOverlay.cancelAndHide()
+            if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
+                openOnboarding()
+            } else {
+                setScreen(Screen.HOME)
+            }
+        }
         if (welcomePlaying) {
             welcomePlaying = false
+            val finishCb = welcomeOnFinished
+            welcomeOnFinished = null
             b.welcomeOverlay.cancelAndHide()
+            finishCb?.invoke()
         }
         updateSeasonalOverlayActive()
         oledProtection.stop()
@@ -421,6 +443,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         if (::ambientMusic.isInitialized) {
             ambientMusic.onHostDestroy()
+        }
+        if (::b.isInitialized) {
+            b.demoVideoOverlay.cancelAndHide()
         }
         stopImportServer()
         executor.shutdownNow()
@@ -974,9 +999,79 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         mainHandler.postDelayed(calmPerfCalibrateRunnable, delayMs)
     }
 
+    private fun isNetworkAvailable(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun startFirstLaunchDemoThenOnboarding() {
+        // Marqué immédiatement pour garantir que la vidéo ne se rejouera jamais à un boot suivant
+        prefs.firstLaunchDemoDone = true
+        val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
+        val isLowRam = (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        val hasNet = isNetworkAvailable()
+        val videoUrl = OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL
+        val eligibility = DemoVideoPolicy.evaluateEligibility(
+            firstLaunchDemoDone = false,
+            perfScore = autoResult.score,
+            isLowRamDevice = isLowRam,
+            performanceMode = prefs.performanceMode,
+            hasActiveNetwork = hasNet,
+            videoUrl = videoUrl
+        )
+        Log.i(
+            "DemoVideo",
+            "first_launch decision=${eligibility.decision} reason=${eligibility.reason} " +
+                "score=${autoResult.score}/${autoResult.maxScore} lowRam=$isLowRam net=$hasNet"
+        )
+        if (eligibility.decision == DemoVideoDecision.PLAY_STREAM) {
+            demoVideoPlaying = true
+            b.demoVideoOverlay.play(
+                videoUrl = videoUrl,
+                timeoutMs = DemoVideoPolicy.PREPARE_TIMEOUT_MS,
+                onCompleted = {
+                    demoVideoPlaying = false
+                    proceedAfterFirstLaunchIntro()
+                },
+                onFallback = {
+                    demoVideoPlaying = false
+                    playFirstLaunchFallbackWelcome()
+                }
+            )
+        } else {
+            playFirstLaunchFallbackWelcome()
+        }
+    }
+
+    private fun playFirstLaunchFallbackWelcome() {
+        maybePlayWelcomeAnimation(
+            triggerSource = "first_launch_fallback",
+            onFinished = { proceedAfterFirstLaunchIntro() }
+        )
+    }
+
+    private fun proceedAfterFirstLaunchIntro() {
+        if (isDestroyed || isFinishing) return
+        if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
+            openOnboarding()
+        } else {
+            setScreen(Screen.HOME)
+            ensureHomeFocusContainersReady()
+            syncHeaderFocusTargets()
+            focusHomeAppsRow()
+            scheduleCalmPerfCalibration(1400L)
+        }
+        if (activityResumed) {
+            ambientMusic.onHostResume()
+        }
+    }
+
     private fun maybePlayWelcomeAnimation(
         forcedDecision: WelcomeAnimDecision? = null,
-        triggerSource: String = "boot"
+        triggerSource: String = "boot",
+        onFinished: (() -> Unit)? = null
     ) {
         val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
         val source = if (forcedDecision != null) "replay" else triggerSource
@@ -984,23 +1079,25 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             when (prefs.welcomeAnimTrigger) {
                 LauncherPrefs.WELCOME_TRIGGER_OFF -> {
                     welcomePlaying = false
+                    welcomeOnFinished = null
                     b.welcomeOverlay.visibility = View.GONE
                     Log.i(
                         "WelcomeAnim",
                         "trigger=$source mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=trigger_off"
                     )
-                    scheduleCalmPerfCalibration(2000L)
+                    if (onFinished != null) onFinished() else scheduleCalmPerfCalibration(2000L)
                     return
                 }
                 LauncherPrefs.WELCOME_TRIGGER_FIRST_LAUNCH -> {
                     if (prefs.welcomePlayedOnce) {
                         welcomePlaying = false
+                        welcomeOnFinished = null
                         b.welcomeOverlay.visibility = View.GONE
                         Log.i(
                             "WelcomeAnim",
                             "trigger=$source mode=SKIP score=${autoResult.score}/${autoResult.maxScore} reason=already_played_once"
                         )
-                        scheduleCalmPerfCalibration(2000L)
+                        if (onFinished != null) onFinished() else scheduleCalmPerfCalibration(2000L)
                         return
                     }
                 }
@@ -1018,15 +1115,21 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
         if (decision == WelcomeAnimDecision.SKIP) {
             welcomePlaying = false
+            welcomeOnFinished = null
             b.welcomeOverlay.visibility = View.GONE
-            scheduleCalmPerfCalibration(2000L)
+            if (onFinished != null) onFinished() else scheduleCalmPerfCalibration(2000L)
             return
         }
         prefs.welcomePlayedOnce = true
         welcomePlaying = true
+        welcomeOnFinished = onFinished
         b.welcomeOverlay.play(decision) {
             welcomePlaying = false
-            if (currentScreen == Screen.HOME) {
+            val finishCb = welcomeOnFinished
+            welcomeOnFinished = null
+            if (finishCb != null) {
+                finishCb()
+            } else if (currentScreen == Screen.HOME) {
                 ensureHomeFocusContainersReady()
                 syncHeaderFocusTargets()
                 val preferred = lastFocusedHomeView?.takeIf {
@@ -5092,10 +5195,30 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (demoVideoPlaying) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                demoSkipConsumedKeyCode = event.keyCode
+                b.demoVideoOverlay.skipAndHide()
+            }
+            return true
+        }
+        val demoConsumed = demoSkipConsumedKeyCode
+        if (demoConsumed != null && event.keyCode == demoConsumed) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                demoSkipConsumedKeyCode = null
+                return true
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
+                return true
+            }
+        }
         if (welcomePlaying) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 welcomePlaying = false
+                val finishCb = welcomeOnFinished
+                welcomeOnFinished = null
                 b.welcomeOverlay.cancelAndHide()
+                finishCb?.invoke()
             }
             return true
         }

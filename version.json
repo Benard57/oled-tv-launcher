@@ -1,8 +1,9 @@
 {
-  "versionCode": 33,
-  "versionName": "3.1.1",
-  "changelog": "Correctif navigation D-pad : Flèche du bas depuis le header (Spotify, Recherche, Paramètres) ramène systématiquement le focus sur les tuiles d'applications sans devoir ouvrir de modale ; sous-titre de l'animation de bienvenue désormais synchronisé automatiquement avec BuildConfig.VERSION_NAME.",
+  "versionCode": 34,
+  "versionName": "3.2.0",
+  "changelog": "Intégration hybride de la vidéo de démo 3D au tout premier lancement (streaming progressif 1080p 30 fps H.264 via MediaPlayer + SurfaceView, watchdog 2 s, interruptible sur n'importe quelle touche, fallback automatique vers WelcomeOverlayView si hors-ligne ou TV modeste < 6/9), suivie de l'onboarding.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
+  "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
     "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
     "oled": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-oled-release.apk"

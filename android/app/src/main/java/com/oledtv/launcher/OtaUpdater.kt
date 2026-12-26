@@ -14,7 +14,8 @@ data class OtaReleaseInfo(
     val versionCode: Int,
     val versionName: String,
     val changelog: String,
-    val apkUrl: String
+    val apkUrl: String,
+    val demoVideoUrl: String = OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL
 )
 
 /**
@@ -23,6 +24,9 @@ data class OtaReleaseInfo(
 object OtaUpdateParser {
     const val DEFAULT_VERSION_JSON_URL =
         "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/version.json"
+
+    const val DEFAULT_DEMO_VIDEO_URL =
+        "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4"
 
     fun parseReleaseInfo(jsonBody: String, flavorId: String = LauncherConfig.FLAVOR_ID): OtaReleaseInfo? {
         val root = MiniJson.parseObject(jsonBody) ?: return null
@@ -39,11 +43,19 @@ object OtaUpdateParser {
         val resolvedUrl = flavorUrl ?: fallbackUrl ?: return null
         if (!isSafeHttpsUrl(resolvedUrl)) return null
 
+        val rawDemoUrl = (root["demoVideoUrl"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val resolvedDemoUrl = if (rawDemoUrl != null && isSafeHttpsUrl(rawDemoUrl)) {
+            rawDemoUrl
+        } else {
+            DEFAULT_DEMO_VIDEO_URL
+        }
+
         return OtaReleaseInfo(
             versionCode = versionCode,
             versionName = versionName,
             changelog = changelog,
-            apkUrl = resolvedUrl
+            apkUrl = resolvedUrl,
+            demoVideoUrl = resolvedDemoUrl
         )
     }
 

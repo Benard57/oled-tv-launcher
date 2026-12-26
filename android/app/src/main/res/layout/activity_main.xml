@@ -470,4 +470,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone" />
+
+    <!-- Vidéo de démo premier lancement v3.2 (MediaPlayer + SurfaceView à la demande) -->
+    <com.oledtv.launcher.DemoVideoOverlay
+        android:id="@+id/demoVideoOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 </FrameLayout>

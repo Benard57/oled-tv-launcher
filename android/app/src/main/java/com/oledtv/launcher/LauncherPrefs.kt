@@ -435,6 +435,12 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putBoolean("welcome_played_once_v3", value).apply()
         }
 
+    var firstLaunchDemoDone: Boolean
+        get() = prefs.getBoolean("first_launch_demo_done", false)
+        set(value) {
+            prefs.edit().putBoolean("first_launch_demo_done", value).apply()
+        }
+
     var welcomeAnimMode: String
         get() {
             val saved = prefs.getString("welcome_anim_mode_v3", WELCOME_MODE_AUTO)
