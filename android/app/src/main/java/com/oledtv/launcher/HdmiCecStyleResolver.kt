@@ -169,7 +169,8 @@ object HdmiCecStyleResolver {
         "(\\borange\\b|\\blivebox\\b|\\buhd\\b|\\bdecodeur\\b|\\bsagemcom\\b|\\brecept\\.?\\s*numerique\\b|\\brecepteur\\s*numerique\\b)"
     )
     private val blurayRegex = Regex(
-        "(blu[-\\s]?ray|\\bbd\\b|\\bbd[-\\s]?player\\b|\\bplayback(\\s*\\d+)?\\b|\\bplayer(\\s*\\d+)?\\b|\\bdisc(\\s*player)?\\b|\\bdvd\\b|\\bpanasonic\\b|\\bub\\s?9000\\b|\\bub\\s?820\\b|\\bub\\s?450\\b|\\bub\\s?420\\b|\\bub\\s?150\\b|\\bdp[-\\s]?ub\\d+\\b)"
+        "(blu[-\\s]?ray|\\bbd\\b|\\bbd[-\\s]?player\\b|\\bplayback[\\s_-]*\\d*\\b|\\bplayer[\\s_-]*\\d*\\b|\\bdisc(\\s*player)?\\b|\\bdvd\\b|\\bpanasonic\\b|\\bub\\s?9000\\b|\\bub\\s?820\\b|\\bub\\s?450\\b|\\bub\\s?420\\b|\\bub\\s?150\\b|\\bdp[-\\s]?ub\\d+\\b)",
+        RegexOption.IGNORE_CASE
     )
     private val freeRegex = Regex(
         "(\\bfreebox\\b|\\bfree\\b|\\bfree\\s*tv\\b|\\bpop\\b|\\bdelta\\b|\\bultra\\b|\\bdevialet\\b|\\brevolution\\b)"
@@ -263,6 +264,9 @@ object HdmiCecStyleResolver {
         val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
         return decomposed
             .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .replace(Regex("\\s+"), " ")
             .lowercase(Locale.ROOT)
             .trim()
     }

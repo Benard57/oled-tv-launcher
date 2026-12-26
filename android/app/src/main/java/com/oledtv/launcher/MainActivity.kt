@@ -1843,7 +1843,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             item.root.tag = console to port
             item.root.setOnClickListener {
                 if (!hdmiController.switchToHdmi(port)) {
-                    val name = (hdmiStates[port]?.cecDeviceName?.takeIf { LauncherConfig.DYNAMIC_CEC_LABELS })
+                    val (_, resolvedName) = HdmiCecStyleResolver.resolveWithOverride(
+                        hdmiStates[port]?.cecDeviceName,
+                        prefs.getHdmiStyleOverride(console.id)
+                    )
+                    val name = (resolvedName?.takeIf { LauncherConfig.DYNAMIC_CEC_LABELS })
                         ?: console.label
                     showToast("Entrée HDMI $port indisponible ($name)")
                 }

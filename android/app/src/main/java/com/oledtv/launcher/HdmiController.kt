@@ -19,7 +19,8 @@ object HdmiLabelPriorityResolver {
     data class InputLabels(
         val systemLabel: String?,
         val customLabel: String?,
-        val state: Int
+        val state: Int,
+        val inputId: String? = null
     )
 
     private val genericHdmiRegex = Regex(
@@ -28,13 +29,35 @@ object HdmiLabelPriorityResolver {
     )
 
     private val genericPlaybackRegex = Regex(
-        "^(playback|player)(\\s*\\d+)?$",
+        "^(playback|player)[\\s_-]*\\d*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val inputIdPlaybackRegex = Regex(
+        "\\bplayback[\\s_-]*\\d*\\b",
         RegexOption.IGNORE_CASE
     )
 
     fun isGenericHdmiLabel(text: String): Boolean = genericHdmiRegex.matches(text.trim())
 
-    fun isGenericPlaybackLabel(text: String): Boolean = genericPlaybackRegex.matches(text.trim())
+    fun isGenericPlaybackLabel(text: String): Boolean {
+        val normalized = text
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return genericPlaybackRegex.matches(normalized)
+    }
+
+    private fun extractPlaybackTokenFromId(inputId: String?): String? {
+        if (inputId.isNullOrBlank()) return null
+        val normalized = inputId
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return inputIdPlaybackRegex.find(normalized)?.value
+    }
 
     /**
      * Retourne le libellé prioritaire d'une entrée unique :
@@ -85,6 +108,13 @@ object HdmiLabelPriorityResolver {
         if (!primarySys.isNullOrBlank() && !isGenericHdmiLabel(primarySys)) {
             return primarySys
         }
+
+        // 5. Dernier repli : jeton `playback_1` / `playback` présent dans `input.id`
+        for (child in orderedChildren) {
+            extractPlaybackTokenFromId(child.inputId)?.let { return it }
+        }
+        extractPlaybackTokenFromId(primary.inputId)?.let { return it }
+
         return null
     }
 
@@ -203,7 +233,8 @@ class HdmiController(private val context: Context) {
         return HdmiLabelPriorityResolver.InputLabels(
             systemLabel = sys,
             customLabel = custom,
-            state = state
+            state = state,
+            inputId = info.id
         )
     }
 

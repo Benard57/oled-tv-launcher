@@ -1,7 +1,7 @@
 {
-  "versionCode": 43,
-  "versionName": "1.1.4",
-  "changelog": "Version v1.1.4 : Détection HDMI-CEC améliorée (priorité loadCustomLabel, mapping automatique Playback 1 / Player / Disc / DVD / BD / Panasonic UB9000 vers « Lecteur Blu-ray ») avec vrais logos vectoriels monochromes officiels Blu-ray Disc et Canal+ ; correction de la flèche gauche (DPAD_LEFT) dans les Paramètres (ne bascule plus les interrupteurs comme Pixel Shift et revient proprement au menu précédent) ; contrôle « Volume musique » branché sur le volume multimédia système Android (STREAM_MUSIC, compatible Spotify avec synchronisation télécommande) et réglage dédié « Volume ambiance (local) ».",
+  "versionCode": 44,
+  "versionName": "1.1.5",
+  "changelog": "Version v1.1.5 : Correction du mapping HDMI-CEC pour les labels avec underscore/tiret (playback_1, Playback_1, playback_2, playback1) et fallback input.id : normalisation (_ et - vers espaces) dans le resolver HDMI pour afficher proprement « Lecteur Blu-ray » avec le logo officiel Blu-ray Disc (ic_bluray).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

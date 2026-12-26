@@ -42,15 +42,22 @@ class HdmiCecStyleResolverTest {
     @Test
     fun resolvesBlurayPlayerWithOfficialLogoAndMapsGenericLabels() {
         val blurayInputs = listOf(
+            "playback_1",
+            "Playback_1",
+            "playback_2",
+            "playback1",
+            "playback-1",
             "Playback 1",
             "Playback 2",
             "Playback",
             "Player",
+            "player_1",
             "Disc",
             "DVD",
             "DVD Recorder",
             "BD",
             "BD Player",
+            "BD_Player",
             "Blu-ray",
             "Bluray",
             "Lecteur Blu-ray",
@@ -65,6 +72,16 @@ class HdmiCecStyleResolverTest {
             assertEquals("Expected ic_bluray for '$name'", R.drawable.ic_bluray, style?.iconRes)
             assertTrue("Expected wide official Blu-ray logo for '$name'", style?.wideIcon == true)
             assertEquals("Expected 'Lecteur Blu-ray' for '$name'", "Lecteur Blu-ray", adaptedName)
+        }
+    }
+
+    @Test
+    fun resolvesRawPlaybackUnderscoreOneToLecteurBlurayWithBlurayIcon() {
+        for (raw in listOf("playback_1", "Playback_1")) {
+            val (style, displayName) = HdmiCecStyleResolver.resolveWithOverride(raw, HdmiCecStyleResolver.OVERRIDE_AUTO)
+            assertEquals(HdmiCecStyleResolver.DeviceCategory.BLURAY_PLAYER, style?.category)
+            assertEquals(R.drawable.ic_bluray, style?.iconRes)
+            assertEquals("Lecteur Blu-ray", displayName)
         }
     }
 
