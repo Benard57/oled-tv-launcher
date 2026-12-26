@@ -13,8 +13,13 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 enum class DemoVideoDecision {
     PLAY_STREAM,
@@ -33,7 +38,8 @@ data class DemoVideoEligibility(
 object DemoVideoPolicy {
     const val MIN_GPU_SCORE = 6
     const val PREPARE_TIMEOUT_MS = 2_500L
-    const val MANUAL_REPLAY_TIMEOUT_MS = 7_500L
+    const val MANUAL_REPLAY_TIMEOUT_MS = 10_000L
+    const val DOWNLOAD_TIMEOUT_MS = 10_000
     const val REAL_BOOT_MAX_UPTIME_MS = 120_000L
 
     fun isRealTvBoot(elapsedRealtimeMs: Long): Boolean =
@@ -80,19 +86,26 @@ object DemoVideoPolicy {
     }
 }
 
-data class DemoUrlResolution(
+class DemoHttpException(val httpCode: Int, val finalUrl: String) : Exception("HTTP $httpCode")
+
+data class DemoDownloadResult(
+    val file: File,
     val finalUrl: String,
     val httpCode: Int,
-    val redirectCount: Int
+    val redirectCount: Int,
+    val bytesDownloaded: Long
 )
 
 /**
- * Résout manuellement la chaîne de redirections HTTPS (301/302/307/308) en amont
- * pour fournir l'URL finale directe à MediaPlayer sans dépendre du suivi interne
- * de redirections cross-host d'Android TV.
+ * Résout manuellement les redirections HTTPS (301/302/303/307/308) et télécharge
+ * la vidéo dans un fichier temporaire local afin que MediaPlayer lise un chemin local
+ * sans subir les aléas TLS/buffering/redirects sur Android TV.
  */
 object DemoVideoUrlResolver {
     const val MAX_REDIRECTS = 6
+    const val CACHE_FILE_NAME = "demo_tv.mp4"
+    const val MAX_FILE_BYTES = 25L * 1024L * 1024L
+    private const val BUFFER_SIZE = 16 * 1024
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
     fun isRedirectStatus(code: Int): Boolean = code in REDIRECT_CODES
@@ -104,61 +117,96 @@ object DemoVideoUrlResolver {
         return resolved.takeIf { OtaUpdateParser.isSafeHttpsUrl(it) }
     }
 
-    fun resolveFinalUrl(
+    fun formatShortError(error: Throwable): String = when (error) {
+        is DemoHttpException -> "HTTP ${error.httpCode}"
+        is SocketTimeoutException -> "timeout réseau"
+        is UnknownHostException -> "hors-ligne / DNS"
+        is SSLException -> "SSL"
+        else -> error.javaClass.simpleName.ifBlank { "erreur" }
+    }
+
+    fun formatMediaPlayerError(what: Int, extra: Int): String = "MP $what / $extra"
+
+    fun downloadToFile(
         initialUrl: String,
-        connectTimeoutMs: Int = 3_500,
-        readTimeoutMs: Int = 3_500
-    ): DemoUrlResolution {
+        destFile: File,
+        connectTimeoutMs: Int = DemoVideoPolicy.DOWNLOAD_TIMEOUT_MS,
+        readTimeoutMs: Int = DemoVideoPolicy.DOWNLOAD_TIMEOUT_MS,
+        isCancelled: () -> Boolean = { false }
+    ): DemoDownloadResult {
         require(OtaUpdateParser.isSafeHttpsUrl(initialUrl)) { "URL non HTTPS refusée" }
         var currentUrl = initialUrl
         var redirects = 0
-        while (redirects <= MAX_REDIRECTS) {
-            val (code, location) = probeUrl(currentUrl, "HEAD", connectTimeoutMs, readTimeoutMs)
-            val effectiveResult = if (code == 405 || code == 403) {
-                probeUrl(currentUrl, "GET", connectTimeoutMs, readTimeoutMs)
-            } else {
-                code to location
+        var activeConn: HttpURLConnection? = null
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
+        try {
+            while (redirects <= MAX_REDIRECTS) {
+                if (isCancelled()) throw InterruptedException("Annulé")
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    setRequestProperty("User-Agent", "OLED-TV-Launcher/${BuildConfig.VERSION_NAME}")
+                }
+                val code = conn.responseCode
+                if (isRedirectStatus(code)) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    val nextUrl = resolveRedirectTarget(currentUrl, location)
+                        ?: throw IllegalStateException("Redirection invalide ($code) depuis $currentUrl")
+                    currentUrl = nextUrl
+                    redirects++
+                } else {
+                    if (code !in 200..299) {
+                        conn.disconnect()
+                        throw DemoHttpException(code, currentUrl)
+                    }
+                    activeConn = conn
+                    if (tmpFile.exists()) tmpFile.delete()
+                    var totalBytes = 0L
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            while (true) {
+                                if (isCancelled()) throw InterruptedException("Annulé")
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                totalBytes += read
+                                if (totalBytes > MAX_FILE_BYTES) {
+                                    throw IllegalStateException("Fichier trop volumineux (>$MAX_FILE_BYTES octets)")
+                                }
+                                output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        }
+                    }
+                    conn.disconnect()
+                    activeConn = null
+                    if (totalBytes <= 0L) {
+                        throw IllegalStateException("Fichier vidéo vide")
+                    }
+                    if (destFile.exists()) destFile.delete()
+                    if (!tmpFile.renameTo(destFile)) {
+                        tmpFile.copyTo(destFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    return DemoDownloadResult(
+                        file = destFile,
+                        finalUrl = currentUrl,
+                        httpCode = code,
+                        redirectCount = redirects,
+                        bytesDownloaded = totalBytes
+                    )
+                }
             }
-            val finalCode = effectiveResult.first
-            val nextLocation = effectiveResult.second
-            if (isRedirectStatus(finalCode)) {
-                val nextUrl = resolveRedirectTarget(currentUrl, nextLocation)
-                    ?: throw IllegalStateException("Redirection invalide ($finalCode) depuis $currentUrl")
-                currentUrl = nextUrl
-                redirects++
-            } else {
-                return DemoUrlResolution(
-                    finalUrl = currentUrl,
-                    httpCode = finalCode,
-                    redirectCount = redirects
-                )
-            }
-        }
-        throw IllegalStateException("Trop de redirections (>$MAX_REDIRECTS)")
-    }
-
-    private fun probeUrl(
-        url: String,
-        method: String,
-        connectTimeoutMs: Int,
-        readTimeoutMs: Int
-    ): Pair<Int, String?> {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            instanceFollowRedirects = false
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            setRequestProperty("User-Agent", "OLED-TV-Launcher/${BuildConfig.VERSION_NAME}")
-            if (method == "GET") {
-                setRequestProperty("Range", "bytes=0-0")
-            }
-        }
-        return try {
-            val code = conn.responseCode
-            val location = conn.getHeaderField("Location")
-            code to location
+            throw IllegalStateException("Trop de redirections (>$MAX_REDIRECTS)")
+        } catch (t: Throwable) {
+            runCatching { tmpFile.delete() }
+            runCatching { destFile.delete() }
+            throw t
         } finally {
-            conn.disconnect()
+            runCatching { activeConn?.disconnect() }
         }
     }
 }
@@ -183,19 +231,19 @@ class DemoVideoOverlay @JvmOverloads constructor(
     private var surfaceCallback: SurfaceHolder.Callback? = null
 
     private var onCompletedCallback: (() -> Unit)? = null
-    private var onFallbackCallback: (() -> Unit)? = null
+    private var onFallbackCallback: ((String) -> Unit)? = null
     private var active = false
     private var playbackStarted = false
     private var settled = false
     private var playGeneration = 0
     private var activeTimeoutMs = DemoVideoPolicy.PREPARE_TIMEOUT_MS
     private var pendingSurfaceHolder: SurfaceHolder? = null
-    private var resolvedVideoUrl: String? = null
+    private var downloadedFile: File? = null
 
     private val prepareTimeoutRunnable = Runnable {
         if (!active || playbackStarted || settled) return@Runnable
-        Log.e(TAG, "Demo video prepare timeout (>${activeTimeoutMs} ms) resolvedUrl=$resolvedVideoUrl -> fallback")
-        finishWithFallback()
+        Log.e(TAG, "Demo video prepare timeout (>${activeTimeoutMs} ms) downloaded=${downloadedFile != null} -> fallback")
+        finishWithFallback("timeout")
     }
 
     init {
@@ -208,19 +256,20 @@ class DemoVideoOverlay @JvmOverloads constructor(
     fun isPlaying(): Boolean = active && !settled
 
     /**
-     * Démarre le streaming progressif de [videoUrl] avec un watchdog [timeoutMs].
+     * Télécharge temporairement [videoUrl] dans `cacheDir/demo_tv.mp4` puis lit le fichier local
+     * avec un watchdog [timeoutMs], et supprime le fichier dès la fin / skip / erreur.
      * - [onCompleted] est appelé à la fin naturelle de la vidéo ou si l'utilisateur la passe.
-     * - [onFallback] est appelé si la préparation échoue ou dépasse [timeoutMs].
+     * - [onFallback] est appelé avec la raison courte si le téléchargement ou la lecture échoue.
      */
     fun play(
         videoUrl: String,
         timeoutMs: Long = DemoVideoPolicy.PREPARE_TIMEOUT_MS,
         onCompleted: () -> Unit,
-        onFallback: () -> Unit
+        onFallback: (String) -> Unit
     ) {
         releaseInternal()
         if (!OtaUpdateParser.isSafeHttpsUrl(videoUrl)) {
-            onFallback()
+            onFallback("URL invalide")
             return
         }
 
@@ -230,7 +279,7 @@ class DemoVideoOverlay @JvmOverloads constructor(
         val generation = ++playGeneration
         activeTimeoutMs = timeoutMs.coerceAtLeast(500L)
         pendingSurfaceHolder = null
-        resolvedVideoUrl = null
+        downloadedFile = null
         onCompletedCallback = onCompleted
         onFallbackCallback = onFallback
 
@@ -256,9 +305,9 @@ class DemoVideoOverlay @JvmOverloads constructor(
             override fun surfaceCreated(holder: SurfaceHolder) {
                 if (generation != playGeneration || !active || settled) return
                 pendingSurfaceHolder = holder
-                val url = resolvedVideoUrl
-                if (url != null && mediaPlayer == null) {
-                    startMediaPlayer(holder, url)
+                val file = downloadedFile
+                if (file != null && file.exists() && mediaPlayer == null) {
+                    startMediaPlayer(holder, file)
                 }
             }
 
@@ -272,45 +321,47 @@ class DemoVideoOverlay @JvmOverloads constructor(
         surfaceCallback = cb
         sv.holder.addCallback(cb)
 
-        val ioTimeoutMs = activeTimeoutMs.coerceAtMost(5_000L).toInt().coerceAtLeast(1_500)
+        val cacheFile = File(context.cacheDir, DemoVideoUrlResolver.CACHE_FILE_NAME)
+        val ioTimeoutMs = activeTimeoutMs
+            .coerceIn(2_000L, DemoVideoPolicy.DOWNLOAD_TIMEOUT_MS.toLong())
+            .toInt()
         Thread({
             val result = runCatching {
-                DemoVideoUrlResolver.resolveFinalUrl(
+                DemoVideoUrlResolver.downloadToFile(
                     initialUrl = videoUrl,
+                    destFile = cacheFile,
                     connectTimeoutMs = ioTimeoutMs,
-                    readTimeoutMs = ioTimeoutMs
+                    readTimeoutMs = ioTimeoutMs,
+                    isCancelled = { generation != playGeneration || !active || settled }
                 )
             }
             mainHandler.post {
-                if (generation != playGeneration || !active || settled) return@post
+                if (generation != playGeneration || !active || settled) {
+                    cleanupCacheFiles()
+                    return@post
+                }
                 result.onSuccess { res ->
-                    if (res.httpCode !in 200..299) {
-                        Log.e(
-                            TAG,
-                            "Demo URL HTTP error: httpCode=${res.httpCode} redirects=${res.redirectCount} finalUrl=${res.finalUrl}"
-                        )
-                        finishWithFallback()
-                        return@post
-                    }
                     Log.i(
                         TAG,
-                        "Demo URL resolved: httpCode=${res.httpCode} redirects=${res.redirectCount} finalUrl=${res.finalUrl}"
+                        "Demo downloaded: httpCode=${res.httpCode} redirects=${res.redirectCount} " +
+                            "bytes=${res.bytesDownloaded} finalUrl=${res.finalUrl}"
                     )
-                    resolvedVideoUrl = res.finalUrl
+                    downloadedFile = res.file
                     val holder = pendingSurfaceHolder
                     if (holder != null && mediaPlayer == null) {
-                        startMediaPlayer(holder, res.finalUrl)
+                        startMediaPlayer(holder, res.file)
                     }
                 }.onFailure { err ->
+                    val reason = DemoVideoUrlResolver.formatShortError(err)
                     Log.e(
                         TAG,
-                        "Demo URL resolution failed: initialUrl=$videoUrl error=${err.javaClass.simpleName}: ${err.message}",
+                        "Demo download failed ($reason): initialUrl=$videoUrl error=${err.javaClass.simpleName}: ${err.message}",
                         err
                     )
-                    finishWithFallback()
+                    finishWithFallback(reason)
                 }
             }
-        }, "DemoVideoUrlResolve").apply {
+        }, "DemoVideoDownload").apply {
             isDaemon = true
             start()
         }
@@ -338,7 +389,7 @@ class DemoVideoOverlay @JvmOverloads constructor(
         visibility = View.GONE
     }
 
-    private fun startMediaPlayer(holder: SurfaceHolder, videoUrl: String) {
+    private fun startMediaPlayer(holder: SurfaceHolder, file: File) {
         val mp = MediaPlayer()
         mediaPlayer = mp
         try {
@@ -357,10 +408,11 @@ class DemoVideoOverlay @JvmOverloads constructor(
                 }
                 mainHandler.removeCallbacks(prepareTimeoutRunnable)
                 playbackStarted = true
-                Log.i(TAG, "Demo video prepared (${player.videoWidth}x${player.videoHeight}, ${player.duration} ms) finalUrl=$videoUrl")
+                Log.i(TAG, "Demo video prepared (${player.videoWidth}x${player.videoHeight}, ${player.duration} ms) file=${file.name}")
                 runCatching { player.start() }.onFailure { err ->
-                    Log.e(TAG, "MediaPlayer start failed: finalUrl=$videoUrl error=${err.message}", err)
-                    finishWithFallback()
+                    val reason = DemoVideoUrlResolver.formatShortError(err)
+                    Log.e(TAG, "MediaPlayer start failed ($reason): file=${file.absolutePath} error=${err.message}", err)
+                    finishWithFallback(reason)
                 }
             }
             mp.setOnCompletionListener {
@@ -370,19 +422,21 @@ class DemoVideoOverlay @JvmOverloads constructor(
             }
             mp.setOnErrorListener { _, what, extra ->
                 if (!active || settled) return@setOnErrorListener true
-                Log.e(TAG, "MediaPlayer error: what=$what extra=$extra started=$playbackStarted finalUrl=$videoUrl")
+                val reason = DemoVideoUrlResolver.formatMediaPlayerError(what, extra)
+                Log.e(TAG, "MediaPlayer error ($reason): started=$playbackStarted file=${file.absolutePath}")
                 if (!playbackStarted) {
-                    finishWithFallback()
+                    finishWithFallback(reason)
                 } else {
                     finishWithCompleted()
                 }
                 true
             }
-            mp.setDataSource(videoUrl)
+            mp.setDataSource(file.absolutePath)
             mp.prepareAsync()
         } catch (t: Throwable) {
-            Log.e(TAG, "MediaPlayer setup failed: finalUrl=$videoUrl error=${t.message}", t)
-            finishWithFallback()
+            val reason = DemoVideoUrlResolver.formatShortError(t)
+            Log.e(TAG, "MediaPlayer setup failed ($reason): file=${file.absolutePath} error=${t.message}", t)
+            finishWithFallback(reason)
         }
     }
 
@@ -399,7 +453,7 @@ class DemoVideoOverlay @JvmOverloads constructor(
         cb?.invoke()
     }
 
-    private fun finishWithFallback() {
+    private fun finishWithFallback(reason: String) {
         if (settled) return
         settled = true
         active = false
@@ -409,7 +463,7 @@ class DemoVideoOverlay @JvmOverloads constructor(
         onFallbackCallback = null
         releaseInternal()
         visibility = View.GONE
-        cb?.invoke()
+        cb?.invoke(reason)
     }
 
     private fun releaseMediaPlayerOnly() {
@@ -425,12 +479,19 @@ class DemoVideoOverlay @JvmOverloads constructor(
         }
     }
 
+    private fun cleanupCacheFiles() {
+        val dir = context.cacheDir ?: return
+        runCatching { File(dir, DemoVideoUrlResolver.CACHE_FILE_NAME).delete() }
+        runCatching { File(dir, "${DemoVideoUrlResolver.CACHE_FILE_NAME}.tmp").delete() }
+    }
+
     private fun releaseInternal() {
         playGeneration++
         pendingSurfaceHolder = null
-        resolvedVideoUrl = null
+        downloadedFile = null
         mainHandler.removeCallbacks(prepareTimeoutRunnable)
         releaseMediaPlayerOnly()
+        cleanupCacheFiles()
         val sv = surfaceView
         val cb = surfaceCallback
         surfaceView = null

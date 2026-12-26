@@ -68,7 +68,8 @@ class DemoVideoPolicyTest {
         assertEquals(DemoVideoDecision.PLAY_STREAM, res.decision)
         assertEquals("eligible", res.reason)
         assertEquals(2_500L, DemoVideoPolicy.PREPARE_TIMEOUT_MS)
-        assertEquals(7_500L, DemoVideoPolicy.MANUAL_REPLAY_TIMEOUT_MS)
+        assertEquals(10_000L, DemoVideoPolicy.MANUAL_REPLAY_TIMEOUT_MS)
+        assertEquals(10_000, DemoVideoPolicy.DOWNLOAD_TIMEOUT_MS)
         assertEquals(120_000L, DemoVideoPolicy.REAL_BOOT_MAX_UPTIME_MS)
         assertEquals(6, DemoVideoPolicy.MIN_GPU_SCORE)
     }
@@ -233,6 +234,30 @@ class DemoVideoPolicyTest {
                 "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
                 null
             )
+        )
+    }
+
+    @Test
+    fun `DemoVideoUrlResolver formats short error reasons for Toast`() {
+        assertEquals(
+            "HTTP 403",
+            DemoVideoUrlResolver.formatShortError(DemoHttpException(403, "https://example.com"))
+        )
+        assertEquals(
+            "timeout réseau",
+            DemoVideoUrlResolver.formatShortError(java.net.SocketTimeoutException("read timed out"))
+        )
+        assertEquals(
+            "hors-ligne / DNS",
+            DemoVideoUrlResolver.formatShortError(java.net.UnknownHostException("github.com"))
+        )
+        assertEquals(
+            "SSL",
+            DemoVideoUrlResolver.formatShortError(javax.net.ssl.SSLHandshakeException("handshake failed"))
+        )
+        assertEquals(
+            "MP 1 / -1004",
+            DemoVideoUrlResolver.formatMediaPlayerError(1, -1004)
         )
     }
 }

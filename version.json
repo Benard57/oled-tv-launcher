@@ -1,7 +1,7 @@
 {
-  "versionCode": 36,
-  "versionName": "3.2.2",
-  "changelog": "Correction de la lecture de la démo vidéo sur Android TV : résolution préalable des redirections HTTPS GitHub (301/302/307/308) avant MediaPlayer, watchdog assoupli à 7 500 ms en replay manuel (2 500 ms au boot) et logs explicites DemoVideo.",
+  "versionCode": 37,
+  "versionName": "3.2.3",
+  "changelog": "Lecture fiable de la démo vidéo sur Android TV : téléchargement temporaire local dans cacheDir/demo_tv.mp4 (suivi 302, suppression immédiate après lecture/skip/erreur), motif d'erreur explicite dans le Toast, et ré-encodage de demo-tv-30fps.mp4 en H.264 Main@4.0.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

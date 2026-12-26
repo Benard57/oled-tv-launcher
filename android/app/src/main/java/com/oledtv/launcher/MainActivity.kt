@@ -1052,9 +1052,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     demoVideoIsManualReplay = false
                     proceedAfterFirstLaunchIntro()
                 },
-                onFallback = {
+                onFallback = { reason ->
                     demoVideoPlaying = false
                     demoVideoIsManualReplay = false
+                    Log.w("DemoVideo", "first_boot fallback reason=$reason")
                     playFirstLaunchFallbackWelcome()
                 }
             )
@@ -1087,11 +1088,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                 }
             },
-            onFallback = {
+            onFallback = { reason ->
                 demoVideoPlaying = false
                 demoVideoIsManualReplay = false
                 if (!isDestroyed && !isFinishing) {
-                    showToast("Impossible de charger la démo vidéo")
+                    showToast("Impossible de charger la démo ($reason)")
                     if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
                         rebuildSettingsSystemList("demo_video_replay")
                     }
