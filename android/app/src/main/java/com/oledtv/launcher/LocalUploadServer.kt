@@ -24,6 +24,7 @@ object LocalServerRoutes {
         WEATHER_SET,
         CONFIG_EXPORT,
         CONFIG_IMPORT,
+        SLIDESHOW_CONFIG,
         SPOTIFY_START,
         SPOTIFY_CONFIG,
         SPOTIFY_DISCONNECT,
@@ -33,7 +34,7 @@ object LocalServerRoutes {
     data class ParsedRoute(val token: String, val action: Action)
 
     private val ROUTE_REGEX = Regex(
-        "^/u/([0-9a-f]{32})(?:/(upload|upload-audio|state|weather/search|weather|config/export|config/import|spotify/start|spotify/config|spotify/disconnect))?/?$"
+        "^/u/([0-9a-f]{32})(?:/(upload|upload-audio|state|weather/search|weather|config/export|config/import|slideshow/config|spotify/start|spotify/config|spotify/disconnect))?/?$"
     )
     private val SPOTIFY_CALLBACK_REGEX = Regex("^/spotify/callback/?$")
 
@@ -52,6 +53,7 @@ object LocalServerRoutes {
             "weather" -> Action.WEATHER_SET
             "config/export" -> Action.CONFIG_EXPORT
             "config/import" -> Action.CONFIG_IMPORT
+            "slideshow/config" -> Action.SLIDESHOW_CONFIG
             "spotify/start" -> Action.SPOTIFY_START
             "spotify/config" -> Action.SPOTIFY_CONFIG
             "spotify/disconnect" -> Action.SPOTIFY_DISCONNECT
@@ -131,7 +133,9 @@ class LocalUploadServer private constructor(
         val spotifyClientId: String = "",
         val spotifyHasClientId: Boolean = false,
         val spotifyUsingDefaultClientId: Boolean = false,
-        val audioSource: String = LauncherPrefs.AUDIO_SOURCE_LOCAL
+        val audioSource: String = LauncherPrefs.AUDIO_SOURCE_LOCAL,
+        val photoDenoiseLevel: String = Upscaler4K.DenoiseLevel.DEFAULT.key,
+        val slideshowShuffle: Boolean = false
     )
 
     interface Listener {
@@ -141,8 +145,10 @@ class LocalUploadServer private constructor(
             tempFile: File,
             batchIndex: Int,
             batchTotal: Int,
-            cropRect: Upscaler4K.NormalizedCropRect? = null
+            cropRect: Upscaler4K.NormalizedCropRect? = null,
+            denoiseLevel: Upscaler4K.DenoiseLevel? = null
         )
+        fun onSlideshowConfigUpdated(shuffle: Boolean?, denoiseLevel: String?) {}
         fun onAudioUploadReceived(
             tempFile: File,
             originalFileName: String,
@@ -320,7 +326,9 @@ class LocalUploadServer private constructor(
                         "spotifyHasClientId" to st.spotifyHasClientId,
                         "spotifyUsingDefaultClientId" to st.spotifyUsingDefaultClientId,
                         "spotifyCallbackUrl" to callbackUrl,
-                        "audioSource" to st.audioSource
+                        "audioSource" to st.audioSource,
+                        "photoDenoiseLevel" to st.photoDenoiseLevel,
+                        "slideshowShuffle" to st.slideshowShuffle
                     ),
                     indent = 0
                 )
@@ -361,6 +369,11 @@ class LocalUploadServer private constructor(
                 handleConfigImport(session)
             }
 
+            LocalServerRoutes.Action.SLIDESHOW_CONFIG -> {
+                if (session.method != Method.POST) return methodNotAllowed()
+                handleSlideshowConfig(session)
+            }
+
             LocalServerRoutes.Action.SPOTIFY_START -> {
                 if (session.method != Method.GET) return methodNotAllowed()
                 handleSpotifyStart(session)
@@ -393,6 +406,7 @@ class LocalUploadServer private constructor(
         val batchIndex = session.headers["x-photo-index"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val batchTotal = session.headers["x-photo-total"]?.toIntOrNull()?.coerceAtLeast(batchIndex) ?: 1
         val cropRect = LocalServerRoutes.parseCropRect(session.headers["x-crop-rect"])
+        val denoiseLevel = Upscaler4K.DenoiseLevel.parseKeyOrNull(session.headers["x-denoise-level"])
         val tmpFile = File(context.cacheDir, "incoming_photo_${System.nanoTime()}.tmp")
         return streamUploadToFile(
             session = session,
@@ -402,7 +416,7 @@ class LocalUploadServer private constructor(
             batchTotal = batchTotal,
             kind = "photo"
         ) {
-            mainHandler.post { listener.onUploadReceived(tmpFile, batchIndex, batchTotal, cropRect) }
+            mainHandler.post { listener.onUploadReceived(tmpFile, batchIndex, batchTotal, cropRect, denoiseLevel) }
         }
     }
 
@@ -569,6 +583,18 @@ class LocalUploadServer private constructor(
                 result.exceptionOrNull()?.message ?: "Import refusé"
             )
         }
+    }
+
+    private fun handleSlideshowConfig(session: IHTTPSession): Response {
+        val body = readLimitedBody(session, 4096L)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Corps invalide")
+        val obj = MiniJson.parseObject(body)
+            ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "JSON invalide")
+        val shuffle = obj["shuffle"] as? Boolean
+        val denoiseRaw = obj["denoiseLevel"] as? String
+        val denoiseKey = denoiseRaw?.let { Upscaler4K.DenoiseLevel.parseKeyOrNull(it)?.key }
+        mainHandler.post { listener.onSlideshowConfigUpdated(shuffle, denoiseKey) }
+        return jsonResponse(Response.Status.OK, """{"ok":true}""")
     }
 
     private fun readLimitedBody(session: IHTTPSession, maxBytes: Long): String? {

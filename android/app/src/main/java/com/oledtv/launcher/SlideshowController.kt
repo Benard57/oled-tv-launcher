@@ -12,10 +12,42 @@ import android.view.View
 import android.widget.ImageView
 import java.io.File
 import java.util.concurrent.ExecutorService
+import kotlin.random.Random
 
 /**
- * Calculs purs (testables) pour la cadence du diaporama photo.
+ * Calculs purs (testables) pour la cadence et l'ordre du diaporama photo.
  */
+object SlideshowOrderMath {
+
+    /**
+     * Génère l'ordre d'un cycle de [count] photos :
+     * - Si [shuffle] = false : ordre séquentiel exact `0, 1, ..., count - 1`.
+     * - Si [shuffle] = true : permutation `shuffled(rng)` garantissant que chaque photo
+     *   apparaît une fois par cycle et que la première photo du cycle n'est jamais
+     *   identique à [previousLastIndex] (pour count >= 2).
+     */
+    fun buildCycleOrder(
+        count: Int,
+        shuffle: Boolean,
+        previousLastIndex: Int? = null,
+        rng: Random = Random.Default
+    ): List<Int> {
+        if (count <= 0) return emptyList()
+        if (count == 1) return listOf(0)
+        if (!shuffle) return (0 until count).toList()
+
+        val cycle = (0 until count).toMutableList()
+        cycle.shuffle(rng)
+        if (previousLastIndex != null && cycle[0] == previousLastIndex) {
+            val swapIdx = 1 + rng.nextInt(count - 1)
+            val tmp = cycle[0]
+            cycle[0] = cycle[swapIdx]
+            cycle[swapIdx] = tmp
+        }
+        return cycle
+    }
+}
+
 object SlideshowMath {
     val INTERVALS_SEC = LauncherPrefs.SLIDESHOW_INTERVALS_SEC
 
@@ -114,6 +146,10 @@ class SlideshowController(
     private var active = false
     private var photos: List<File> = emptyList()
     private var currentIndex = 0
+    private var order: List<Int> = emptyList()
+    private var orderPos = 0
+    private var lastShuffleMode = false
+    private val rng = Random(System.nanoTime())
     private var currentBitmap: Bitmap? = null
     private var transitionBitmap: Bitmap? = null
     private var loadGeneration = 0
@@ -127,9 +163,49 @@ class SlideshowController(
             if (!active) return
             val list = photos
             if (list.size <= 1) return
-            currentIndex = (currentIndex + 1) % list.size
+            val shuffle = prefs.slideshowShuffle
+            if (order.size != list.size || shuffle != lastShuffleMode) {
+                rebuildOrderKeepingCurrent(list.size, shuffle)
+            }
+            orderPos++
+            if (orderPos >= order.size) {
+                val prevLast = order.lastOrNull() ?: currentIndex
+                order = SlideshowOrderMath.buildCycleOrder(
+                    count = list.size,
+                    shuffle = shuffle,
+                    previousLastIndex = prevLast,
+                    rng = rng
+                )
+                lastShuffleMode = shuffle
+                orderPos = 0
+            }
+            currentIndex = order[orderPos]
             showPhotoAt(currentIndex, crossfade = true)
             scheduleNext()
+        }
+    }
+
+    private fun rebuildOrderKeepingCurrent(count: Int, shuffle: Boolean) {
+        lastShuffleMode = shuffle
+        if (count <= 0) {
+            order = emptyList()
+            orderPos = 0
+            currentIndex = 0
+            return
+        }
+        val safeCur = currentIndex.coerceIn(0, count - 1)
+        if (!shuffle) {
+            order = SlideshowOrderMath.buildCycleOrder(count, shuffle = false)
+            orderPos = safeCur
+        } else {
+            val rest = SlideshowOrderMath.buildCycleOrder(
+                count = count,
+                shuffle = true,
+                previousLastIndex = safeCur,
+                rng = rng
+            ).filter { it != safeCur }
+            order = listOf(safeCur) + rest
+            orderPos = 0
         }
     }
 
@@ -168,8 +244,17 @@ class SlideshowController(
             }
         }
         photos = latest
-        if (resetIndex || currentIndex >= photos.size) {
-            currentIndex = 0
+        val shuffle = prefs.slideshowShuffle
+        if (resetIndex || currentIndex >= photos.size || order.size != photos.size || shuffle != lastShuffleMode) {
+            order = SlideshowOrderMath.buildCycleOrder(
+                count = photos.size,
+                shuffle = shuffle,
+                previousLastIndex = if (resetIndex) null else currentIndex.takeIf { it in photos.indices },
+                rng = rng
+            )
+            lastShuffleMode = shuffle
+            orderPos = 0
+            currentIndex = order.firstOrNull() ?: 0
         }
         active = true
         bgImage.visibility = View.VISIBLE
@@ -181,6 +266,12 @@ class SlideshowController(
 
     fun onIntervalChanged() {
         if (!active) return
+        scheduleNext()
+    }
+
+    fun onShuffleChanged() {
+        if (!active || photos.isEmpty()) return
+        rebuildOrderKeepingCurrent(photos.size, prefs.slideshowShuffle)
         scheduleNext()
     }
 

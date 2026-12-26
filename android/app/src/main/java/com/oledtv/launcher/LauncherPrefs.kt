@@ -344,6 +344,18 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putInt("slideshow_interval_sec", nearest).apply()
         }
 
+    var slideshowShuffle: Boolean
+        get() = prefs.getBoolean("slideshow_shuffle", false)
+        set(value) {
+            prefs.edit().putBoolean("slideshow_shuffle", value).apply()
+        }
+
+    var photoDenoiseLevel: String
+        get() = Upscaler4K.DenoiseLevel.fromKey(prefs.getString("photo_denoise_level", null)).key
+        set(value) {
+            prefs.edit().putString("photo_denoise_level", Upscaler4K.DenoiseLevel.fromKey(value).key).apply()
+        }
+
     var oledPureDelaySec: Int
         get() {
             val saved = prefs.getInt("oled_pure_delay_sec", DEFAULT_OLED_PURE_DELAY_SEC)

@@ -300,6 +300,7 @@ class AmbientMusicTest {
             "show_soundbar_toggle",
             "ambient_music_toggle",
             "ambient_music_auto_seasonal",
+            "slideshow_shuffle_toggle",
             "sys_spotify_cloud_oauth",
             null
         )
@@ -311,6 +312,7 @@ class AmbientMusicTest {
             "ambient_music_volume",
             "bg_mode_cycle",
             "slideshow_interval",
+            "photo_denoise_level",
             "seasonal_effect_mode",
             "ambient_audio_source",
             "ambient_music_track",

@@ -2539,7 +2539,51 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             bindRowFocus(intervalRow, "slideshow_interval", isAction = false)
             list.addView(intervalRow.root)
+
+            val shuffleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+            shuffleRow.rowLabel.text = "Diaporama aléatoire"
+            shuffleRow.rowSub.visibility = View.VISIBLE
+            shuffleRow.rowSub.text = "Mélange les photos par cycle sans répétition immédiate"
+            val toggleShuffle = {
+                prefs.slideshowShuffle = !prefs.slideshowShuffle
+                updateSquishyToggleInPlace(shuffleRow, prefs.slideshowShuffle, animate = true)
+                slideshowController.onShuffleChanged()
+            }
+            bindSquishyToggleRow(shuffleRow, "slideshow_shuffle_toggle", { prefs.slideshowShuffle }, toggleShuffle)
+            list.addView(shuffleRow.root)
         }
+
+        val denoiseRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        denoiseRow.rowLabel.text = "Réduction du bruit photo (4K)"
+        denoiseRow.rowSub.visibility = View.VISIBLE
+        denoiseRow.rowSub.text = "Débruitage YCbCr + bilatéral & seuil netteté à l’import"
+        denoiseRow.rowArrowLeft.visibility = View.VISIBLE
+        denoiseRow.rowValue.visibility = View.VISIBLE
+        denoiseRow.rowArrowRight.visibility = View.VISIBLE
+        val refreshDenoiseRow = {
+            denoiseRow.rowValue.text = Upscaler4K.DenoiseLevel.fromKey(prefs.photoDenoiseLevel).label
+        }
+        refreshDenoiseRow()
+        val cycleDenoise = { delta: Int ->
+            val next = Upscaler4K.DenoiseLevel.cycle(prefs.photoDenoiseLevel, delta)
+            prefs.photoDenoiseLevel = next.key
+            refreshDenoiseRow()
+        }
+        denoiseRow.root.setOnClickListener { cycleDenoise(1) }
+        denoiseRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    cycleDenoise(-1)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleDenoise(1)
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        bindRowFocus(denoiseRow, "photo_denoise_level", isAction = false)
+        list.addView(denoiseRow.root)
 
         val importRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         importRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
@@ -4900,19 +4944,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         tempFile: File,
         batchIndex: Int,
         batchTotal: Int,
-        cropRect: Upscaler4K.NormalizedCropRect?
+        cropRect: Upscaler4K.NormalizedCropRect?,
+        denoiseLevel: Upscaler4K.DenoiseLevel?
     ) {
         if (currentScreen != Screen.IMPORT) {
             tempFile.delete()
             return
         }
+        if (denoiseLevel != null) {
+            prefs.photoDenoiseLevel = denoiseLevel.key
+        }
+        val effectiveDenoise = denoiseLevel ?: Upscaler4K.DenoiseLevel.fromKey(prefs.photoDenoiseLevel)
         importBusy = true
         val isLastInBatch = batchIndex >= batchTotal
         b.importView.importProgress.progress = ((batchIndex * 100) / batchTotal).coerceIn(0, 100)
         b.importView.importSpinner.visibility = View.VISIBLE
         b.importView.importStatus.setTextColor(0xFFF4F5F7.toInt())
         b.importView.importStatus.text = if (batchTotal > 1) {
-            "Photo $batchIndex / $batchTotal — Adaptation 4K…"
+            "Photo $batchIndex / $batchTotal — Débruitage & 4K (${effectiveDenoise.label})…"
+        } else if (effectiveDenoise != Upscaler4K.DenoiseLevel.OFF) {
+            "Débruitage (${effectiveDenoise.label}) & adaptation 4K…"
         } else {
             "Adaptation 4K (Lanczos3 + netteté)…"
         }
@@ -4924,7 +4975,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             if (legacy.isFile && legacy.length() > 0L && slideshowDir.listFiles().isNullOrEmpty()) {
                 runCatching { legacy.copyTo(File(slideshowDir, "photo_0000_legacy.jpg"), overwrite = false) }
             }
-            val result = runCatching { Upscaler4K.processTo4K(tempFile, destFile, cropRect) }
+            val result = runCatching { Upscaler4K.processTo4K(tempFile, destFile, cropRect, effectiveDenoise) }
             tempFile.delete()
             mainHandler.post {
                 result.onSuccess { res ->
@@ -5052,8 +5103,20 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             spotifyClientId = spotifyController.customClientId,
             spotifyHasClientId = spotifyController.hasValidClientId,
             spotifyUsingDefaultClientId = spotifyController.isUsingDefaultClientId,
-            audioSource = prefs.audioSource
+            audioSource = prefs.audioSource,
+            photoDenoiseLevel = prefs.photoDenoiseLevel,
+            slideshowShuffle = prefs.slideshowShuffle
         )
+    }
+
+    override fun onSlideshowConfigUpdated(shuffle: Boolean?, denoiseLevel: String?) {
+        if (shuffle != null) {
+            prefs.slideshowShuffle = shuffle
+            slideshowController.onShuffleChanged()
+        }
+        if (denoiseLevel != null) {
+            prefs.photoDenoiseLevel = denoiseLevel
+        }
     }
 
     override fun onSpotifyClientIdUpdated(clientId: String) {

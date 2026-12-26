@@ -59,6 +59,7 @@ object SettingsKeyMath {
             rowTag.startsWith("fav_app_") ||
             rowTag == "bg_mode_cycle" ||
             rowTag == "slideshow_interval" ||
+            rowTag == "photo_denoise_level" ||
             rowTag == "seasonal_effect_mode" ||
             rowTag == "ambient_audio_source" ||
             rowTag == "ambient_music_track" ||

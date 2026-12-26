@@ -91,6 +91,7 @@ class V2FeaturesTest {
         assertEquals(LocalServerRoutes.Action.WEATHER_SET, LocalServerRoutes.parse("/u/$tok/weather")?.action)
         assertEquals(LocalServerRoutes.Action.CONFIG_EXPORT, LocalServerRoutes.parse("/u/$tok/config/export")?.action)
         assertEquals(LocalServerRoutes.Action.CONFIG_IMPORT, LocalServerRoutes.parse("/u/$tok/config/import")?.action)
+        assertEquals(LocalServerRoutes.Action.SLIDESHOW_CONFIG, LocalServerRoutes.parse("/u/$tok/slideshow/config")?.action)
         assertNull(LocalServerRoutes.parse("/u/short/upload"))
         assertNull(LocalServerRoutes.parse("/admin"))
 
@@ -171,6 +172,8 @@ class V2FeaturesTest {
             oledProtectionEnabled = true,
             oledPureDelaySec = 600,
             slideshowIntervalSec = 60,
+            slideshowShuffle = true,
+            photoDenoiseLevel = Upscaler4K.DenoiseLevel.STRONG.key,
             ambientMusicEnabled = false,
             ambientMusicAutoSeasonal = false,
             ambientMusicVolumePercent = 40,

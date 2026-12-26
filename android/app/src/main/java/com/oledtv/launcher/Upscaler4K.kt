@@ -7,7 +7,9 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -15,15 +17,55 @@ import kotlin.math.sin
 
 /**
  * Adaptation automatique en 4K (3840x2160) :
- *   - Lecture de l'orientation EXIF + recadrage centré 16:9
+ *   - Lecture de l'orientation EXIF + recadrage 16:9 (centré ou personnalisé)
+ *   - Passe de débruitage streaming faible RAM (< 500 Ko tampon) avant upscaling :
+ *       1. Lissage chrominance (Cb/Cr en YCbCr) contre le bruit coloré
+ *       2. Filtre bilatéral préservant les contours sur la luminance (Y)
  *   - Si la source recadrée est < 3840x2160 : upscaling Lanczos3 séparable en streaming
- *     (< 2 Mo de RAM tampon) + unsharp mask 3x3 (force 0.35)
+ *     (< 2 Mo de RAM tampon) + unsharp mask 3x3 avec seuil anti-bruit (coring)
  */
 object Upscaler4K {
 
     const val TARGET_W = 3840
     const val TARGET_H = 2160
     const val DEFAULT_SHARPEN = 0.35f
+
+    enum class DenoiseLevel(
+        val key: String,
+        val label: String,
+        val chromaRadius: Int,
+        val lumaRadius: Int,
+        val lumaSigmaRange: Float,
+        val lumaStrength: Float,
+        val coringThreshold: Float
+    ) {
+        OFF("off", "Désactivé", 0, 0, 1f, 0f, 0f),
+        LIGHT("light", "Léger", 1, 1, 14f, 0.72f, 3.0f),
+        MEDIUM("medium", "Moyen", 2, 1, 22f, 0.90f, 5.0f),
+        STRONG("strong", "Fort", 2, 2, 32f, 1.0f, 7.5f);
+
+        companion object {
+            val DEFAULT: DenoiseLevel = MEDIUM
+            val ALL: List<DenoiseLevel> = entries
+
+            fun fromKey(raw: String?): DenoiseLevel {
+                val clean = raw?.trim()?.lowercase().orEmpty()
+                return entries.firstOrNull { it.key == clean } ?: DEFAULT
+            }
+
+            fun parseKeyOrNull(raw: String?): DenoiseLevel? {
+                val clean = raw?.trim()?.lowercase().orEmpty()
+                return entries.firstOrNull { it.key == clean }
+            }
+
+            fun cycle(currentKey: String?, delta: Int): DenoiseLevel {
+                val cur = fromKey(currentKey)
+                val idx = entries.indexOf(cur).coerceAtLeast(0)
+                val next = ((idx + delta) % entries.size + entries.size) % entries.size
+                return entries[next]
+            }
+        }
+    }
 
     data class NormalizedCropRect(
         val x: Float,
@@ -143,6 +185,269 @@ object Upscaler4K {
         return Kernel(taps, idx, w)
     }
 
+    internal fun applyCoring(detail: Float, threshold: Float): Float {
+        if (threshold <= 0f) return detail
+        val mag = abs(detail)
+        if (mag <= threshold) return 0f
+        return if (detail > 0f) detail - threshold else detail + threshold
+    }
+
+    private fun buildRangeLut(sigmaRange: Float): FloatArray {
+        val lut = FloatArray(256)
+        val denom = 2.0 * sigmaRange.toDouble() * sigmaRange.toDouble()
+        for (d in 0..255) {
+            lut[d] = exp(-(d * d).toDouble() / denom).toFloat()
+        }
+        return lut
+    }
+
+    private fun buildSpatialWeights(radius: Int): FloatArray {
+        val size = 2 * radius + 1
+        val sigma = max(0.85, radius * 0.85)
+        val denom = 2.0 * sigma * sigma
+        val weights = FloatArray(size * size)
+        var idx = 0
+        for (dy in -radius..radius) {
+            for (dx in -radius..radius) {
+                weights[idx++] = exp(-((dx * dx + dy * dy).toDouble()) / denom).toFloat()
+            }
+        }
+        return weights
+    }
+
+    private fun smoothChromaHorizontal(src: FloatArray, dst: FloatArray, width: Int, radius: Int) {
+        if (radius <= 0) {
+            System.arraycopy(src, 0, dst, 0, width)
+            return
+        }
+        val span = (2 * radius + 1).toFloat()
+        var sum = 0f
+        for (dx in -radius..radius) {
+            sum += src[dx.coerceIn(0, width - 1)]
+        }
+        dst[0] = sum / span
+        for (x in 1 until width) {
+            val outIdx = (x - radius - 1).coerceIn(0, width - 1)
+            val inIdx = (x + radius).coerceIn(0, width - 1)
+            sum += src[inIdx] - src[outIdx]
+            dst[x] = sum / span
+        }
+    }
+
+    /**
+     * Débruitage pur JVM (testable hors Android) sur tampon RGBA :
+     *   1. Lissage chrominance (Cb/Cr) séparable en YCbCr
+     *   2. Filtre bilatéral préservant les contours sur la luminance Y
+     */
+    internal fun denoiseRgba(
+        src: ByteArray,
+        width: Int,
+        height: Int,
+        level: DenoiseLevel
+    ): ByteArray {
+        if (level == DenoiseLevel.OFF || width <= 1 || height <= 1) {
+            return src.copyOf()
+        }
+        val rc = level.chromaRadius
+        val rl = level.lumaRadius
+        val maxR = max(rc, rl)
+        val ringLen = 2 * maxR + 1
+        val yRing = Array(ringLen) { FloatArray(width) }
+        val cbHRing = Array(ringLen) { FloatArray(width) }
+        val crHRing = Array(ringLen) { FloatArray(width) }
+        val cbTmp = FloatArray(width)
+        val crTmp = FloatArray(width)
+
+        val rangeLut = buildRangeLut(level.lumaSigmaRange)
+        val spatialW = buildSpatialWeights(rl)
+        val lumaMix = level.lumaStrength
+        val invLumaMix = 1f - lumaMix
+        val chromaSpan = (2 * rc + 1).toFloat()
+
+        fun loadRow(sy: Int) {
+            val clampedY = sy.coerceIn(0, height - 1)
+            val slot = ((sy % ringLen) + ringLen) % ringLen
+            val yDst = yRing[slot]
+            val rowOff = clampedY * width * 4
+            for (x in 0 until width) {
+                val i = rowOff + x * 4
+                val r = (src[i].toInt() and 0xFF).toFloat()
+                val g = (src[i + 1].toInt() and 0xFF).toFloat()
+                val b = (src[i + 2].toInt() and 0xFF).toFloat()
+                yDst[x] = 0.299f * r + 0.587f * g + 0.114f * b
+                cbTmp[x] = -0.168736f * r - 0.331264f * g + 0.5f * b
+                crTmp[x] = 0.5f * r - 0.418688f * g - 0.081312f * b
+            }
+            smoothChromaHorizontal(cbTmp, cbHRing[slot], width, rc)
+            smoothChromaHorizontal(crTmp, crHRing[slot], width, rc)
+        }
+
+        for (sy in -maxR..maxR) {
+            loadRow(sy)
+        }
+
+        val out = ByteArray(width * height * 4)
+        for (y in 0 until height) {
+            val centerSlot = ((y % ringLen) + ringLen) % ringLen
+            val yCenterRow = yRing[centerSlot]
+            val outRowOff = y * width * 4
+
+            for (x in 0 until width) {
+                val yc = yCenterRow[x]
+                var ySum = 0f
+                var wSum = 0f
+                var sIdx = 0
+                for (dy in -rl..rl) {
+                    val row = yRing[(((y + dy) % ringLen) + ringLen) % ringLen]
+                    for (dx in -rl..rl) {
+                        val yn = row[(x + dx).coerceIn(0, width - 1)]
+                        val diff = abs(yn - yc).roundToInt().coerceIn(0, 255)
+                        val w = spatialW[sIdx++] * rangeLut[diff]
+                        ySum += yn * w
+                        wSum += w
+                    }
+                }
+                val yFiltered = if (wSum > 0f) ySum / wSum else yc
+                val yFinal = yc * invLumaMix + yFiltered * lumaMix
+
+                var cbSum = 0f
+                var crSum = 0f
+                for (dy in -rc..rc) {
+                    val slot = (((y + dy) % ringLen) + ringLen) % ringLen
+                    cbSum += cbHRing[slot][x]
+                    crSum += crHRing[slot][x]
+                }
+                val cbFinal = cbSum / chromaSpan
+                val crFinal = crSum / chromaSpan
+
+                val r = (yFinal + 1.402f * crFinal).roundToInt().coerceIn(0, 255)
+                val g = (yFinal - 0.344136f * cbFinal - 0.714136f * crFinal).roundToInt().coerceIn(0, 255)
+                val b = (yFinal + 1.772f * cbFinal).roundToInt().coerceIn(0, 255)
+
+                val o = outRowOff + x * 4
+                out[o] = r.toByte()
+                out[o + 1] = g.toByte()
+                out[o + 2] = b.toByte()
+                out[o + 3] = src[o + 3]
+            }
+
+            if (y + 1 < height) {
+                loadRow(y + maxR + 1)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Débruitage streaming sur Bitmap ARGB_8888 (tampon mémoire < 500 Ko même en 4K).
+     */
+    private fun denoiseBitmap(src: Bitmap, level: DenoiseLevel): Bitmap {
+        if (level == DenoiseLevel.OFF || src.width <= 1 || src.height <= 1) return src
+        val width = src.width
+        val height = src.height
+        val rc = level.chromaRadius
+        val rl = level.lumaRadius
+        val maxR = max(rc, rl)
+        val ringLen = 2 * maxR + 1
+        val yRing = Array(ringLen) { FloatArray(width) }
+        val cbHRing = Array(ringLen) { FloatArray(width) }
+        val crHRing = Array(ringLen) { FloatArray(width) }
+        val cbTmp = FloatArray(width)
+        val crTmp = FloatArray(width)
+        val pxRow = IntArray(width)
+
+        val rangeLut = buildRangeLut(level.lumaSigmaRange)
+        val spatialW = buildSpatialWeights(rl)
+        val lumaMix = level.lumaStrength
+        val invLumaMix = 1f - lumaMix
+        val chromaSpan = (2 * rc + 1).toFloat()
+
+        val target = if (src.isMutable && src.config == Bitmap.Config.ARGB_8888) {
+            src
+        } else {
+            val copy = src.copy(Bitmap.Config.ARGB_8888, true)
+            src.recycle()
+            copy
+        }
+        val outRingLen = maxR + 1
+        val outRing = Array(outRingLen) { IntArray(width) }
+
+        fun loadRow(sy: Int) {
+            val clampedY = sy.coerceIn(0, height - 1)
+            val slot = ((sy % ringLen) + ringLen) % ringLen
+            val yDst = yRing[slot]
+            target.getPixels(pxRow, 0, width, 0, clampedY, width, 1)
+            for (x in 0 until width) {
+                val px = pxRow[x]
+                val r = ((px ushr 16) and 0xFF).toFloat()
+                val g = ((px ushr 8) and 0xFF).toFloat()
+                val b = (px and 0xFF).toFloat()
+                yDst[x] = 0.299f * r + 0.587f * g + 0.114f * b
+                cbTmp[x] = -0.168736f * r - 0.331264f * g + 0.5f * b
+                crTmp[x] = 0.5f * r - 0.418688f * g - 0.081312f * b
+            }
+            smoothChromaHorizontal(cbTmp, cbHRing[slot], width, rc)
+            smoothChromaHorizontal(crTmp, crHRing[slot], width, rc)
+        }
+
+        for (sy in -maxR..maxR) {
+            loadRow(sy)
+        }
+
+        for (y in 0 until height) {
+            val centerSlot = ((y % ringLen) + ringLen) % ringLen
+            val yCenterRow = yRing[centerSlot]
+            val outRow = outRing[y % outRingLen]
+
+            for (x in 0 until width) {
+                val yc = yCenterRow[x]
+                var ySum = 0f
+                var wSum = 0f
+                var sIdx = 0
+                for (dy in -rl..rl) {
+                    val row = yRing[(((y + dy) % ringLen) + ringLen) % ringLen]
+                    for (dx in -rl..rl) {
+                        val yn = row[(x + dx).coerceIn(0, width - 1)]
+                        val diff = abs(yn - yc).roundToInt().coerceIn(0, 255)
+                        val w = spatialW[sIdx++] * rangeLut[diff]
+                        ySum += yn * w
+                        wSum += w
+                    }
+                }
+                val yFiltered = if (wSum > 0f) ySum / wSum else yc
+                val yFinal = yc * invLumaMix + yFiltered * lumaMix
+
+                var cbSum = 0f
+                var crSum = 0f
+                for (dy in -rc..rc) {
+                    val slot = (((y + dy) % ringLen) + ringLen) % ringLen
+                    cbSum += cbHRing[slot][x]
+                    crSum += crHRing[slot][x]
+                }
+                val cbFinal = cbSum / chromaSpan
+                val crFinal = crSum / chromaSpan
+
+                val r = (yFinal + 1.402f * crFinal).roundToInt().coerceIn(0, 255)
+                val g = (yFinal - 0.344136f * cbFinal - 0.714136f * crFinal).roundToInt().coerceIn(0, 255)
+                val b = (yFinal + 1.772f * cbFinal).roundToInt().coerceIn(0, 255)
+                outRow[x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+
+            val flushY = y - maxR
+            if (flushY >= 0) {
+                target.setPixels(outRing[flushY % outRingLen], 0, width, 0, flushY, width, 1)
+            }
+            if (y + 1 < height) {
+                loadRow(y + maxR + 1)
+            }
+        }
+        val firstRemaining = (height - maxR).coerceAtLeast(0)
+        for (flushY in firstRemaining until height) {
+            target.setPixels(outRing[flushY % outRingLen], 0, width, 0, flushY, width, 1)
+        }
+        return target
+    }
+
     /**
      * Implémentation pure JVM testable sur de petits tampons RGBA.
      */
@@ -152,8 +457,11 @@ object Upscaler4K {
         sh: Int,
         dw: Int,
         dh: Int,
-        sharpen: Float = DEFAULT_SHARPEN
+        sharpen: Float = DEFAULT_SHARPEN,
+        denoiseLevel: DenoiseLevel = DenoiseLevel.OFF
     ): ByteArray {
+        val cleanSrc = if (denoiseLevel == DenoiseLevel.OFF) src else denoiseRgba(src, sw, sh, denoiseLevel)
+        val coring = denoiseLevel.coringThreshold
         val kx = buildKernel(sw, dw)
         val ky = buildKernel(sh, dh)
         val tmp = FloatArray(dw * sh * 3)
@@ -168,9 +476,9 @@ object Upscaler4K {
                 for (t in 0 until kx.taps) {
                     val si = rowOffset + kx.idx[base + t] * 4
                     val wt = kx.weights[base + t]
-                    r += (src[si].toInt() and 0xFF) * wt
-                    g += (src[si + 1].toInt() and 0xFF) * wt
-                    b += (src[si + 2].toInt() and 0xFF) * wt
+                    r += (cleanSrc[si].toInt() and 0xFF) * wt
+                    g += (cleanSrc[si + 1].toInt() and 0xFF) * wt
+                    b += (cleanSrc[si + 2].toInt() and 0xFF) * wt
                 }
                 val o = (y * dw + x) * 3
                 tmp[o] = r
@@ -209,7 +517,7 @@ object Upscaler4K {
                         val blur = (resized[up + l + k] + 2f * resized[up + c + k] + resized[up + rt + k] +
                             2f * resized[mid + l + k] + 4f * p + 2f * resized[mid + rt + k] +
                             resized[dn + l + k] + 2f * resized[dn + c + k] + resized[dn + rt + k]) / 16f
-                        p + sharpen * (p - blur)
+                        p + sharpen * applyCoring(p - blur, coring)
                     } else {
                         p
                     }
@@ -224,7 +532,11 @@ object Upscaler4K {
     /**
      * Upscaling streaming en ARGB_8888 ligne par ligne : évite les allocations géantes sur TV.
      */
-    private fun upscaleBitmapTo4K(src: Bitmap, sharpen: Float = DEFAULT_SHARPEN): Bitmap {
+    private fun upscaleBitmapTo4K(
+        src: Bitmap,
+        sharpen: Float = DEFAULT_SHARPEN,
+        coringThreshold: Float = 0f
+    ): Bitmap {
         val sw = src.width
         val sh = src.height
         val dw = TARGET_W
@@ -303,7 +615,7 @@ object Upscaler4K {
                         val blur = (rowUp[l + ch] + 2f * rowUp[c + ch] + rowUp[rt + ch] +
                             2f * rowMid[l + ch] + 4f * p + 2f * rowMid[rt + ch] +
                             rowDn[l + ch] + 2f * rowDn[c + ch] + rowDn[rt + ch]) / 16f
-                        p + sharpen * (p - blur)
+                        p + sharpen * applyCoring(p - blur, coringThreshold)
                     } else {
                         p
                     }
@@ -332,7 +644,8 @@ object Upscaler4K {
     fun processTo4K(
         sourceFile: File,
         destFile: File,
-        customCrop: NormalizedCropRect? = null
+        customCrop: NormalizedCropRect? = null,
+        denoiseLevel: DenoiseLevel = DenoiseLevel.DEFAULT
     ): UpscaleResult {
         val t0 = System.currentTimeMillis()
 
@@ -366,7 +679,7 @@ object Upscaler4K {
         val cropW = rect.width
         val cropH = rect.height
 
-        val cropped = if (sx == 0 && sy == 0 && cropW == origW && cropH == origH) {
+        var cropped = if (sx == 0 && sy == 0 && cropW == origW && cropH == origH) {
             decoded
         } else {
             val c = Bitmap.createBitmap(decoded, sx, sy, cropW, cropH)
@@ -374,9 +687,21 @@ object Upscaler4K {
             c
         }
 
+        // Si source recadrée > 4K, réduire d'abord en 4K avant le débruitage pour contenir RAM & CPU
+        if (cropW > TARGET_W || cropH > TARGET_H) {
+            val down = Bitmap.createScaledBitmap(cropped, TARGET_W, TARGET_H, true)
+            if (down !== cropped) cropped.recycle()
+            cropped = down
+        }
+
+        // Passe de débruitage YCbCr + bilatéral avant upscaling et sharpening
+        if (denoiseLevel != DenoiseLevel.OFF) {
+            cropped = denoiseBitmap(cropped, denoiseLevel)
+        }
+
         val upscaled = cropW < TARGET_W
         val finalBmp = if (!upscaled) {
-            if (cropW == TARGET_W && cropH == TARGET_H) {
+            if (cropped.width == TARGET_W && cropped.height == TARGET_H) {
                 cropped
             } else {
                 val down = Bitmap.createScaledBitmap(cropped, TARGET_W, TARGET_H, true)
@@ -384,7 +709,7 @@ object Upscaler4K {
                 down
             }
         } else {
-            val up = upscaleBitmapTo4K(cropped, DEFAULT_SHARPEN)
+            val up = upscaleBitmapTo4K(cropped, DEFAULT_SHARPEN, denoiseLevel.coringThreshold)
             cropped.recycle()
             up
         }

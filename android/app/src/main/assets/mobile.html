@@ -155,6 +155,16 @@
     .crop-zoom-label { font-size: 12px; font-weight: 600; color: rgba(244,245,247,.7); min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
     .crop-zoom { flex: 1; accent-color: #a5b4fc; height: 28px; margin: 0; cursor: pointer; }
     .crop-reset { width: auto; min-height: 34px; padding: 6px 11px; font-size: 12.5px; border-radius: 10px; }
+    .option-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+    .option-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .option-title { font-size: 12.5px; font-weight: 600; color: rgba(244,245,247,.72); }
+    .option-sub { font-size: 11.5px; color: rgba(244,245,247,.48); }
+    .chip-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .chip-row.two { grid-template-columns: 1fr 1fr; }
+    .opt-chip { padding: 8px 6px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14);
+        background: rgba(255,255,255,.04); color: rgba(244,245,247,.78); font: 600 12.5px inherit; cursor: pointer;
+        text-align: center; transition: background .15s, color .15s, border-color .15s; }
+    .opt-chip.active { background: #f4f5f7; color: #05050b; border-color: #f4f5f7; }
     .search-row { display: flex; gap: 8px; }
     input[type="text"] { flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,.16);
         background: rgba(0,0,0,.35); color: #f4f5f7; font: 15px inherit; outline: none; }
@@ -231,7 +241,31 @@
             </div>
         </div>
 
-        <div class="info" id="photo-info">Les photos sont recadrées en 16:9 selon ton cadrage, adaptées en 4K et ajoutées au diaporama.</div>
+        <div class="option-row">
+            <div class="option-head">
+                <span class="option-title">Réduction du bruit &amp; grain (4K)</span>
+                <span class="option-sub">YCbCr + bilatéral</span>
+            </div>
+            <div class="chip-row" id="photo-denoise-chips">
+                <button class="opt-chip" data-denoise="off" type="button">Off</button>
+                <button class="opt-chip" data-denoise="light" type="button">Léger</button>
+                <button class="opt-chip active" data-denoise="medium" type="button">Moyen</button>
+                <button class="opt-chip" data-denoise="strong" type="button">Fort</button>
+            </div>
+        </div>
+
+        <div class="option-row">
+            <div class="option-head">
+                <span class="option-title">Ordre du diaporama</span>
+                <span class="option-sub" id="shuffle-hint">Ordre séquentiel</span>
+            </div>
+            <div class="chip-row two" id="slideshow-order-chips">
+                <button class="opt-chip active" data-shuffle="false" type="button">Séquentiel</button>
+                <button class="opt-chip" data-shuffle="true" type="button">🔀 Aléatoire</button>
+            </div>
+        </div>
+
+        <div class="info" id="photo-info">Les photos sont recadrées en 16:9 selon ton cadrage, débruitées, adaptées en 4K et ajoutées au diaporama.</div>
         <div class="send-slot">
             <button class="primary send-btn" id="photo-send" disabled type="button">
                 <span class="send-progress" id="photo-fill" aria-hidden="true"></span>
@@ -366,6 +400,10 @@
 
     var selectedAudioSeason = 'winter';
     var userPickedSeason = false;
+    var selectedDenoiseLevel = 'medium';
+    var userPickedDenoise = false;
+    var slideshowShuffleEnabled = false;
+    var userPickedShuffle = false;
     var missingWinterSlots = [];
     var seasonLabels = {
         winter: 'Hiver',
@@ -409,6 +447,14 @@
                 missingWinterSlots = Array.isArray(st.missingWinterSlots) ? st.missingWinterSlots : [];
                 if (!userPickedSeason && st.currentSeason && seasonLabels[st.currentSeason]) {
                     selectedAudioSeason = st.currentSeason;
+                }
+                if (!userPickedDenoise && st.photoDenoiseLevel) {
+                    selectedDenoiseLevel = st.photoDenoiseLevel;
+                    updateDenoiseChips();
+                }
+                if (!userPickedShuffle && typeof st.slideshowShuffle === 'boolean') {
+                    slideshowShuffleEnabled = st.slideshowShuffle;
+                    updateShuffleChips();
                 }
                 updateSeasonChips();
                 updateSpotifyUi(st);
@@ -588,6 +634,53 @@
     var cropZoomInput = document.getElementById('crop-zoom');
     var cropZoomVal = document.getElementById('crop-zoom-val');
     var cropResetBtn = document.getElementById('crop-reset');
+    var shuffleHintEl = document.getElementById('shuffle-hint');
+
+    function updateDenoiseChips() {
+        document.querySelectorAll('#photo-denoise-chips .opt-chip').forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-denoise') === selectedDenoiseLevel);
+        });
+    }
+
+    function updateShuffleChips() {
+        document.querySelectorAll('#slideshow-order-chips .opt-chip').forEach(function (btn) {
+            var isShuffle = btn.getAttribute('data-shuffle') === 'true';
+            btn.classList.toggle('active', isShuffle === slideshowShuffleEnabled);
+        });
+        if (shuffleHintEl) {
+            shuffleHintEl.textContent = slideshowShuffleEnabled
+                ? 'Mélangé par cycle (sans répétition)'
+                : 'Ordre séquentiel';
+        }
+    }
+
+    function saveSlideshowConfig(payload) {
+        fetch(base + '/slideshow/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }).catch(function () {});
+    }
+
+    document.querySelectorAll('#photo-denoise-chips .opt-chip').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            selectedDenoiseLevel = btn.getAttribute('data-denoise') || 'medium';
+            userPickedDenoise = true;
+            updateDenoiseChips();
+            saveSlideshowConfig({ denoiseLevel: selectedDenoiseLevel });
+        });
+    });
+
+    document.querySelectorAll('#slideshow-order-chips .opt-chip').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            slideshowShuffleEnabled = btn.getAttribute('data-shuffle') === 'true';
+            userPickedShuffle = true;
+            updateShuffleChips();
+            saveSlideshowConfig({ shuffle: slideshowShuffleEnabled });
+        });
+    });
+    updateDenoiseChips();
+    updateShuffleChips();
     var photoMorph = createMorphButton(
         photoSend,
         document.getElementById('photo-send-label'),
@@ -944,6 +1037,7 @@
             xhr.setRequestHeader('Content-Type', payload.mime);
             xhr.setRequestHeader('X-Photo-Index', String(idx + 1));
             xhr.setRequestHeader('X-Photo-Total', String(total));
+            xhr.setRequestHeader('X-Denoise-Level', selectedDenoiseLevel);
             if (payload.cropHeader) {
                 xhr.setRequestHeader('X-Crop-Rect', payload.cropHeader);
             }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 46,
-  "versionName": "1.1.7",
-  "changelog": "Version v1.1.7 : Portail téléphone QR code enrichi d'un outil de recadrage interactif 16:9 verrouillé (glisser-déposer tactile, pincement 2 doigts, curseur de zoom et aperçu multi-photos avant envoi 4K, avec export exact 16:9 et support serveur X-Crop-Rect) ; harmonisation visuelle complète du bouton « Importer .json » avec « Exporter .json » et les autres boutons d'action.",
+  "versionCode": 47,
+  "versionName": "1.1.8",
+  "changelog": "Version v1.1.8 : Traitement photo 4K amélioré dans Upscaler4K avec débruitage streaming faible RAM avant upscaling (lissage chrominance YCbCr + filtre bilatéral préservant les contours sur la luminance Y) et seuil anti-bruit (coring) sur l'Unsharp Mask, intensité réglable (Désactivé / Léger / Moyen / Fort) dans les Paramètres et le portail QR téléphone ; nouvelle option « Diaporama aléatoire » (mélange par cycle sans répétition immédiate, incluse dans la sauvegarde JSON).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

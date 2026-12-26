@@ -17,6 +17,8 @@ data class LauncherConfigSnapshot(
     val oledProtectionEnabled: Boolean = false,
     val oledPureDelaySec: Int = LauncherPrefs.DEFAULT_OLED_PURE_DELAY_SEC,
     val slideshowIntervalSec: Int = LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC,
+    val slideshowShuffle: Boolean = false,
+    val photoDenoiseLevel: String = Upscaler4K.DenoiseLevel.DEFAULT.key,
     val ambientMusicEnabled: Boolean = LauncherPrefsDefaults.AMBIENT_MUSIC_ENABLED,
     val ambientMusicAutoSeasonal: Boolean = true,
     val ambientMusicVolumePercent: Int = AmbientMusicMath.DEFAULT_VOLUME_PERCENT,
@@ -71,6 +73,8 @@ object ConfigBackupSerializer {
             root["oledPureDelaySec"] = snapshot.oledPureDelaySec
         }
         root["slideshowIntervalSec"] = snapshot.slideshowIntervalSec
+        root["slideshowShuffle"] = snapshot.slideshowShuffle
+        root["photoDenoiseLevel"] = Upscaler4K.DenoiseLevel.fromKey(snapshot.photoDenoiseLevel).key
         root["ambientMusicEnabled"] = snapshot.ambientMusicEnabled
         root["ambientMusicAutoSeasonal"] = snapshot.ambientMusicAutoSeasonal
         root["ambientMusicVolumePercent"] = snapshot.ambientMusicVolumePercent
@@ -121,6 +125,8 @@ object ConfigBackupSerializer {
             ?: LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC
         val slideshowInterval = LauncherPrefs.SLIDESHOW_INTERVALS_SEC.minByOrNull { kotlin.math.abs(it - slideshowRaw) }
             ?: LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC
+        val slideshowShuffle = (root["slideshowShuffle"] as? Boolean) ?: false
+        val photoDenoiseLevel = Upscaler4K.DenoiseLevel.fromKey(root["photoDenoiseLevel"] as? String).key
 
         val musicEnabled = (root["ambientMusicEnabled"] as? Boolean) ?: true
         val musicAutoSeasonal = (root["ambientMusicAutoSeasonal"] as? Boolean) ?: true
@@ -181,6 +187,8 @@ object ConfigBackupSerializer {
             oledProtectionEnabled = oledEnabled,
             oledPureDelaySec = oledDelay,
             slideshowIntervalSec = slideshowInterval,
+            slideshowShuffle = slideshowShuffle,
+            photoDenoiseLevel = photoDenoiseLevel,
             ambientMusicEnabled = musicEnabled,
             ambientMusicAutoSeasonal = musicAutoSeasonal,
             ambientMusicVolumePercent = musicVol,
@@ -234,6 +242,8 @@ object ConfigBackupManager {
             oledProtectionEnabled = if (FlavorConfig.ENABLE_OLED_FEATURES) prefs.oledProtectionEnabled else false,
             oledPureDelaySec = prefs.oledPureDelaySec,
             slideshowIntervalSec = prefs.slideshowIntervalSec,
+            slideshowShuffle = prefs.slideshowShuffle,
+            photoDenoiseLevel = prefs.photoDenoiseLevel,
             ambientMusicEnabled = prefs.ambientMusicEnabled,
             ambientMusicAutoSeasonal = prefs.ambientMusicAutoSeasonal,
             ambientMusicVolumePercent = prefs.ambientMusicVolumePercent,
@@ -267,6 +277,8 @@ object ConfigBackupManager {
             prefs.oledPureDelaySec = snapshot.oledPureDelaySec
         }
         prefs.slideshowIntervalSec = snapshot.slideshowIntervalSec
+        prefs.slideshowShuffle = snapshot.slideshowShuffle
+        prefs.photoDenoiseLevel = snapshot.photoDenoiseLevel
         prefs.ambientMusicEnabled = snapshot.ambientMusicEnabled
         prefs.ambientMusicAutoSeasonal = snapshot.ambientMusicAutoSeasonal
         prefs.ambientMusicVolumePercent = snapshot.ambientMusicVolumePercent
