@@ -1,7 +1,7 @@
 {
-  "versionCode": 38,
-  "versionName": "3.2.4",
-  "changelog": "Correction du RuntimeException au lancement de la démo vidéo sur Android TV (setVideoScalingMode déplacé dans onPrepared après setDataSource), séquence MediaPlayer sécurisée sur le thread principal avec FileInputStream.fd et garde anti-release, messages d'erreur détaillés et tests HTTP/cycle de vie.",
+  "versionCode": 39,
+  "versionName": "1.0.0",
+  "changelog": "Version majeure v1.0.0 : déclenchement de la démo vidéo uniquement au premier vrai redémarrage à froid (uptime < 2 min, non-interruptible au premier boot, replay interruptible dans Paramètres), fondu au noir fluide (250 ms + 700 ms) vers le launcher, mode hiver et musiques locales activés par défaut, et rotation de 20 phrases de démarrage sans répétition immédiate.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

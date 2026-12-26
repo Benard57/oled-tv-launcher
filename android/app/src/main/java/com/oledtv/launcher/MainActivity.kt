@@ -103,7 +103,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var welcomePlaying = false
     private var welcomeOnFinished: (() -> Unit)? = null
     private var demoVideoPlaying = false
-    private var demoVideoIsManualReplay = false
+    private var demoVideoIsFirstBoot = false
     private var demoSkipConsumedKeyCode: Int? = null
     private var wasStopped = false
     private var isLightHeader = false
@@ -227,6 +227,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         setContentView(b.root)
 
         prefs = LauncherPrefs(this)
+        prefs.syncPendingFirstBootDemoForVersion(BuildConfig.VERSION_CODE)
         hdmiController = HdmiController(this)
         weatherController = WeatherController(this, prefs)
         tvHealthMonitor = TvHealthMonitor(this)
@@ -296,14 +297,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         renderConsoles()
 
         val bootUptimeMs = SystemClock.elapsedRealtime()
+        val isHomeLaunch = isHomeLaunchIntent(intent)
         if (DemoVideoPolicy.shouldTriggerFirstBootDemo(
                 pendingFirstBootDemo = prefs.pendingFirstBootDemo,
                 firstLaunchDemoDone = prefs.firstLaunchDemoDone,
-                elapsedRealtimeMs = bootUptimeMs
+                elapsedRealtimeMs = bootUptimeMs,
+                isHomeLaunch = isHomeLaunch
             )
         ) {
             coldBootWelcomeConsumed = true
-            startFirstLaunchDemoThenOnboarding(bootUptimeMs)
+            startFirstLaunchDemoThenOnboarding(bootUptimeMs, isHomeLaunch)
         } else if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
             openOnboarding()
         } else {
@@ -322,6 +325,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
         refreshWeatherAsync(force = false)
         refreshAppsAndHdmi()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Au premier boot, ignore la touche HOME tant que la démo non-interruptible est en cours
+        if (demoVideoPlaying && demoVideoIsFirstBoot) {
+            return
+        }
     }
 
     override fun onStart() {
@@ -394,11 +406,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         mainHandler.removeCallbacks(calmPerfCalibrateRunnable)
         stopHealthMonitoring()
         if (demoVideoPlaying) {
-            val wasManual = demoVideoIsManualReplay
+            val wasFirstBoot = demoVideoIsFirstBoot
             demoVideoPlaying = false
-            demoVideoIsManualReplay = false
+            demoVideoIsFirstBoot = false
             b.demoVideoOverlay.cancelAndHide()
-            if (!wasManual) {
+            if (wasFirstBoot) {
                 if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
                     openOnboarding()
                 } else {
@@ -1018,7 +1030,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun startFirstLaunchDemoThenOnboarding(bootUptimeMs: Long) {
+    private fun isHomeLaunchIntent(launchIntent: Intent?): Boolean =
+        launchIntent?.hasCategory(Intent.CATEGORY_HOME) == true
+
+    private fun startFirstLaunchDemoThenOnboarding(bootUptimeMs: Long, isHomeLaunch: Boolean) {
         // Marqué immédiatement uniquement lors d'un vrai démarrage TV pour ne jamais rejouer aux boots suivants
         prefs.firstLaunchDemoDone = true
         prefs.pendingFirstBootDemo = false
@@ -1030,6 +1045,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
             elapsedRealtimeMs = bootUptimeMs,
+            isHomeLaunch = isHomeLaunch,
             perfScore = autoResult.score,
             isLowRamDevice = isLowRam,
             performanceMode = prefs.performanceMode,
@@ -1039,22 +1055,31 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         Log.i(
             "DemoVideo",
             "first_boot decision=${eligibility.decision} reason=${eligibility.reason} " +
-                "uptimeMs=$bootUptimeMs score=${autoResult.score}/${autoResult.maxScore} lowRam=$isLowRam net=$hasNet"
+                "uptimeMs=$bootUptimeMs isHome=$isHomeLaunch score=${autoResult.score}/${autoResult.maxScore} lowRam=$isLowRam net=$hasNet"
         )
         if (eligibility.decision == DemoVideoDecision.PLAY_STREAM) {
             demoVideoPlaying = true
-            demoVideoIsManualReplay = false
+            demoVideoIsFirstBoot = true
+            var screenPrepared = false
             b.demoVideoOverlay.play(
                 videoUrl = videoUrl,
                 timeoutMs = DemoVideoPolicy.PREPARE_TIMEOUT_MS,
+                isFirstBoot = true,
+                onBeforeFadeOut = {
+                    screenPrepared = true
+                    prepareScreenAfterFirstLaunchIntro()
+                },
                 onCompleted = {
                     demoVideoPlaying = false
-                    demoVideoIsManualReplay = false
-                    proceedAfterFirstLaunchIntro()
+                    demoVideoIsFirstBoot = false
+                    if (!screenPrepared) {
+                        prepareScreenAfterFirstLaunchIntro()
+                    }
+                    finishAfterFirstLaunchIntro()
                 },
                 onFallback = { reason ->
                     demoVideoPlaying = false
-                    demoVideoIsManualReplay = false
+                    demoVideoIsFirstBoot = false
                     Log.w("DemoVideo", "first_boot fallback reason=$reason")
                     playFirstLaunchFallbackWelcome()
                 }
@@ -1071,14 +1096,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         val videoUrl = OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL
         demoVideoPlaying = true
-        demoVideoIsManualReplay = true
+        demoVideoIsFirstBoot = false
         ambientMusic.onHostPause()
         b.demoVideoOverlay.play(
             videoUrl = videoUrl,
             timeoutMs = DemoVideoPolicy.MANUAL_REPLAY_TIMEOUT_MS,
+            isFirstBoot = false,
             onCompleted = {
                 demoVideoPlaying = false
-                demoVideoIsManualReplay = false
+                demoVideoIsFirstBoot = false
                 if (!isDestroyed && !isFinishing) {
                     if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
                         rebuildSettingsSystemList("demo_video_replay")
@@ -1090,7 +1116,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             },
             onFallback = { reason ->
                 demoVideoPlaying = false
-                demoVideoIsManualReplay = false
+                demoVideoIsFirstBoot = false
                 if (!isDestroyed && !isFinishing) {
                     showToast("Impossible de charger la démo ($reason)")
                     if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
@@ -1111,7 +1137,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
     }
 
-    private fun proceedAfterFirstLaunchIntro() {
+    private fun prepareScreenAfterFirstLaunchIntro() {
         if (isDestroyed || isFinishing) return
         if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
             openOnboarding()
@@ -1120,11 +1146,25 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             ensureHomeFocusContainersReady()
             syncHeaderFocusTargets()
             focusHomeAppsRow()
+        }
+    }
+
+    private fun finishAfterFirstLaunchIntro() {
+        if (isDestroyed || isFinishing) return
+        if (currentScreen == Screen.HOME) {
+            ensureHomeFocusContainersReady()
+            syncHeaderFocusTargets()
+            focusHomeAppsRow()
             scheduleCalmPerfCalibration(1400L)
         }
         if (activityResumed) {
             ambientMusic.onHostResume()
         }
+    }
+
+    private fun proceedAfterFirstLaunchIntro() {
+        prepareScreenAfterFirstLaunchIntro()
+        finishAfterFirstLaunchIntro()
     }
 
     private fun maybePlayWelcomeAnimation(
@@ -1180,9 +1220,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             return
         }
         prefs.welcomePlayedOnce = true
+        val (nextPhraseIdx, selectedPhrase) = WelcomePhraseRotator.nextPhrase(prefs.lastWelcomePhraseIndex)
+        prefs.lastWelcomePhraseIndex = nextPhraseIdx
         welcomePlaying = true
         welcomeOnFinished = onFinished
-        b.welcomeOverlay.play(decision) {
+        b.welcomeOverlay.play(decision, selectedPhrase) {
             welcomePlaying = false
             val finishCb = welcomeOnFinished
             welcomeOnFinished = null
@@ -5120,6 +5162,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun handleBack() {
+        if (demoVideoPlaying) {
+            if (!demoVideoIsFirstBoot) {
+                b.demoVideoOverlay.skipAndHide()
+            }
+            return
+        }
         when (currentScreen) {
             Screen.ONBOARDING -> {
                 if (onboardingStep > 0) {
@@ -5267,11 +5315,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (demoVideoPlaying) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                demoSkipConsumedKeyCode = event.keyCode
-                b.demoVideoOverlay.skipAndHide()
+            return when (
+                DemoVideoPolicy.resolveKeyAction(
+                    demoPlaying = true,
+                    isFirstBoot = demoVideoIsFirstBoot,
+                    keyCode = event.keyCode,
+                    isActionDown = event.action == KeyEvent.ACTION_DOWN
+                )
+            ) {
+                DemoKeyAction.CONSUME_BLOCKED -> true
+                DemoKeyAction.SKIP_DEMO -> {
+                    demoSkipConsumedKeyCode = event.keyCode
+                    b.demoVideoOverlay.skipAndHide()
+                    true
+                }
+                DemoKeyAction.PASS_THROUGH -> super.dispatchKeyEvent(event)
             }
-            return true
         }
         val demoConsumed = demoSkipConsumedKeyCode
         if (demoConsumed != null && event.keyCode == demoConsumed) {

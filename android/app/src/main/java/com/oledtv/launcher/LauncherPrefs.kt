@@ -3,6 +3,35 @@ package com.oledtv.launcher
 import android.content.Context
 import java.io.File
 
+/**
+ * Valeurs par défaut pures (testables hors Android) garantissant :
+ * - Mode hiver activé par défaut (flocons actifs)
+ * - Musiques locales activées par défaut (sans Spotify connecté)
+ * - Respect strict des préférences déjà modifiées manuellement par l'utilisateur
+ */
+object LauncherPrefsDefaults {
+    const val SEASONAL_EFFECTS_ENABLED = true
+    const val SEASONAL_EFFECT_MODE = LauncherPrefs.EFFECT_MODE_WINTER
+    const val AMBIENT_MUSIC_ENABLED = true
+    const val AUDIO_SOURCE = LauncherPrefs.AUDIO_SOURCE_LOCAL
+
+    fun resolveSeasonalEffectMode(savedValue: String?): String =
+        if (savedValue != null && savedValue in LauncherPrefs.EFFECT_MODES) {
+            savedValue
+        } else {
+            SEASONAL_EFFECT_MODE
+        }
+
+    fun resolveSeasonalEffectsEnabled(savedValue: Boolean?): Boolean =
+        savedValue ?: SEASONAL_EFFECTS_ENABLED
+
+    fun resolveAmbientMusicEnabled(savedValue: Boolean?): Boolean =
+        savedValue ?: AMBIENT_MUSIC_ENABLED
+
+    fun resolveAudioSource(savedValue: String?): String =
+        if (savedValue.isNullOrBlank()) AUDIO_SOURCE else SpotifyAuthMath.normalizeAudioSource(savedValue)
+}
+
 class LauncherPrefs(context: Context) {
 
     companion object {
@@ -78,7 +107,7 @@ class LauncherPrefs(context: Context) {
         }
 
     val seasonalEffectsStoredEnabled: Boolean
-        get() = prefs.getBoolean("seasonal_effects_enabled", true)
+        get() = prefs.getBoolean("seasonal_effects_enabled", LauncherPrefsDefaults.SEASONAL_EFFECTS_ENABLED)
 
     var seasonalEffectsEnabled: Boolean
         get() = seasonalEffectsStoredEnabled && !performanceMode
@@ -94,11 +123,11 @@ class LauncherPrefs(context: Context) {
 
     var seasonalEffectMode: String
         get() {
-            val saved = prefs.getString("seasonal_effect_mode", EFFECT_MODE_AUTO)
-            return if (saved in EFFECT_MODES) saved!! else EFFECT_MODE_AUTO
+            val saved = prefs.getString("seasonal_effect_mode", null)
+            return LauncherPrefsDefaults.resolveSeasonalEffectMode(saved)
         }
         set(value) {
-            val normalized = if (value in EFFECT_MODES) value else EFFECT_MODE_AUTO
+            val normalized = if (value in EFFECT_MODES) value else LauncherPrefsDefaults.SEASONAL_EFFECT_MODE
             prefs.edit()
                 .putString("seasonal_effect_mode", normalized)
                 .putBoolean("seasonal_effects_enabled", normalized != EFFECT_MODE_OFF)
@@ -156,7 +185,7 @@ class LauncherPrefs(context: Context) {
     }
 
     var ambientMusicEnabled: Boolean
-        get() = prefs.getBoolean("ambient_music_enabled", true)
+        get() = prefs.getBoolean("ambient_music_enabled", LauncherPrefsDefaults.AMBIENT_MUSIC_ENABLED)
         set(value) {
             prefs.edit().putBoolean("ambient_music_enabled", value).apply()
         }
@@ -191,7 +220,7 @@ class LauncherPrefs(context: Context) {
         }
 
     var audioSource: String
-        get() = SpotifyAuthMath.normalizeAudioSource(prefs.getString("audio_source", AUDIO_SOURCE_LOCAL))
+        get() = LauncherPrefsDefaults.resolveAudioSource(prefs.getString("audio_source", null))
         set(value) {
             prefs.edit().putString("audio_source", SpotifyAuthMath.normalizeAudioSource(value)).apply()
         }
@@ -446,6 +475,38 @@ class LauncherPrefs(context: Context) {
         set(value) {
             prefs.edit().putBoolean("pending_first_boot_demo", value).apply()
         }
+
+    var lastSeenVersionCode: Int
+        get() = prefs.getInt("last_seen_version_code", -1)
+        set(value) {
+            prefs.edit().putInt("last_seen_version_code", value).apply()
+        }
+
+    var lastWelcomePhraseIndex: Int
+        get() = prefs.getInt("last_welcome_phrase_index", -1)
+        set(value) {
+            prefs.edit().putInt("last_welcome_phrase_index", value).apply()
+        }
+
+    /**
+     * Après installation fraîche ou mise à jour de versionCode, garde/arme
+     * `pendingFirstBootDemo = true` jusqu'au premier vrai redémarrage à froid de la TV.
+     */
+    fun syncPendingFirstBootDemoForVersion(currentVersionCode: Int) {
+        val prev = lastSeenVersionCode
+        if (prev != currentVersionCode) {
+            val nextPending = DemoVideoPolicy.resolvePendingAfterVersionCheck(
+                lastSeenVersionCode = prev,
+                currentVersionCode = currentVersionCode,
+                currentPending = pendingFirstBootDemo
+            )
+            prefs.edit()
+                .putInt("last_seen_version_code", currentVersionCode)
+                .putBoolean("pending_first_boot_demo", nextPending)
+                .putBoolean("first_launch_demo_done", false)
+                .apply()
+        }
+    }
 
     var welcomeAnimMode: String
         get() {

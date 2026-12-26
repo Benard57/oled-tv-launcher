@@ -11,18 +11,18 @@ import java.util.zip.Inflater
 data class LauncherConfigSnapshot(
     val bgMode: String = LauncherPrefs.BG_AURORA,
     val performanceMode: Boolean = false,
-    val seasonalEffectsEnabled: Boolean = true,
-    val seasonalEffectMode: String = LauncherPrefs.EFFECT_MODE_AUTO,
+    val seasonalEffectsEnabled: Boolean = LauncherPrefsDefaults.SEASONAL_EFFECTS_ENABLED,
+    val seasonalEffectMode: String = LauncherPrefsDefaults.SEASONAL_EFFECT_MODE,
     val seasonalDecorMode: String = LauncherPrefs.DECOR_GARLAND,
     val oledProtectionEnabled: Boolean = false,
     val oledPureDelaySec: Int = LauncherPrefs.DEFAULT_OLED_PURE_DELAY_SEC,
     val slideshowIntervalSec: Int = LauncherPrefs.DEFAULT_SLIDESHOW_INTERVAL_SEC,
-    val ambientMusicEnabled: Boolean = true,
+    val ambientMusicEnabled: Boolean = LauncherPrefsDefaults.AMBIENT_MUSIC_ENABLED,
     val ambientMusicAutoSeasonal: Boolean = true,
     val ambientMusicVolumePercent: Int = AmbientMusicMath.DEFAULT_VOLUME_PERCENT,
     val ambientMusicMode: String = AmbientMusicMath.MODE_SEQUENTIAL,
     val ambientMusicTrackId: String = "",
-    val audioSource: String = LauncherPrefs.AUDIO_SOURCE_LOCAL,
+    val audioSource: String = LauncherPrefsDefaults.AUDIO_SOURCE,
     val weatherCityKey: String = WeatherCities.KEY_DEFAULT,
     val weatherCustomCityName: String? = null,
     val weatherCustomLat: Double? = null,
@@ -105,7 +105,7 @@ object ConfigBackupSerializer {
         val effectMode = if (effectModeRaw in LauncherPrefs.EFFECT_MODES) {
             effectModeRaw!!
         } else {
-            if (seasonalEnabled) LauncherPrefs.EFFECT_MODE_AUTO else LauncherPrefs.EFFECT_MODE_OFF
+            if (seasonalEnabled) LauncherPrefsDefaults.SEASONAL_EFFECT_MODE else LauncherPrefs.EFFECT_MODE_OFF
         }
         val decorMode = if (root["seasonalDecorMode"] == LauncherPrefs.DECOR_OFF) {
             LauncherPrefs.DECOR_OFF

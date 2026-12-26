@@ -67,7 +67,7 @@ class SeasonalOverlayView @JvmOverloads constructor(
 
     fun configure(
         enabled: Boolean,
-        effectMode: String = LauncherPrefs.EFFECT_MODE_AUTO,
+        effectMode: String = LauncherPrefsDefaults.SEASONAL_EFFECT_MODE,
         performanceMode: Boolean = false,
         liveWeatherCode: Int? = null,
         garlandEnabled: Boolean = true

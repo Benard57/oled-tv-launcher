@@ -1,5 +1,6 @@
 package com.oledtv.launcher
 
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,6 +59,121 @@ class DemoVideoPolicyTest {
                 elapsedRealtimeMs = 15_000L
             )
         )
+        // Lancement manuel (sans CATEGORY_HOME) même juste après boot : ne déclenche pas
+        assertFalse(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = true,
+                firstLaunchDemoDone = false,
+                elapsedRealtimeMs = 15_000L,
+                isHomeLaunch = false
+            )
+        )
+    }
+
+    @Test
+    fun `pendingFirstBootDemo stays armed after ADB install or update until real cold Home boot`() {
+        // Installation fraîche (-1 -> 39) et mise à jour (38 -> 39) arment pendingFirstBootDemo = true
+        assertTrue(DemoVideoPolicy.resolvePendingAfterVersionCheck(-1, 39, currentPending = false))
+        assertTrue(DemoVideoPolicy.resolvePendingAfterVersionCheck(38, 39, currentPending = false))
+        // Même version : conserve l'état existant
+        assertTrue(DemoVideoPolicy.resolvePendingAfterVersionCheck(39, 39, currentPending = true))
+        assertFalse(DemoVideoPolicy.resolvePendingAfterVersionCheck(39, 39, currentPending = false))
+
+        // Après install ADB (uptime >= 2 min) : ne déclenche pas, le flag reste true
+        var pending = DemoVideoPolicy.resolvePendingAfterVersionCheck(38, 39, currentPending = false)
+        assertFalse(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = pending,
+                firstLaunchDemoDone = false,
+                elapsedRealtimeMs = 120_000L,
+                isHomeLaunch = true
+            )
+        )
+        assertTrue(pending)
+
+        // Premier vrai redémarrage à froid en écran d'accueil (uptime < 2 min) : déclenche puis passe à false
+        assertTrue(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = pending,
+                firstLaunchDemoDone = false,
+                elapsedRealtimeMs = 18_500L,
+                isHomeLaunch = true
+            )
+        )
+        pending = false
+        assertFalse(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = pending,
+                firstLaunchDemoDone = true,
+                elapsedRealtimeMs = 18_500L,
+                isHomeLaunch = true
+            )
+        )
+    }
+
+    @Test
+    fun `resolveKeyAction blocks remote keys on first boot and allows immediate skip on manual replay`() {
+        val blockedKeys = listOf(
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_ESCAPE,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_HOME
+        )
+
+        // Premier boot (isFirstBoot = true) : toutes les touches de navigation/retour/home sont bloquées
+        for (key in blockedKeys) {
+            assertEquals(
+                "Expected key $key to be blocked on first boot DOWN",
+                DemoKeyAction.CONSUME_BLOCKED,
+                DemoVideoPolicy.resolveKeyAction(demoPlaying = true, isFirstBoot = true, keyCode = key, isActionDown = true)
+            )
+            assertEquals(
+                "Expected key $key to be blocked on first boot UP",
+                DemoKeyAction.CONSUME_BLOCKED,
+                DemoVideoPolicy.resolveKeyAction(demoPlaying = true, isFirstBoot = true, keyCode = key, isActionDown = false)
+            )
+        }
+
+        // Volume TV reste autorisé même pendant le premier boot
+        for (volKey in listOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)) {
+            assertEquals(
+                DemoKeyAction.PASS_THROUGH,
+                DemoVideoPolicy.resolveKeyAction(demoPlaying = true, isFirstBoot = true, keyCode = volKey, isActionDown = true)
+            )
+            assertEquals(
+                DemoKeyAction.PASS_THROUGH,
+                DemoVideoPolicy.resolveKeyAction(demoPlaying = true, isFirstBoot = false, keyCode = volKey, isActionDown = true)
+            )
+        }
+
+        // Replay manuel (isFirstBoot = false) : quitte immédiatement sur ACTION_DOWN
+        for (key in blockedKeys) {
+            assertEquals(
+                "Expected key $key to skip on manual replay DOWN",
+                DemoKeyAction.SKIP_DEMO,
+                DemoVideoPolicy.resolveKeyAction(demoPlaying = true, isFirstBoot = false, keyCode = key, isActionDown = true)
+            )
+            assertEquals(
+                DemoKeyAction.CONSUME_BLOCKED,
+                DemoVideoPolicy.resolveKeyAction(demoPlaying = true, isFirstBoot = false, keyCode = key, isActionDown = false)
+            )
+        }
+
+        // Hors lecture démo : tout passe
+        assertEquals(
+            DemoKeyAction.PASS_THROUGH,
+            DemoVideoPolicy.resolveKeyAction(demoPlaying = false, isFirstBoot = true, keyCode = KeyEvent.KEYCODE_BACK, isActionDown = true)
+        )
+
+        // Timings de fondu au noir en fin de vidéo
+        assertEquals(250L, DemoVideoPolicy.END_BLACK_HOLD_MS)
+        assertEquals(700L, DemoVideoPolicy.END_FADE_OUT_MS)
     }
 
     @Test

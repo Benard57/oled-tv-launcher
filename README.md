@@ -17,14 +17,16 @@ Un écran d'accueil Android TV / Google TV léger (~2 Mo), sans publicité, sans
 ## Fonctionnalités
 
 - **Interface épurée au D-pad** : vos applications favorites, vos entrées HDMI-CEC (consoles, box TV, barre de son) et un tiroir complet, sans recommandations ni contenu sponsorisé.
-- **Démo 3D au tout premier lancement & animation de bienvenue adaptative *(v3.2)*** : sur une installation fraîche, lecture en streaming progressif de la démo produit 1080p 30 fps (`MediaPlayer` + `SurfaceView`, zéro surpoids APK, watchdog 2 s, interruptible sur n'importe quelle touche) avant l'onboarding, avec bascule transparente vers l'intro vectorielle `WelcomeOverlayView` (~8,8 s `FULL` / ~5,5 s `Fallback`) si hors-ligne ou TV modeste (< 6/9). Aux démarrages à froid suivants : `WelcomeOverlayView` uniquement ; sur retour Home : aucune animation (seuls les effets de neige sont réinitialisés). *(Master 1080p 60 fps : [demo-oled-tv-launcher.mp4](https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-oled-tv-launcher.mp4) · flux TV 30 fps : [demo-tv-30fps.mp4](https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4))*
-- **Tableau de bord « Santé TV » *(v3.0)*** : suivi en direct dans les Paramètres de la RAM libre/totale, des FPS / frame-time de l'interface, du score GPU et de l'état des protections OLED actives.
-- **Export / Import complet par QR code *(v3.0)*** : portail web local (`NanoHTTPD`) pour envoyer des photos 4K, importer des musiques ou transférer toute sa configuration (apps épinglées, volume, source audio, thème) vers une autre TV en un scan. Le serveur s'arrête dès que la fenêtre est fermée.
-- **Recherche rapide dans le header *(v3.0)*** : **Modale de recherche sombre OLED** instantanée (filtrage en mémoire au D-pad/clavier sans rechargement d'icônes).
+- **Démo 3D au premier vrai redémarrage & animation de bienvenue rotative *(v1.0.0)*** : après installation ou mise à jour, la démo attend le premier vrai redémarrage à froid de la TV (`elapsedRealtime < 2 min`, écran d'accueil `CATEGORY_HOME`) pour se jouer en intégralité (non-interruptible au premier boot, avec fondu au noir fluide `250 ms + 700 ms` vers le launcher déjà prêt en arrière-plan ; rejouable et interruptible immédiatement depuis *Paramètres → Système*). En cas de hors-ligne ou de TV modeste (< 6/9), bascule transparente vers l'intro vectorielle `WelcomeOverlayView` (~8,8 s `FULL` / ~5,5 s `Fallback`). Aux démarrages à froid suivants : `WelcomeOverlayView` fait tourner un pool de **20 phrases de démarrage** sans répétition immédiate ; sur retour Home : aucune animation (seuls les effets de neige sont réinitialisés). *(Master 1080p 60 fps : [demo-oled-tv-launcher.mp4](https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-oled-tv-launcher.mp4) · flux TV 30 fps : [demo-tv-30fps.mp4](https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4))*
+- **Tableau de bord « Santé TV »** : suivi en direct dans les Paramètres de la RAM libre/totale, des FPS / frame-time de l'interface, du score GPU et de l'état des protections OLED actives.
+- **Export / Import complet par QR code** : portail web local (`NanoHTTPD`) pour envoyer des photos 4K, importer des musiques ou transférer toute sa configuration (apps épinglées, volume, source audio, thème) vers une autre TV en un scan. Le serveur s'arrête dès que la fenêtre est fermée.
+- **Recherche rapide dans le header** : **Modale de recherche sombre OLED** instantanée (filtrage en mémoire au D-pad/clavier sans rechargement d'icônes).
 - **Deux éditions dédiées** : **TV Launcher** pour les TV LED/LCD et box Android TV, **OLED TV Launcher** avec protection anti-burn-in (pixel shift et veille noire) pour les dalles OLED.
-- **Fonds d'écran, diaporama 4K et saisons** : fonds animés légers, photos importées en 4K, effets météo/saisonniers désactivables en un clic via le **Mode Performance**.
-- **Musique d'ambiance & Spotify TV** : pistes locales hors-ligne ou mini-contrôleur Spotify TV intégré dans la barre supérieure, avec pause automatique en cas de conflit audio.
+- **Fonds d'écran, diaporama 4K et saisons** : fonds animés légers, photos importées en 4K, **mode hiver (flocons) activé par défaut** et effets météo/saisonniers désactivables en un clic via le **Mode Performance**.
+- **Musique d'ambiance & Spotify TV** : **musiques locales activées par défaut** (hors-ligne, sans compte requis) ou mini-contrôleur Spotify TV intégré dans la barre supérieure, avec pause automatique en cas de conflit audio.
 - **Mises à jour manuelles** : vérification et installation depuis *Paramètres → Système*, sans tâche de fond permanente.
+
+> **Versionnement (`v1.0.0`)** : la `v1.0.0` (`versionCode = 39`) marque la première version majeure stable. Les anciennes versions `v1.x` à `v3.x` (`versionCode` ≤ 38) correspondent à l'**historique bêta / pré-1.0** de mise au point (conservées dans l'historique Git et les Releases, avec `versionCode` strictement croissant pour garantir la compatibilité OTA Android TV).
 
 ---
 
@@ -35,10 +37,10 @@ Mesuré sur une TV Android 14 / Google TV (2,7 Go de RAM, `TOTAL PSS` stabilisé
 | Écran d'accueil | RAM utilisée (`TOTAL PSS`) | Écart vs Google TV |
 | :--- | :---: | :---: |
 | **Google TV d'origine** | **149 Mo** | — |
-| **OLED TV Launcher v2.6** | **81 Mo** | **−68 Mo (−46 %)** |
-| **OLED TV Launcher v3.0.4** | **~63 Mo** *(64 069 KB)* | **−86 Mo (−58 %)** |
+| **OLED TV Launcher *(bêta pré-1.0 · v2.6)*** | **81 Mo** | **−68 Mo (−46 %)** |
+| **OLED TV Launcher *(bêta pré-1.0 · v3.0.4 / base v1.0.0)*** | **~63 Mo** *(64 069 KB)* | **−86 Mo (−58 %)** |
 
-> Mesure réelle sur la `v3.0.4` avec fond d'écran actif : **62,6 Mo PSS** (`30,1 Mo` de Native Heap, `4,5 Mo` de Java Heap) grâce au chargement paresseux des bannières/icônes du tiroir (libérées à la fermeture), au plafonnement du diaporama en `1080p RGB_565` et à l'absence de tout service permanent en arrière-plan.
+> Mesure réelle sur la base `v3.0.4` *(bêta pré-1.0, conservée en `v1.0.0`)* avec fond d'écran actif : **62,6 Mo PSS** (`30,1 Mo` de Native Heap, `4,5 Mo` de Java Heap) grâce au chargement paresseux des bannières/icônes du tiroir (libérées à la fermeture), au plafonnement du diaporama en `1080p RGB_565` et à l'absence de tout service permanent en arrière-plan.
 
 ---
 

@@ -20,11 +20,71 @@ import androidx.core.content.res.ResourcesCompat
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.random.Random
+
+data class WelcomePhrase(
+    val lead: String,
+    val strong: String
+) {
+    val fullText: String
+        get() = if (lead.isEmpty()) strong else "$lead $strong"
+}
+
+/**
+ * Pool pur et testable des 20 phrases de démarrage, avec rotation sans répétition immédiate.
+ */
+object WelcomePhraseRotator {
+    val PHRASES: List<WelcomePhrase> = listOf(
+        WelcomePhrase("Votre Smart TV,", "repensée pour la fluidité."),
+        WelcomePhrase("Allumé. Prêt.", "Fluide."),
+        WelcomePhrase("Le luxe", "d'une interface légère."),
+        WelcomePhrase("Votre télé,", "enfin réactive."),
+        WelcomePhrase("Simple, rapide,", "sans effort."),
+        WelcomePhrase("Tout est", "à sa place."),
+        WelcomePhrase("Une navigation pensée", "pour aller droit au but."),
+        WelcomePhrase("Votre salon,", "en plus fluide."),
+        WelcomePhrase("L'interface qu'il manquait", "à votre télé."),
+        WelcomePhrase("Zéro latence.", "Zéro distraction."),
+        WelcomePhrase("Conçu pour démarrer", "au quart de tour."),
+        WelcomePhrase("Clair, net,", "instantané."),
+        WelcomePhrase("Vos applis préférées,", "en un instant."),
+        WelcomePhrase("Moins de menus,", "plus d'action."),
+        WelcomePhrase("Une expérience TV", "enfin moderne."),
+        WelcomePhrase("Fluide", "dès la première seconde."),
+        WelcomePhrase("L'essentiel de votre télé,", "bien rangé."),
+        WelcomePhrase("Pensé pour être rapide,", "fait pour durer."),
+        WelcomePhrase("", "Bon visionnage."),
+        WelcomePhrase("Prêt", "quand vous l'êtes.")
+    )
+
+    val DEFAULT_PHRASE: WelcomePhrase = PHRASES.first()
+
+    /**
+     * Retourne un nouvel index aléatoire dans `0 until PHRASES.size` différent de [lastIndex].
+     */
+    fun nextIndex(lastIndex: Int, rng: Random = Random.Default): Int {
+        val size = PHRASES.size
+        if (size <= 1) return 0
+        if (lastIndex !in 0 until size) {
+            return rng.nextInt(size)
+        }
+        val pick = rng.nextInt(size - 1)
+        return if (pick >= lastIndex) pick + 1 else pick
+    }
+
+    fun phraseAt(index: Int): WelcomePhrase =
+        PHRASES.getOrElse(index) { DEFAULT_PHRASE }
+
+    fun nextPhrase(lastIndex: Int, rng: Random = Random.Default): Pair<Int, WelcomePhrase> {
+        val idx = nextIndex(lastIndex, rng)
+        return idx to phraseAt(idx)
+    }
+}
 
 /**
  * Vue native de l'animation de bienvenue :
  * - Logo validé : Variante A (Prisme / Écran stylisé minimal 16:10 ouvert en espace négatif)
- * - Message validé : « Votre Smart TV, repensée pour la fluidité. »
+ * - Rotation sur 20 phrases de démarrage sans répétition immédiate (`WelcomePhraseRotator`)
  * - Zéro allocation dans onDraw() : tous les Path, PathMeasure, Paint et Shaders sont pré-alloués.
  * - Deux modes :
  *     * FULL (8,80 s · 60 fps) : tracé progressif + souffle OLED qui s'éteint proprement vers #000000
@@ -40,9 +100,6 @@ class WelcomeOverlayView @JvmOverloads constructor(
         const val FULL_DURATION_MS = 8800L
         const val FALLBACK_DURATION_MS = 5500L
 
-        private const val MSG_LEAD = "Votre Smart TV,"
-        private const val MSG_STRONG = "repensée pour la fluidité."
-
         fun formatSubtitle(versionName: String = BuildConfig.VERSION_NAME): String {
             val clean = versionName.trim()
             return if (clean.isEmpty()) {
@@ -54,6 +111,7 @@ class WelcomeOverlayView @JvmOverloads constructor(
     }
 
     private val msgSub: String = formatSubtitle(BuildConfig.VERSION_NAME)
+    private var currentPhrase: WelcomePhrase = WelcomePhraseRotator.DEFAULT_PHRASE
 
     private var animator: ValueAnimator? = null
     private var pendingStartRunnable: Runnable? = null
@@ -256,22 +314,45 @@ class WelcomeOverlayView @JvmOverloads constructor(
             Shader.TileMode.CLAMP
         )
 
-        val msgSize = 54f * s
-        leadTextPaint.textSize = msgSize
-        strongTextPaint.textSize = msgSize
+        val baseMsgSize = 54f * s
         subTextPaint.textSize = 18f * s
-
-        leadWidth = leadTextPaint.measureText(MSG_LEAD)
-        msgGapPx = 16f * s
-        val strongWidth = strongTextPaint.measureText(MSG_STRONG)
-        totalMsgWidth = leadWidth + msgGapPx + strongWidth
+        measurePhraseLayout(w, s, baseMsgSize)
 
         msgBaselineY = logoCenterY + logoSize * 0.5f + 98f * s
         subBaselineY = msgBaselineY + 52f * s
     }
 
-    fun play(decision: WelcomeAnimDecision, onFinished: () -> Unit) {
+    private fun measurePhraseLayout(w: Int, s: Float, baseMsgSize: Float) {
+        val lead = currentPhrase.lead
+        val strong = currentPhrase.strong
+        var msgSize = baseMsgSize
+        leadTextPaint.textSize = msgSize
+        strongTextPaint.textSize = msgSize
+        msgGapPx = if (lead.isEmpty()) 0f else 16f * s
+        leadWidth = if (lead.isEmpty()) 0f else leadTextPaint.measureText(lead)
+        var strongWidth = strongTextPaint.measureText(strong)
+        totalMsgWidth = leadWidth + msgGapPx + strongWidth
+
+        val maxWidth = w * 0.86f
+        if (totalMsgWidth > maxWidth && maxWidth > 0f) {
+            val fitRatio = maxWidth / totalMsgWidth
+            msgSize = baseMsgSize * fitRatio
+            leadTextPaint.textSize = msgSize
+            strongTextPaint.textSize = msgSize
+            msgGapPx = if (lead.isEmpty()) 0f else 16f * s * fitRatio
+            leadWidth = if (lead.isEmpty()) 0f else leadTextPaint.measureText(lead)
+            strongWidth = strongTextPaint.measureText(strong)
+            totalMsgWidth = leadWidth + msgGapPx + strongWidth
+        }
+    }
+
+    fun play(
+        decision: WelcomeAnimDecision,
+        phrase: WelcomePhrase = WelcomePhraseRotator.DEFAULT_PHRASE,
+        onFinished: () -> Unit
+    ) {
         cancelAnimationOnly()
+        currentPhrase = phrase
         if (decision == WelcomeAnimDecision.SKIP) {
             visibility = GONE
             onFinished()
@@ -282,8 +363,10 @@ class WelcomeOverlayView @JvmOverloads constructor(
         elapsedSec = 0f
         alpha = 1f
         visibility = VISIBLE
-        if (!geometryReady && width > 0 && height > 0) {
+        if (width > 0 && height > 0) {
             prepareGeometry(width, height)
+        } else {
+            geometryReady = false
         }
 
         val totalMs = if (isFallbackMode) FALLBACK_DURATION_MS else FULL_DURATION_MS
@@ -419,8 +502,10 @@ class WelcomeOverlayView @JvmOverloads constructor(
             leadTextPaint.alpha = textAlphaInt
             strongTextPaint.alpha = textAlphaInt
             subTextPaint.alpha = (textAlpha * 87f).toInt()
-            canvas.drawText(MSG_LEAD, startX, msgBaselineY, leadTextPaint)
-            canvas.drawText(MSG_STRONG, startX + leadWidth + msgGapPx, msgBaselineY, strongTextPaint)
+            if (currentPhrase.lead.isNotEmpty()) {
+                canvas.drawText(currentPhrase.lead, startX, msgBaselineY, leadTextPaint)
+            }
+            canvas.drawText(currentPhrase.strong, startX + leadWidth + msgGapPx, msgBaselineY, strongTextPaint)
             canvas.drawText(msgSub, width * 0.5f, subBaselineY, subTextPaint)
         }
     }
@@ -474,21 +559,25 @@ class WelcomeOverlayView @JvmOverloads constructor(
         }
         canvas.restore()
 
-        // 3. Message : « Votre Smart TV, » + « repensée pour la fluidité. » (2,4 s – 5,2 s, maintenu jusqu'à 7,5 s)
+        // 3. Message rotatif (2,4 s – 5,2 s, maintenu jusqu'à 7,5 s)
         val startX = (width - totalMsgWidth) * 0.5f
         val riseDist = 14f * logoScale
+        val hasLead = currentPhrase.lead.isNotEmpty()
 
-        val leadP = easeOutExpo(((t - 2.50f) / 1.20f).coerceIn(0f, 1f))
-        if (leadP > 0.004f) {
-            leadTextPaint.alpha = (leadP * exitAlpha * 255f).toInt()
-            canvas.drawText(MSG_LEAD, startX, msgBaselineY + riseDist * (1f - leadP) + exitShiftY, leadTextPaint)
+        if (hasLead) {
+            val leadP = easeOutExpo(((t - 2.50f) / 1.20f).coerceIn(0f, 1f))
+            if (leadP > 0.004f) {
+                leadTextPaint.alpha = (leadP * exitAlpha * 255f).toInt()
+                canvas.drawText(currentPhrase.lead, startX, msgBaselineY + riseDist * (1f - leadP) + exitShiftY, leadTextPaint)
+            }
         }
 
-        val strongP = easeOutExpo(((t - 3.30f) / 1.30f).coerceIn(0f, 1f))
+        val strongStartSec = if (hasLead) 3.30f else 2.50f
+        val strongP = easeOutExpo(((t - strongStartSec) / 1.30f).coerceIn(0f, 1f))
         if (strongP > 0.004f) {
             strongTextPaint.alpha = (strongP * exitAlpha * 255f).toInt()
             canvas.drawText(
-                MSG_STRONG,
+                currentPhrase.strong,
                 startX + leadWidth + msgGapPx,
                 msgBaselineY + riseDist * (1f - strongP) + exitShiftY,
                 strongTextPaint
