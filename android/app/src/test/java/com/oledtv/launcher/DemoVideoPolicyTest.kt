@@ -5,7 +5,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.file.Files
 
 class DemoVideoPolicyTest {
 
@@ -252,12 +259,217 @@ class DemoVideoPolicyTest {
             DemoVideoUrlResolver.formatShortError(java.net.UnknownHostException("github.com"))
         )
         assertEquals(
-            "SSL",
+            "SSL: handshake failed",
             DemoVideoUrlResolver.formatShortError(javax.net.ssl.SSLHandshakeException("handshake failed"))
+        )
+        assertEquals(
+            "RuntimeException: setVideoScalingMode failed",
+            DemoVideoUrlResolver.formatShortError(RuntimeException("setVideoScalingMode failed"))
+        )
+        assertEquals(
+            "RuntimeException",
+            DemoVideoUrlResolver.formatShortError(RuntimeException())
+        )
+        assertEquals(
+            "IllegalStateException: 1234567890123456789012345678901234567890",
+            DemoVideoUrlResolver.formatShortError(IllegalStateException("1234567890123456789012345678901234567890EXTRA"))
         )
         assertEquals(
             "MP 1 / -1004",
             DemoVideoUrlResolver.formatMediaPlayerError(1, -1004)
+        )
+    }
+
+    @Test
+    fun `downloadToFile follows 302 and 301 redirects, checks headers, writes file and cleans tmp`() {
+        val payload = ByteArray(4096) { (it % 251).toByte() }
+        var capturedUserAgent: String? = null
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread = Thread {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                sock.use { s ->
+                    val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                    val requestLine = reader.readLine().orEmpty()
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        val idx = line.indexOf(':')
+                        if (idx > 0) {
+                            headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                        }
+                    }
+                    val out = s.getOutputStream()
+                    when {
+                        requestLine.startsWith("GET /latest ") -> {
+                            out.write(
+                                (
+                                    "HTTP/1.1 302 Found\r\n" +
+                                        "Location: /tag/demo.mp4\r\n" +
+                                        "Content-Length: 0\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray()
+                            )
+                        }
+                        requestLine.startsWith("GET /tag/demo.mp4 ") -> {
+                            out.write(
+                                (
+                                    "HTTP/1.1 301 Moved Permanently\r\n" +
+                                        "Location: /cdn/demo.mp4\r\n" +
+                                        "Content-Length: 0\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray()
+                            )
+                        }
+                        requestLine.startsWith("GET /cdn/demo.mp4 ") -> {
+                            capturedUserAgent = headers["user-agent"]
+                            out.write(
+                                (
+                                    "HTTP/1.1 200 OK\r\n" +
+                                        "Content-Type: video/mp4\r\n" +
+                                        "Content-Length: ${payload.size}\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray()
+                            )
+                            out.write(payload)
+                        }
+                    }
+                    out.flush()
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val tempDir = Files.createTempDirectory("demo_dl_test").toFile()
+        val destFile = File(tempDir, DemoVideoUrlResolver.CACHE_FILE_NAME)
+        val tmpFile = File(tempDir, "${DemoVideoUrlResolver.CACHE_FILE_NAME}.tmp")
+        val logs = mutableListOf<String>()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.localPort}/latest"
+            val result = DemoVideoUrlResolver.downloadToFile(
+                initialUrl = baseUrl,
+                destFile = destFile,
+                onLog = { logs.add(it) },
+                urlValidator = { it.startsWith("http://127.0.0.1:") }
+            )
+            assertEquals(200, result.httpCode)
+            assertEquals(2, result.redirectCount)
+            assertEquals("video/mp4", result.contentType)
+            assertEquals(payload.size.toLong(), result.contentLength)
+            assertEquals(payload.size.toLong(), result.bytesDownloaded)
+            assertTrue(destFile.exists())
+            assertEquals(payload.size.toLong(), destFile.length())
+            assertFalse(tmpFile.exists())
+            assertTrue(capturedUserAgent?.startsWith("OLED-TV-Launcher/") == true)
+            assertEquals(3, logs.size)
+        } finally {
+            runCatching { server.close() }
+            serverThread.join(1000L)
+            destFile.delete()
+            tmpFile.delete()
+            tempDir.delete()
+        }
+    }
+
+    @Test
+    fun `downloadToFile throws DemoHttpException on 403 and leaves no cache files`() {
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread = Thread {
+            val sock = runCatching { server.accept() }.getOrNull() ?: return@Thread
+            sock.use { s ->
+                val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                }
+                val out = s.getOutputStream()
+                out.write(
+                    (
+                        "HTTP/1.1 403 Forbidden\r\n" +
+                            "Content-Length: 0\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray()
+                )
+                out.flush()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val tempDir = Files.createTempDirectory("demo_dl_403").toFile()
+        val destFile = File(tempDir, DemoVideoUrlResolver.CACHE_FILE_NAME)
+        val tmpFile = File(tempDir, "${DemoVideoUrlResolver.CACHE_FILE_NAME}.tmp")
+        try {
+            DemoVideoUrlResolver.downloadToFile(
+                initialUrl = "http://127.0.0.1:${server.localPort}/forbidden",
+                destFile = destFile,
+                urlValidator = { it.startsWith("http://127.0.0.1:") }
+            )
+            fail("Expected DemoHttpException")
+        } catch (e: DemoHttpException) {
+            assertEquals("HTTP 403", DemoVideoUrlResolver.formatShortError(e))
+            assertFalse(destFile.exists())
+            assertFalse(tmpFile.exists())
+        } finally {
+            runCatching { server.close() }
+            serverThread.join(1000L)
+            destFile.delete()
+            tmpFile.delete()
+            tempDir.delete()
+        }
+    }
+
+    @Test
+    fun `DemoPlayerSequencer enforces setDataSource before setDisplay and guards release`() {
+        val calls = mutableListOf<String>()
+        var surfaceValid = true
+        val fakePlayer = object : DemoPlayerHandle {
+            override fun setAudioAttributes() { calls.add("setAudioAttributes") }
+            override fun setDataSourceFromFile(file: File) { calls.add("setDataSource") }
+            override fun setDisplayIfValid(): Boolean {
+                calls.add("setDisplay:$surfaceValid")
+                return surfaceValid
+            }
+            override fun prepareAsync() { calls.add("prepareAsync") }
+            override fun setVideoScalingModeSafe() { calls.add("setVideoScalingMode") }
+            override fun start() { calls.add("start") }
+            override fun release() { calls.add("release") }
+        }
+
+        val dummyFile = File("demo_tv.mp4")
+        var active = true
+        assertTrue(DemoPlayerSequencer.prepare(fakePlayer, dummyFile) { active })
+        assertTrue(DemoPlayerSequencer.handlePrepared(fakePlayer) { active })
+        assertEquals(
+            listOf(
+                "setAudioAttributes",
+                "setDataSource",
+                "setDisplay:true",
+                "prepareAsync",
+                "setVideoScalingMode",
+                "start"
+            ),
+            calls
+        )
+
+        // Si release() survient avant onPrepared, start() ne doit jamais être appelé
+        calls.clear()
+        active = false
+        assertFalse(DemoPlayerSequencer.handlePrepared(fakePlayer) { active })
+        assertEquals(listOf("release"), calls)
+
+        // Si la surface devient invalide, release() est appelé et prepareAsync() est sauté
+        calls.clear()
+        active = true
+        surfaceValid = false
+        assertFalse(DemoPlayerSequencer.prepare(fakePlayer, dummyFile) { active })
+        assertEquals(
+            listOf("setAudioAttributes", "setDataSource", "setDisplay:false", "release"),
+            calls
         )
     }
 }

@@ -14,6 +14,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -93,7 +94,9 @@ data class DemoDownloadResult(
     val finalUrl: String,
     val httpCode: Int,
     val redirectCount: Int,
-    val bytesDownloaded: Long
+    val bytesDownloaded: Long,
+    val contentLength: Long,
+    val contentType: String?
 )
 
 /**
@@ -110,19 +113,30 @@ object DemoVideoUrlResolver {
 
     fun isRedirectStatus(code: Int): Boolean = code in REDIRECT_CODES
 
-    fun resolveRedirectTarget(currentUrl: String, locationHeader: String?): String? {
+    fun resolveRedirectTarget(
+        currentUrl: String,
+        locationHeader: String?,
+        urlValidator: (String) -> Boolean = OtaUpdateParser::isSafeHttpsUrl
+    ): String? {
         if (locationHeader.isNullOrBlank()) return null
         val resolved = runCatching { URL(URL(currentUrl), locationHeader.trim()).toString() }.getOrNull()
             ?: return null
-        return resolved.takeIf { OtaUpdateParser.isSafeHttpsUrl(it) }
+        return resolved.takeIf { urlValidator(it) }
     }
 
     fun formatShortError(error: Throwable): String = when (error) {
         is DemoHttpException -> "HTTP ${error.httpCode}"
         is SocketTimeoutException -> "timeout réseau"
         is UnknownHostException -> "hors-ligne / DNS"
-        is SSLException -> "SSL"
-        else -> error.javaClass.simpleName.ifBlank { "erreur" }
+        is SSLException -> {
+            val detail = error.message?.trim()?.take(32).orEmpty()
+            if (detail.isNotEmpty()) "SSL: $detail" else "SSL"
+        }
+        else -> {
+            val cls = error.javaClass.simpleName.ifBlank { "erreur" }
+            val msg = error.message?.trim()?.take(40).orEmpty()
+            if (msg.isNotEmpty()) "$cls: $msg" else cls
+        }
     }
 
     fun formatMediaPlayerError(what: Int, extra: Int): String = "MP $what / $extra"
@@ -132,9 +146,11 @@ object DemoVideoUrlResolver {
         destFile: File,
         connectTimeoutMs: Int = DemoVideoPolicy.DOWNLOAD_TIMEOUT_MS,
         readTimeoutMs: Int = DemoVideoPolicy.DOWNLOAD_TIMEOUT_MS,
-        isCancelled: () -> Boolean = { false }
+        isCancelled: () -> Boolean = { false },
+        onLog: (String) -> Unit = {},
+        urlValidator: (String) -> Boolean = OtaUpdateParser::isSafeHttpsUrl
     ): DemoDownloadResult {
-        require(OtaUpdateParser.isSafeHttpsUrl(initialUrl)) { "URL non HTTPS refusée" }
+        require(urlValidator(initialUrl)) { "URL non autorisée" }
         var currentUrl = initialUrl
         var redirects = 0
         var activeConn: HttpURLConnection? = null
@@ -153,11 +169,15 @@ object DemoVideoUrlResolver {
                 if (isRedirectStatus(code)) {
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
-                    val nextUrl = resolveRedirectTarget(currentUrl, location)
+                    val nextUrl = resolveRedirectTarget(currentUrl, location, urlValidator)
                         ?: throw IllegalStateException("Redirection invalide ($code) depuis $currentUrl")
+                    onLog("HTTP $code redirect #${redirects + 1} -> $nextUrl")
                     currentUrl = nextUrl
                     redirects++
                 } else {
+                    val contentLength = conn.contentLengthLong
+                    val contentType = conn.contentType
+                    onLog("HTTP $code response: contentType=$contentType contentLength=$contentLength url=$currentUrl")
                     if (code !in 200..299) {
                         conn.disconnect()
                         throw DemoHttpException(code, currentUrl)
@@ -191,12 +211,17 @@ object DemoVideoUrlResolver {
                         tmpFile.copyTo(destFile, overwrite = true)
                         tmpFile.delete()
                     }
+                    if (!destFile.exists() || destFile.length() <= 0L) {
+                        throw IllegalStateException("Fichier cache introuvable ou vide (${destFile.length()} o)")
+                    }
                     return DemoDownloadResult(
                         file = destFile,
                         finalUrl = currentUrl,
                         httpCode = code,
                         redirectCount = redirects,
-                        bytesDownloaded = totalBytes
+                        bytesDownloaded = totalBytes,
+                        contentLength = contentLength,
+                        contentType = contentType
                     )
                 }
             }
@@ -208,6 +233,51 @@ object DemoVideoUrlResolver {
         } finally {
             runCatching { activeConn?.disconnect() }
         }
+    }
+}
+
+internal interface DemoPlayerHandle {
+    fun setAudioAttributes()
+    fun setDataSourceFromFile(file: File)
+    fun setDisplayIfValid(): Boolean
+    fun prepareAsync()
+    fun setVideoScalingModeSafe()
+    fun start()
+    fun release()
+}
+
+internal object DemoPlayerSequencer {
+    fun prepare(
+        player: DemoPlayerHandle,
+        file: File,
+        isStillActive: () -> Boolean
+    ): Boolean {
+        if (!isStillActive()) return false
+        player.setAudioAttributes()
+        player.setDataSourceFromFile(file)
+        if (!isStillActive()) {
+            player.release()
+            return false
+        }
+        if (!player.setDisplayIfValid()) {
+            player.release()
+            return false
+        }
+        player.prepareAsync()
+        return true
+    }
+
+    fun handlePrepared(
+        player: DemoPlayerHandle,
+        isStillActive: () -> Boolean
+    ): Boolean {
+        if (!isStillActive()) {
+            player.release()
+            return false
+        }
+        runCatching { player.setVideoScalingModeSafe() }
+        player.start()
+        return true
     }
 }
 
@@ -332,7 +402,8 @@ class DemoVideoOverlay @JvmOverloads constructor(
                     destFile = cacheFile,
                     connectTimeoutMs = ioTimeoutMs,
                     readTimeoutMs = ioTimeoutMs,
-                    isCancelled = { generation != playGeneration || !active || settled }
+                    isCancelled = { generation != playGeneration || !active || settled },
+                    onLog = { msg -> Log.i(TAG, msg) }
                 )
             }
             mainHandler.post {
@@ -344,7 +415,8 @@ class DemoVideoOverlay @JvmOverloads constructor(
                     Log.i(
                         TAG,
                         "Demo downloaded: httpCode=${res.httpCode} redirects=${res.redirectCount} " +
-                            "bytes=${res.bytesDownloaded} finalUrl=${res.finalUrl}"
+                            "bytes=${res.bytesDownloaded} fileLen=${res.file.length()} " +
+                            "contentType=${res.contentType} contentLength=${res.contentLength} finalUrl=${res.finalUrl}"
                     )
                     downloadedFile = res.file
                     val holder = pendingSurfaceHolder
@@ -390,40 +462,96 @@ class DemoVideoOverlay @JvmOverloads constructor(
     }
 
     private fun startMediaPlayer(holder: SurfaceHolder, file: File) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { startMediaPlayer(holder, file) }
+            return
+        }
+        if (!active || settled) return
+        if (!file.exists() || file.length() <= 0L) {
+            val reason = "fichier vide (${file.length()} o)"
+            Log.e(TAG, "MediaPlayer abort: $reason path=${file.absolutePath}")
+            finishWithFallback(reason)
+            return
+        }
+        val surface = holder.surface
+        if (surface == null || !surface.isValid) {
+            Log.w(TAG, "MediaPlayer deferred: surface invalid")
+            return
+        }
+
         val mp = MediaPlayer()
         mediaPlayer = mp
+        val handle = object : DemoPlayerHandle {
+            override fun setAudioAttributes() {
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+            }
+
+            override fun setDataSourceFromFile(file: File) {
+                runCatching {
+                    FileInputStream(file).use { fis -> mp.setDataSource(fis.fd) }
+                }.onFailure { fdErr ->
+                    Log.w(TAG, "setDataSource(fd) fallback to path: ${fdErr.message}")
+                    mp.setDataSource(file.absolutePath)
+                }
+            }
+
+            override fun setDisplayIfValid(): Boolean {
+                val currentSurface = holder.surface
+                if (currentSurface == null || !currentSurface.isValid) {
+                    Log.w(TAG, "Surface became invalid before setDisplay")
+                    return false
+                }
+                mp.setDisplay(holder)
+                return true
+            }
+
+            override fun prepareAsync() {
+                mp.prepareAsync()
+            }
+
+            override fun setVideoScalingModeSafe() {
+                mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+            }
+
+            override fun start() {
+                mp.start()
+            }
+
+            override fun release() {
+                releaseMediaPlayerOnly()
+            }
+        }
         try {
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build()
-            )
-            mp.setDisplay(holder)
-            mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             mp.setOnPreparedListener { player ->
-                if (!active || settled) {
+                if (!active || settled || mediaPlayer !== player) {
                     runCatching { player.release() }
                     return@setOnPreparedListener
                 }
                 mainHandler.removeCallbacks(prepareTimeoutRunnable)
                 playbackStarted = true
-                Log.i(TAG, "Demo video prepared (${player.videoWidth}x${player.videoHeight}, ${player.duration} ms) file=${file.name}")
-                runCatching { player.start() }.onFailure { err ->
+                Log.i(TAG, "Demo video prepared (${player.videoWidth}x${player.videoHeight}, ${player.duration} ms) file=${file.name} len=${file.length()}")
+                runCatching {
+                    DemoPlayerSequencer.handlePrepared(handle) { active && !settled && mediaPlayer === player }
+                }.onFailure { err ->
                     val reason = DemoVideoUrlResolver.formatShortError(err)
                     Log.e(TAG, "MediaPlayer start failed ($reason): file=${file.absolutePath} error=${err.message}", err)
                     finishWithFallback(reason)
                 }
             }
-            mp.setOnCompletionListener {
-                if (!active || settled) return@setOnCompletionListener
+            mp.setOnCompletionListener { player ->
+                if (!active || settled || mediaPlayer !== player) return@setOnCompletionListener
                 Log.i(TAG, "Demo video completed")
                 finishWithCompleted()
             }
-            mp.setOnErrorListener { _, what, extra ->
-                if (!active || settled) return@setOnErrorListener true
+            mp.setOnErrorListener { player, what, extra ->
+                if (!active || settled || mediaPlayer !== player) return@setOnErrorListener true
                 val reason = DemoVideoUrlResolver.formatMediaPlayerError(what, extra)
-                Log.e(TAG, "MediaPlayer error ($reason): started=$playbackStarted file=${file.absolutePath}")
+                Log.e(TAG, "MediaPlayer error ($reason): started=$playbackStarted file=${file.absolutePath} len=${file.length()}")
                 if (!playbackStarted) {
                     finishWithFallback(reason)
                 } else {
@@ -431,11 +559,10 @@ class DemoVideoOverlay @JvmOverloads constructor(
                 }
                 true
             }
-            mp.setDataSource(file.absolutePath)
-            mp.prepareAsync()
+            DemoPlayerSequencer.prepare(handle, file) { active && !settled && mediaPlayer === mp }
         } catch (t: Throwable) {
             val reason = DemoVideoUrlResolver.formatShortError(t)
-            Log.e(TAG, "MediaPlayer setup failed ($reason): file=${file.absolutePath} error=${t.message}", t)
+            Log.e(TAG, "MediaPlayer setup failed ($reason): file=${file.absolutePath} len=${file.length()} error=${t.javaClass.simpleName}: ${t.message}", t)
             finishWithFallback(reason)
         }
     }

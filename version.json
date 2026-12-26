@@ -1,7 +1,7 @@
 {
-  "versionCode": 37,
-  "versionName": "3.2.3",
-  "changelog": "Lecture fiable de la démo vidéo sur Android TV : téléchargement temporaire local dans cacheDir/demo_tv.mp4 (suivi 302, suppression immédiate après lecture/skip/erreur), motif d'erreur explicite dans le Toast, et ré-encodage de demo-tv-30fps.mp4 en H.264 Main@4.0.",
+  "versionCode": 38,
+  "versionName": "3.2.4",
+  "changelog": "Correction du RuntimeException au lancement de la démo vidéo sur Android TV (setVideoScalingMode déplacé dans onPrepared après setDataSource), séquence MediaPlayer sécurisée sur le thread principal avec FileInputStream.fd et garde anti-release, messages d'erreur détaillés et tests HTTP/cycle de vie.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
