@@ -31,19 +31,33 @@ data class DemoVideoEligibility(
 object DemoVideoPolicy {
     const val MIN_GPU_SCORE = 6
     const val PREPARE_TIMEOUT_MS = 2_000L
+    const val MANUAL_REPLAY_TIMEOUT_MS = 4_000L
+    const val REAL_BOOT_MAX_UPTIME_MS = 120_000L
 
-    fun shouldTriggerFirstLaunchDemo(firstLaunchDemoDone: Boolean): Boolean = !firstLaunchDemoDone
+    fun isRealTvBoot(elapsedRealtimeMs: Long): Boolean =
+        elapsedRealtimeMs in 0L until REAL_BOOT_MAX_UPTIME_MS
+
+    fun shouldTriggerFirstBootDemo(
+        pendingFirstBootDemo: Boolean,
+        firstLaunchDemoDone: Boolean,
+        elapsedRealtimeMs: Long
+    ): Boolean = pendingFirstBootDemo && !firstLaunchDemoDone && isRealTvBoot(elapsedRealtimeMs)
 
     fun evaluateEligibility(
+        pendingFirstBootDemo: Boolean = true,
         firstLaunchDemoDone: Boolean,
+        elapsedRealtimeMs: Long = 0L,
         perfScore: Int,
         isLowRamDevice: Boolean,
         performanceMode: Boolean,
         hasActiveNetwork: Boolean,
         videoUrl: String
     ): DemoVideoEligibility {
-        if (firstLaunchDemoDone) {
+        if (!pendingFirstBootDemo || firstLaunchDemoDone) {
             return DemoVideoEligibility(DemoVideoDecision.FALLBACK_WELCOME, "already_done")
+        }
+        if (!isRealTvBoot(elapsedRealtimeMs)) {
+            return DemoVideoEligibility(DemoVideoDecision.FALLBACK_WELCOME, "not_real_tv_boot")
         }
         if (performanceMode) {
             return DemoVideoEligibility(DemoVideoDecision.FALLBACK_WELCOME, "performance_mode")

@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.SpannableString
@@ -102,6 +103,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var welcomePlaying = false
     private var welcomeOnFinished: (() -> Unit)? = null
     private var demoVideoPlaying = false
+    private var demoVideoIsManualReplay = false
     private var demoSkipConsumedKeyCode: Int? = null
     private var wasStopped = false
     private var isLightHeader = false
@@ -293,9 +295,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         renderHomeApps()
         renderConsoles()
 
-        if (DemoVideoPolicy.shouldTriggerFirstLaunchDemo(prefs.firstLaunchDemoDone)) {
+        val bootUptimeMs = SystemClock.elapsedRealtime()
+        if (DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = prefs.pendingFirstBootDemo,
+                firstLaunchDemoDone = prefs.firstLaunchDemoDone,
+                elapsedRealtimeMs = bootUptimeMs
+            )
+        ) {
             coldBootWelcomeConsumed = true
-            startFirstLaunchDemoThenOnboarding()
+            startFirstLaunchDemoThenOnboarding(bootUptimeMs)
         } else if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
             openOnboarding()
         } else {
@@ -386,12 +394,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         mainHandler.removeCallbacks(calmPerfCalibrateRunnable)
         stopHealthMonitoring()
         if (demoVideoPlaying) {
+            val wasManual = demoVideoIsManualReplay
             demoVideoPlaying = false
+            demoVideoIsManualReplay = false
             b.demoVideoOverlay.cancelAndHide()
-            if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
-                openOnboarding()
-            } else {
-                setScreen(Screen.HOME)
+            if (!wasManual) {
+                if (LauncherConfig.ENABLE_ONBOARDING_BY_DEFAULT && !prefs.onboardingCompleted) {
+                    openOnboarding()
+                } else {
+                    setScreen(Screen.HOME)
+                }
             }
         }
         if (welcomePlaying) {
@@ -1006,15 +1018,18 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    private fun startFirstLaunchDemoThenOnboarding() {
-        // Marqué immédiatement pour garantir que la vidéo ne se rejouera jamais à un boot suivant
+    private fun startFirstLaunchDemoThenOnboarding(bootUptimeMs: Long) {
+        // Marqué immédiatement uniquement lors d'un vrai démarrage TV pour ne jamais rejouer aux boots suivants
         prefs.firstLaunchDemoDone = true
+        prefs.pendingFirstBootDemo = false
         val autoResult = DevicePerfProbe.evaluateNow(this, prefs)
         val isLowRam = (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
         val hasNet = isNetworkAvailable()
         val videoUrl = OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL
         val eligibility = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = bootUptimeMs,
             perfScore = autoResult.score,
             isLowRamDevice = isLowRam,
             performanceMode = prefs.performanceMode,
@@ -1023,26 +1038,69 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
         Log.i(
             "DemoVideo",
-            "first_launch decision=${eligibility.decision} reason=${eligibility.reason} " +
-                "score=${autoResult.score}/${autoResult.maxScore} lowRam=$isLowRam net=$hasNet"
+            "first_boot decision=${eligibility.decision} reason=${eligibility.reason} " +
+                "uptimeMs=$bootUptimeMs score=${autoResult.score}/${autoResult.maxScore} lowRam=$isLowRam net=$hasNet"
         )
         if (eligibility.decision == DemoVideoDecision.PLAY_STREAM) {
             demoVideoPlaying = true
+            demoVideoIsManualReplay = false
             b.demoVideoOverlay.play(
                 videoUrl = videoUrl,
                 timeoutMs = DemoVideoPolicy.PREPARE_TIMEOUT_MS,
                 onCompleted = {
                     demoVideoPlaying = false
+                    demoVideoIsManualReplay = false
                     proceedAfterFirstLaunchIntro()
                 },
                 onFallback = {
                     demoVideoPlaying = false
+                    demoVideoIsManualReplay = false
                     playFirstLaunchFallbackWelcome()
                 }
             )
         } else {
             playFirstLaunchFallbackWelcome()
         }
+    }
+
+    private fun replayDemoVideoFromSettings() {
+        if (!isNetworkAvailable()) {
+            showToast("Connexion réseau requise pour lire la démo vidéo")
+            return
+        }
+        val videoUrl = OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL
+        demoVideoPlaying = true
+        demoVideoIsManualReplay = true
+        ambientMusic.onHostPause()
+        b.demoVideoOverlay.play(
+            videoUrl = videoUrl,
+            timeoutMs = DemoVideoPolicy.MANUAL_REPLAY_TIMEOUT_MS,
+            onCompleted = {
+                demoVideoPlaying = false
+                demoVideoIsManualReplay = false
+                if (!isDestroyed && !isFinishing) {
+                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                        rebuildSettingsSystemList("demo_video_replay")
+                    }
+                    if (activityResumed) {
+                        ambientMusic.onHostResume()
+                    }
+                }
+            },
+            onFallback = {
+                demoVideoPlaying = false
+                demoVideoIsManualReplay = false
+                if (!isDestroyed && !isFinishing) {
+                    showToast("Impossible de charger la démo vidéo")
+                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
+                        rebuildSettingsSystemList("demo_video_replay")
+                    }
+                    if (activityResumed) {
+                        ambientMusic.onHostResume()
+                    }
+                }
+            }
+        )
     }
 
     private fun playFirstLaunchFallbackWelcome() {
@@ -3014,6 +3072,18 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         bindRowFocus(replayWelcomeRow, "welcome_anim_replay", isAction = false)
         list.addView(replayWelcomeRow.root)
+
+        val replayDemoRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        replayDemoRow.rowLabel.text = "Rejouer la démo vidéo"
+        replayDemoRow.rowSub.visibility = View.VISIBLE
+        replayDemoRow.rowSub.text = "Streaming 1080p 30 fps (OK ou Retour pour passer)"
+        replayDemoRow.rowValue.visibility = View.VISIBLE
+        replayDemoRow.rowValue.text = "Lire ▶"
+        replayDemoRow.root.setOnClickListener {
+            b.root.post { replayDemoVideoFromSettings() }
+        }
+        bindRowFocus(replayDemoRow, "demo_video_replay", isAction = false)
+        list.addView(replayDemoRow.root)
 
         addSettingsHeader(list, "Mises à jour & Sauvegarde")
 

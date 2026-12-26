@@ -9,15 +9,55 @@ import org.junit.Test
 class DemoVideoPolicyTest {
 
     @Test
-    fun `shouldTriggerFirstLaunchDemo returns true only before first launch`() {
-        assertTrue(DemoVideoPolicy.shouldTriggerFirstLaunchDemo(false))
-        assertFalse(DemoVideoPolicy.shouldTriggerFirstLaunchDemo(true))
+    fun `isRealTvBoot returns true only under 120 seconds uptime`() {
+        assertTrue(DemoVideoPolicy.isRealTvBoot(0L))
+        assertTrue(DemoVideoPolicy.isRealTvBoot(45_000L))
+        assertTrue(DemoVideoPolicy.isRealTvBoot(119_999L))
+        assertFalse(DemoVideoPolicy.isRealTvBoot(120_000L))
+        assertFalse(DemoVideoPolicy.isRealTvBoot(600_000L))
+        assertFalse(DemoVideoPolicy.isRealTvBoot(-1L))
     }
 
     @Test
-    fun `evaluateEligibility plays stream on capable online TV on fresh install`() {
+    fun `shouldTriggerFirstBootDemo requires pending flag, not done, and real TV boot`() {
+        assertTrue(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = true,
+                firstLaunchDemoDone = false,
+                elapsedRealtimeMs = 25_000L
+            )
+        )
+        // Ouverture manuelle juste après installation (TV allumée depuis > 2 min) : ne déclenche pas
+        assertFalse(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = true,
+                firstLaunchDemoDone = false,
+                elapsedRealtimeMs = 180_000L
+            )
+        )
+        // Déjà jouée / consommée
+        assertFalse(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = false,
+                firstLaunchDemoDone = false,
+                elapsedRealtimeMs = 15_000L
+            )
+        )
+        assertFalse(
+            DemoVideoPolicy.shouldTriggerFirstBootDemo(
+                pendingFirstBootDemo = true,
+                firstLaunchDemoDone = true,
+                elapsedRealtimeMs = 15_000L
+            )
+        )
+    }
+
+    @Test
+    fun `evaluateEligibility plays stream on capable online TV during real boot`() {
         val res = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 30_000L,
             perfScore = 7,
             isLowRamDevice = false,
             performanceMode = false,
@@ -27,13 +67,29 @@ class DemoVideoPolicyTest {
         assertEquals(DemoVideoDecision.PLAY_STREAM, res.decision)
         assertEquals("eligible", res.reason)
         assertEquals(2_000L, DemoVideoPolicy.PREPARE_TIMEOUT_MS)
+        assertEquals(120_000L, DemoVideoPolicy.REAL_BOOT_MAX_UPTIME_MS)
         assertEquals(6, DemoVideoPolicy.MIN_GPU_SCORE)
     }
 
     @Test
-    fun `evaluateEligibility falls back when offline or low GPU score or low RAM or performance mode`() {
-        val offline = DemoVideoPolicy.evaluateEligibility(
+    fun `evaluateEligibility falls back on manual launch, offline, low GPU, low RAM, perf mode, or already done`() {
+        val manualLaunch = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 240_000L,
+            perfScore = 9,
+            isLowRamDevice = false,
+            performanceMode = false,
+            hasActiveNetwork = true,
+            videoUrl = OtaUpdateParser.DEFAULT_DEMO_VIDEO_URL
+        )
+        assertEquals(DemoVideoDecision.FALLBACK_WELCOME, manualLaunch.decision)
+        assertEquals("not_real_tv_boot", manualLaunch.reason)
+
+        val offline = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
+            firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 20_000L,
             perfScore = 8,
             isLowRamDevice = false,
             performanceMode = false,
@@ -44,7 +100,9 @@ class DemoVideoPolicyTest {
         assertEquals("offline", offline.reason)
 
         val weakGpu = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 20_000L,
             perfScore = 5,
             isLowRamDevice = false,
             performanceMode = false,
@@ -55,7 +113,9 @@ class DemoVideoPolicyTest {
         assertEquals("gpu_score_below_min", weakGpu.reason)
 
         val lowRam = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 20_000L,
             perfScore = 8,
             isLowRamDevice = true,
             performanceMode = false,
@@ -66,7 +126,9 @@ class DemoVideoPolicyTest {
         assertEquals("low_ram_device", lowRam.reason)
 
         val perfMode = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 20_000L,
             perfScore = 9,
             isLowRamDevice = false,
             performanceMode = true,
@@ -77,7 +139,9 @@ class DemoVideoPolicyTest {
         assertEquals("performance_mode", perfMode.reason)
 
         val alreadyDone = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = false,
             firstLaunchDemoDone = true,
+            elapsedRealtimeMs = 20_000L,
             perfScore = 9,
             isLowRamDevice = false,
             performanceMode = false,
@@ -88,7 +152,9 @@ class DemoVideoPolicyTest {
         assertEquals("already_done", alreadyDone.reason)
 
         val unsafeUrl = DemoVideoPolicy.evaluateEligibility(
+            pendingFirstBootDemo = true,
             firstLaunchDemoDone = false,
+            elapsedRealtimeMs = 20_000L,
             perfScore = 9,
             isLowRamDevice = false,
             performanceMode = false,

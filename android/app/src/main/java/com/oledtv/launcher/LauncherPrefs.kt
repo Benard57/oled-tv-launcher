@@ -441,6 +441,12 @@ class LauncherPrefs(context: Context) {
             prefs.edit().putBoolean("first_launch_demo_done", value).apply()
         }
 
+    var pendingFirstBootDemo: Boolean
+        get() = prefs.getBoolean("pending_first_boot_demo", true)
+        set(value) {
+            prefs.edit().putBoolean("pending_first_boot_demo", value).apply()
+        }
+
     var welcomeAnimMode: String
         get() {
             val saved = prefs.getString("welcome_anim_mode_v3", WELCOME_MODE_AUTO)

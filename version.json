@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "3.2.0",
-  "changelog": "Intégration hybride de la vidéo de démo 3D au tout premier lancement (streaming progressif 1080p 30 fps H.264 via MediaPlayer + SurfaceView, watchdog 2 s, interruptible sur n'importe quelle touche, fallback automatique vers WelcomeOverlayView si hors-ligne ou TV modeste < 6/9), suivie de l'onboarding.",
+  "versionCode": 35,
+  "versionName": "3.2.1",
+  "changelog": "Déclenchement intelligent de la vidéo de démo 3D uniquement au vrai démarrage TV (uptime < 2 min + flag pendingFirstBootDemo) pour ne pas la griller lors d'une configuration manuelle post-installation, et ajout du bouton « Rejouer la démo vidéo » dans Paramètres → Système.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
