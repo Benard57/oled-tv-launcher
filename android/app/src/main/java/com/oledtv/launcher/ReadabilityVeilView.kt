@@ -26,6 +26,7 @@ class ReadabilityVeilView @JvmOverloads constructor(
     private val ovalMatrix = Matrix()
     private var lightTopMode = false
     private var lowGpuMode = false
+    private var veilMode = ReadabilityVeilPolicy.MODE_AUTO
 
     init {
         setLayerType(LAYER_TYPE_HARDWARE, null)
@@ -54,20 +55,40 @@ class ReadabilityVeilView @JvmOverloads constructor(
         }
     }
 
+    fun setVeilMode(mode: String) {
+        val norm = ReadabilityVeilPolicy.normalize(mode)
+        if (veilMode == norm) return
+        veilMode = norm
+        if (width > 0 && height > 0) {
+            rebuildShaders(width, height)
+            invalidate()
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0) return
         rebuildShaders(w, h)
     }
 
+    private fun scaledAlpha(baseAlpha: Int, mult: Float): Int =
+        (baseAlpha * mult).toInt().coerceIn(0, 255)
+
     private fun rebuildShaders(w: Int, h: Int) {
+        val mult = ReadabilityVeilPolicy.alphaMultiplier(veilMode)
+        if (mult <= 0f) {
+            topScrimPaint.shader = null
+            radialPaint.shader = null
+            linearPaint.shader = null
+            return
+        }
         if (lightTopMode) {
             // Scrim clair très subtil en haut pour garantir un contraste net du texte sombre (#111111)
             topScrimPaint.shader = LinearGradient(
                 0f, 0f, 0f, h * 0.27f,
                 intArrayOf(
-                    Color.argb(122, 255, 255, 255),
-                    Color.argb(56, 255, 255, 255),
+                    Color.argb(scaledAlpha(122, mult), 255, 255, 255),
+                    Color.argb(scaledAlpha(56, mult), 255, 255, 255),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -79,8 +100,8 @@ class ReadabilityVeilView @JvmOverloads constructor(
             topScrimPaint.shader = LinearGradient(
                 0f, 0f, 0f, h * 0.28f,
                 intArrayOf(
-                    Color.argb(118, 0, 0, 0),
-                    Color.argb(52, 0, 0, 0),
+                    Color.argb(scaledAlpha(118, mult), 0, 0, 0),
+                    Color.argb(scaledAlpha(52, mult), 0, 0, 0),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -95,8 +116,8 @@ class ReadabilityVeilView @JvmOverloads constructor(
             val radial = RadialGradient(
                 0f, 0f, 1f,
                 intArrayOf(
-                    Color.argb(85, 0, 0, 0),
-                    Color.argb(38, 0, 0, 0),
+                    Color.argb(scaledAlpha(85, mult), 0, 0, 0),
+                    Color.argb(scaledAlpha(38, mult), 0, 0, 0),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.45f, 0.75f),
@@ -113,8 +134,8 @@ class ReadabilityVeilView @JvmOverloads constructor(
             0f, h * 0.28f, 0f, h.toFloat(),
             intArrayOf(
                 Color.TRANSPARENT,
-                Color.argb(77, 0, 0, 0),
-                Color.argb(158, 0, 0, 0)
+                Color.argb(scaledAlpha(77, mult), 0, 0, 0),
+                Color.argb(scaledAlpha(158, mult), 0, 0, 0)
             ),
             floatArrayOf(0f, 0.375f, 1f),
             Shader.TileMode.CLAMP
@@ -122,6 +143,7 @@ class ReadabilityVeilView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (veilMode == ReadabilityVeilPolicy.MODE_OFF) return
         canvas.drawRect(0f, 0f, width.toFloat(), height * 0.28f, topScrimPaint)
         if (!lightTopMode && !lowGpuMode && radialPaint.shader != null) {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), radialPaint)

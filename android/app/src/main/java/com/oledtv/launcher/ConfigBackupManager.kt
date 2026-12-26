@@ -37,7 +37,9 @@ data class LauncherConfigSnapshot(
     val onboardingCompleted: Boolean = true,
     val showWeatherWidget: Boolean = true,
     val welcomeAnimMode: String = LauncherPrefs.WELCOME_MODE_AUTO,
-    val welcomeAnimTrigger: String = LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH
+    val welcomeAnimTrigger: String = LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH,
+    val readabilityVeilMode: String = ReadabilityVeilPolicy.MODE_AUTO,
+    val settingsUiStyle: String = LauncherPrefs.SETTINGS_STYLE_AUTO
 )
 
 /**
@@ -94,6 +96,8 @@ object ConfigBackupSerializer {
         root["showWeatherWidget"] = snapshot.showWeatherWidget
         root["welcomeAnimMode"] = snapshot.welcomeAnimMode
         root["welcomeAnimTrigger"] = snapshot.welcomeAnimTrigger
+        root["readabilityVeilMode"] = ReadabilityVeilPolicy.normalize(snapshot.readabilityVeilMode)
+        root["settingsUiStyle"] = SettingsStyleResolver.normalizeOverride(snapshot.settingsUiStyle)
         return MiniJson.encode(root, indent = 2)
     }
 
@@ -177,6 +181,8 @@ object ConfigBackupSerializer {
         val welcomeTrigger = (root["welcomeAnimTrigger"] as? String)
             ?.takeIf { it in LauncherPrefs.WELCOME_TRIGGERS }
             ?: LauncherPrefs.WELCOME_TRIGGER_EVERY_LAUNCH
+        val readabilityVeilMode = ReadabilityVeilPolicy.normalize(root["readabilityVeilMode"] as? String)
+        val settingsUiStyle = SettingsStyleResolver.normalizeOverride(root["settingsUiStyle"] as? String)
 
         LauncherConfigSnapshot(
             bgMode = bgMode,
@@ -207,7 +213,9 @@ object ConfigBackupSerializer {
             onboardingCompleted = onboardingDone,
             showWeatherWidget = showWeather,
             welcomeAnimMode = welcomeMode,
-            welcomeAnimTrigger = welcomeTrigger
+            welcomeAnimTrigger = welcomeTrigger,
+            readabilityVeilMode = readabilityVeilMode,
+            settingsUiStyle = settingsUiStyle
         )
     }
 }
@@ -262,7 +270,9 @@ object ConfigBackupManager {
             onboardingCompleted = prefs.onboardingCompleted,
             showWeatherWidget = prefs.showWeatherWidget,
             welcomeAnimMode = prefs.welcomeAnimMode,
-            welcomeAnimTrigger = prefs.welcomeAnimTrigger
+            welcomeAnimTrigger = prefs.welcomeAnimTrigger,
+            readabilityVeilMode = prefs.readabilityVeilMode,
+            settingsUiStyle = prefs.settingsUiStyle
         )
     }
 
@@ -314,6 +324,8 @@ object ConfigBackupManager {
         prefs.showWeatherWidget = snapshot.showWeatherWidget
         prefs.welcomeAnimMode = snapshot.welcomeAnimMode
         prefs.welcomeAnimTrigger = snapshot.welcomeAnimTrigger
+        prefs.readabilityVeilMode = snapshot.readabilityVeilMode
+        prefs.settingsUiStyle = snapshot.settingsUiStyle
     }
 
     fun exportToJsonString(prefs: LauncherPrefs): String =

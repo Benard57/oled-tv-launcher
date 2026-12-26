@@ -1,0 +1,175 @@
+package com.oledtv.launcher
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsUiPolicyTest {
+
+    @Test
+    fun `SettingsStyleResolver selects Minimalist OLED when gpuScore is 4 or less and Liquid Glass when 5 or more`() {
+        for (score in 0..4) {
+            assertEquals(
+                "Score $score should select MINIMALIST_OLED",
+                SettingsVisualStyle.MINIMALIST_OLED,
+                SettingsStyleResolver.resolve(gpuScore = score)
+            )
+        }
+        for (score in 5..9) {
+            assertEquals(
+                "Score $score should select LIQUID_GLASS",
+                SettingsVisualStyle.LIQUID_GLASS,
+                SettingsStyleResolver.resolve(gpuScore = score)
+            )
+        }
+    }
+
+    @Test
+    fun `SettingsStyleResolver respects manual overrides and performanceMode`() {
+        // Mode Auto + Performance => Minimaliste OLED même sur GPU fort
+        assertEquals(
+            SettingsVisualStyle.MINIMALIST_OLED,
+            SettingsStyleResolver.resolve(
+                gpuScore = 9,
+                userOverride = LauncherPrefs.SETTINGS_STYLE_AUTO,
+                performanceMode = true
+            )
+        )
+
+        // Override manuel Liquid Glass force le rendu même sur GPU faible
+        assertEquals(
+            SettingsVisualStyle.LIQUID_GLASS,
+            SettingsStyleResolver.resolve(
+                gpuScore = 2,
+                userOverride = LauncherPrefs.SETTINGS_STYLE_LIQUID_GLASS,
+                performanceMode = false
+            )
+        )
+
+        // Override manuel Minimaliste OLED force le rendu même sur GPU fort
+        assertEquals(
+            SettingsVisualStyle.MINIMALIST_OLED,
+            SettingsStyleResolver.resolve(
+                gpuScore = 9,
+                userOverride = LauncherPrefs.SETTINGS_STYLE_MINIMALIST,
+                performanceMode = false
+            )
+        )
+
+        // Cycle complet des overrides
+        var cur = LauncherPrefs.SETTINGS_STYLE_AUTO
+        cur = SettingsStyleResolver.cycleOverride(cur, 1)
+        assertEquals(LauncherPrefs.SETTINGS_STYLE_LIQUID_GLASS, cur)
+        cur = SettingsStyleResolver.cycleOverride(cur, 1)
+        assertEquals(LauncherPrefs.SETTINGS_STYLE_MINIMALIST, cur)
+        cur = SettingsStyleResolver.cycleOverride(cur, 1)
+        assertEquals(LauncherPrefs.SETTINGS_STYLE_AUTO, cur)
+    }
+
+    @Test
+    fun `SettingsNavigationMath DPAD_LEFT and BACK never toggle switches and return cleanly`() {
+        val rowTags = listOf(
+            "oled_protection_toggle",
+            "snow_enabled_toggle",
+            "performance_mode_toggle",
+            "slideshow_shuffle_toggle",
+            "ambient_music_toggle",
+            "ambient_music_volume",
+            "bg_mode_cycle",
+            "settings_ui_style"
+        )
+        for (tag in rowTags) {
+            assertFalse(SettingsKeyMath.consumesDpadLeft(tag))
+            assertEquals(
+                DpadLeftOutcome.FOCUS_SIDEBAR,
+                SettingsNavigationMath.resolveDpadLeftAction(
+                    zone = SettingsFocusZone.CONTENT,
+                    hasSubpage = false,
+                    focusedRowTag = tag,
+                    isEditingText = false
+                )
+            )
+        }
+
+        // Sous-page : DPAD_LEFT et BACK ferment la sous-page sans modifier aucun toggle
+        assertEquals(
+            DpadLeftOutcome.POP_SUBPAGE,
+            SettingsNavigationMath.resolveDpadLeftAction(
+                zone = SettingsFocusZone.CONTENT,
+                hasSubpage = true,
+                focusedRowTag = "fav_app_com.netflix.ninja",
+                isEditingText = false
+            )
+        )
+        assertEquals(
+            SettingsBackOutcome.POP_SUBPAGE,
+            SettingsNavigationMath.resolveBackAction(
+                zone = SettingsFocusZone.CONTENT,
+                hasSubpage = true
+            )
+        )
+
+        // EditText : DPAD_LEFT déplace le curseur dans le champ texte
+        assertEquals(
+            DpadLeftOutcome.PASS_TO_VIEW,
+            SettingsNavigationMath.resolveDpadLeftAction(
+                zone = SettingsFocusZone.CONTENT,
+                hasSubpage = true,
+                focusedRowTag = "weather_search_input",
+                isEditingText = true
+            )
+        )
+
+        // Sidebar : DPAD_LEFT est un no-op, BACK ferme les Paramètres
+        assertEquals(
+            DpadLeftOutcome.NO_OP,
+            SettingsNavigationMath.resolveDpadLeftAction(
+                zone = SettingsFocusZone.SIDEBAR,
+                hasSubpage = false,
+                focusedRowTag = "cat_appearance"
+            )
+        )
+        assertEquals(
+            SettingsBackOutcome.FOCUS_SIDEBAR,
+            SettingsNavigationMath.resolveBackAction(SettingsFocusZone.CONTENT, hasSubpage = false)
+        )
+        assertEquals(
+            SettingsBackOutcome.CLOSE_SETTINGS,
+            SettingsNavigationMath.resolveBackAction(SettingsFocusZone.SIDEBAR, hasSubpage = false)
+        )
+    }
+
+    @Test
+    fun `SettingsCategory defines all 5 unified categories and adapts OLED title by flavor`() {
+        assertEquals(5, SettingsCategory.entries.size)
+        assertEquals("Apparence & OLED", SettingsCategory.APPEARANCE.displayTitle(oledFeaturesEnabled = true))
+        assertEquals("Apparence", SettingsCategory.APPEARANCE.displayTitle(oledFeaturesEnabled = false))
+        assertEquals("Diaporama & Photos", SettingsCategory.SLIDESHOW.displayTitle(oledFeaturesEnabled = true))
+        assertEquals("Sources & Tuiles", SettingsCategory.SOURCES.displayTitle(oledFeaturesEnabled = true))
+        assertEquals("Audio & Ambiance", SettingsCategory.AUDIO.displayTitle(oledFeaturesEnabled = true))
+        assertEquals("Général & Système", SettingsCategory.SYSTEM.displayTitle(oledFeaturesEnabled = true))
+    }
+
+    @Test
+    fun `ReadabilityVeilPolicy and ConfigBackupSerializer preserve new v1_2 fields`() {
+        assertEquals("Auto", ReadabilityVeilPolicy.label(ReadabilityVeilPolicy.MODE_AUTO))
+        assertEquals("Léger", ReadabilityVeilPolicy.label(ReadabilityVeilPolicy.MODE_LIGHT))
+        assertEquals("Fort", ReadabilityVeilPolicy.label(ReadabilityVeilPolicy.MODE_STRONG))
+        assertEquals("Désactivé", ReadabilityVeilPolicy.label(ReadabilityVeilPolicy.MODE_OFF))
+        assertEquals(0f, ReadabilityVeilPolicy.alphaMultiplier(ReadabilityVeilPolicy.MODE_OFF), 0.0001f)
+        assertTrue(
+            ReadabilityVeilPolicy.alphaMultiplier(ReadabilityVeilPolicy.MODE_STRONG) >
+                ReadabilityVeilPolicy.alphaMultiplier(ReadabilityVeilPolicy.MODE_LIGHT)
+        )
+
+        val snap = LauncherConfigSnapshot(
+            readabilityVeilMode = ReadabilityVeilPolicy.MODE_LIGHT,
+            settingsUiStyle = LauncherPrefs.SETTINGS_STYLE_MINIMALIST
+        )
+        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.0", exportedAtMs = 1700000000000L)
+        val restored = ConfigBackupSerializer.fromJson(json).getOrThrow()
+        assertEquals(ReadabilityVeilPolicy.MODE_LIGHT, restored.readabilityVeilMode)
+        assertEquals(LauncherPrefs.SETTINGS_STYLE_MINIMALIST, restored.settingsUiStyle)
+    }
+}

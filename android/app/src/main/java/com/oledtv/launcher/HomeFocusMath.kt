@@ -46,27 +46,10 @@ object HomeFocusMath {
 object SettingsKeyMath {
 
     /**
-     * Indique si une ligne de paramètres consomme les flèches ◀/▶ pour ajuster une valeur
-     * (slider, sélecteur multi-choix, réordonnancement).
-     * Les options de type toggle / interrupteur (ex. Protection OLED / Pixel Shift)
-     * ne consomment JAMAIS DPAD_LEFT : seuls DPAD_CENTER / ENTER les activent,
-     * et DPAD_LEFT revient au menu précédent (comportement équivalent à BACK).
+     * Dans l'architecture 2 colonnes des Paramètres, DPAD_LEFT ne modifie JAMAIS
+     * la valeur d'un toggle ni d'un sélecteur : il ramène proprement à la colonne
+     * de gauche (ou ferme la sous-page), comme BACK.
+     * Seuls DPAD_CENTER / ENTER et DPAD_RIGHT modifient les options.
      */
-    fun consumesDpadLeft(rowTag: String?): Boolean {
-        if (rowTag.isNullOrBlank()) return false
-        return rowTag.startsWith("console_") ||
-            rowTag.startsWith("hdmi_style_") ||
-            rowTag.startsWith("fav_app_") ||
-            rowTag == "bg_mode_cycle" ||
-            rowTag == "slideshow_interval" ||
-            rowTag == "photo_denoise_level" ||
-            rowTag == "seasonal_effect_mode" ||
-            rowTag == "ambient_audio_source" ||
-            rowTag == "ambient_music_track" ||
-            rowTag == "ambient_music_mode" ||
-            rowTag == "ambient_music_volume" ||
-            rowTag == "oled_pure_delay" ||
-            rowTag == "welcome_anim_trigger" ||
-            rowTag == "welcome_anim_mode"
-    }
+    fun consumesDpadLeft(@Suppress("UNUSED_PARAMETER") rowTag: String?): Boolean = false
 }

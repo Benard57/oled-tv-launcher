@@ -11,6 +11,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.Network
@@ -51,6 +53,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.oledtv.launcher.databinding.ActivityMainBinding
 import com.oledtv.launcher.databinding.ItemAppTileBinding
 import com.oledtv.launcher.databinding.ItemConsoleTileBinding
+import com.oledtv.launcher.databinding.ItemSettingsCategoryBinding
+import com.oledtv.launcher.databinding.ItemSettingsGroupRowBinding
 import com.oledtv.launcher.databinding.ItemSettingsRowBinding
 import java.io.File
 import java.text.SimpleDateFormat
@@ -61,17 +65,6 @@ import java.util.concurrent.Executors
 class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private enum class Screen { HOME, DRAWER, SEARCH, SETTINGS, IMPORT, ONBOARDING }
-    private enum class SettingsSubmenu {
-        MAIN,
-        HOME,
-        APPEARANCE,
-        SYSTEM,
-        HOME_APPS,
-        AUDIO_PICKER,
-        HDMI_OVERRIDES,
-        WEATHER_SEARCH,
-        TV_HEALTH
-    }
 
     private lateinit var b: ActivityMainBinding
     private lateinit var prefs: LauncherPrefs
@@ -113,9 +106,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var lastFocusedHomeView: View? = null
     private var rebuildingHomeApps = false
 
-    private lateinit var settingsFocusIndicator: UiMotion.SlidingIndicatorController
     private var pendingSettingsScrollRunnable: Runnable? = null
-    private var unlockSettingsIndicatorRunnable: Runnable? = null
     private var activityResumed = false
     private var lastDpadNavTimeMs = 0L
     private var lastDpadDirection = 0
@@ -142,11 +133,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var uploadServer: LocalUploadServer? = null
     private var importBusy = false
     private var importReturnScreen = Screen.SETTINGS
-    private var importReturnSubmenu = SettingsSubmenu.APPEARANCE
+    private var importReturnCategory = SettingsCategory.SLIDESHOW
+    private var importReturnSubpage = SettingsSubpage.NONE
     private var importReturnFocusKey = "import"
     private var importInitialTab: String? = null
     private var currentSettingsFocusKey: String? = null
-    private var settingsSubmenu = SettingsSubmenu.MAIN
+    private var settingsCategory = SettingsCategory.APPEARANCE
+    private var settingsSubpage = SettingsSubpage.NONE
+    private var settingsFocusZone = SettingsFocusZone.SIDEBAR
+    private var settingsReturnRowKey: String? = null
+    private var currentSettingsStyle = SettingsVisualStyle.LIQUID_GLASS
+    private val settingsSidebarItems = LinkedHashMap<SettingsCategory, ItemSettingsCategoryBinding>()
     private var audioScanInProgress = false
     private var scannedAudioCandidates: List<AmbientMusicController.LocalAudioCandidate> = emptyList()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -170,16 +167,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private val healthRefreshRunnable = object : Runnable {
         override fun run() {
-            if (activityResumed && currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.TV_HEALTH) {
+            if (activityResumed && currentScreen == Screen.SETTINGS && settingsSubpage == SettingsSubpage.TV_HEALTH) {
                 updateTvHealthRowsInPlace()
                 mainHandler.postDelayed(this, 1000L)
             }
         }
     }
-    private var healthRamRowRef: ItemSettingsRowBinding? = null
-    private var healthFpsRowRef: ItemSettingsRowBinding? = null
-    private var healthGpuRowRef: ItemSettingsRowBinding? = null
-    private var healthOledRowRef: ItemSettingsRowBinding? = null
+    private var healthRamRowRef: ItemSettingsGroupRowBinding? = null
+    private var healthFpsRowRef: ItemSettingsGroupRowBinding? = null
+    private var healthGpuRowRef: ItemSettingsGroupRowBinding? = null
+    private var healthOledRowRef: ItemSettingsGroupRowBinding? = null
 
     private val toastHideRunnable = Runnable {
         b.toastView.animate().alpha(0f).setDuration(180).withEndAction {
@@ -253,7 +250,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 )
             }
         }
-        settingsFocusIndicator = UiMotion.SlidingIndicatorController(b.settingsView.settingsFocusIndicator)
         oledProtection = OledProtectionController(
             handler = mainHandler,
             density = resources.displayMetrics.density,
@@ -369,9 +365,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             ambientMusic.onHostResume()
         }
         if (currentScreen == Screen.SETTINGS &&
-            (settingsSubmenu == SettingsSubmenu.APPEARANCE || settingsSubmenu == SettingsSubmenu.MAIN)
+            settingsSubpage == SettingsSubpage.NONE &&
+            (settingsCategory == SettingsCategory.SLIDESHOW || settingsCategory == SettingsCategory.AUDIO)
         ) {
-            rebuildSettingsList(currentSettingsFocusKey)
+            rebuildSettingsRightColumn(currentSettingsFocusKey)
         } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 2) {
             renderOnboardingStep(keepFocus = true)
         }
@@ -388,7 +385,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         } else {
             refreshHdmiOnly()
         }
-        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.TV_HEALTH) {
+        if (currentScreen == Screen.SETTINGS && settingsSubpage == SettingsSubpage.TV_HEALTH) {
             startHealthMonitoring()
         }
     }
@@ -407,6 +404,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         demoSkipConsumedKeyCode = null
         mainHandler.removeCallbacks(calmPerfCalibrateRunnable)
         stopHealthMonitoring()
+        clearSettingsBackdropBlur()
         if (demoVideoPlaying) {
             val wasFirstBoot = demoVideoIsFirstBoot
             demoVideoPlaying = false
@@ -439,6 +437,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         wasStopped = true
         activityResumed = false
         stopHealthMonitoring()
+        clearSettingsBackdropBlur()
         runCatching { unregisterReceiver(clockReceiver) }
         unregisterNetworkCallback()
         hdmiController.unregisterChangeListener()
@@ -686,6 +685,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             mode = LauncherPrefs.BG_AURORA
             prefs.bgMode = mode
         }
+        b.bgVeil.setVeilMode(prefs.readabilityVeilMode)
+        val veilEnabled = prefs.readabilityVeilMode != ReadabilityVeilPolicy.MODE_OFF
 
         when (mode) {
             LauncherPrefs.BG_BLACK -> {
@@ -709,7 +710,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 b.bgImage.animate().cancel()
                 b.bgImage.alpha = 1f
                 b.bgImage.visibility = View.VISIBLE
-                b.bgVeil.visibility = View.VISIBLE
+                b.bgVeil.visibility = if (veilEnabled) View.VISIBLE else View.GONE
                 applyHeaderReadability(false)
                 b.bgImage.setImageResource(R.drawable.bg_milky_way)
                 oledProtection.setBackgroundAnimated(true)
@@ -720,7 +721,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 oledProtection.setPhotoMode(true)
                 oledProtection.setBackgroundAnimated(false)
                 b.bgImage.visibility = View.VISIBLE
-                b.bgVeil.visibility = View.VISIBLE
+                b.bgVeil.visibility = if (veilEnabled) View.VISIBLE else View.GONE
                 slideshowController.start(resetIndex = false)
             }
             else -> {
@@ -729,7 +730,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 b.bgImage.animate().cancel()
                 b.bgImage.alpha = 1f
                 b.bgImage.visibility = View.VISIBLE
-                b.bgVeil.visibility = View.VISIBLE
+                b.bgVeil.visibility = if (veilEnabled) View.VISIBLE else View.GONE
                 applyHeaderReadability(false)
                 oledProtection.setBackgroundAnimated(true)
                 val cached = auroraBitmap
@@ -967,8 +968,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun onSpotifyAuthChanged(connected: Boolean) {
         syncAudioConflictAndSpotifyUi()
         if (currentScreen == Screen.SETTINGS) {
-            if (settingsSubmenu == SettingsSubmenu.APPEARANCE || settingsSubmenu == SettingsSubmenu.MAIN) {
-                rebuildSettingsList(currentSettingsFocusKey)
+            if (settingsSubpage == SettingsSubpage.NONE &&
+                (settingsCategory == SettingsCategory.AUDIO || settingsCategory == SettingsCategory.SLIDESHOW)
+            ) {
+                rebuildSettingsRightColumn(currentSettingsFocusKey)
             }
         } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 2) {
             renderOnboardingStep(keepFocus = true, focusTag = if (connected) "onb_spotify_qr" else "onb_audio_spotify")
@@ -1123,8 +1126,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 demoVideoPlaying = false
                 demoVideoIsFirstBoot = false
                 if (!isDestroyed && !isFinishing) {
-                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                        rebuildSettingsSystemList("demo_video_replay")
+                    if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                        rebuildSettingsRightColumn("demo_video_replay")
                     }
                     if (activityResumed) {
                         ambientMusic.onHostResume()
@@ -1136,8 +1139,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 demoVideoIsFirstBoot = false
                 if (!isDestroyed && !isFinishing) {
                     showToast("Impossible de charger la démo ($reason)")
-                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                        rebuildSettingsSystemList("demo_video_replay")
+                    if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                        rebuildSettingsRightColumn("demo_video_replay")
                     }
                     if (activityResumed) {
                         ambientMusic.onHostResume()
@@ -1444,28 +1447,28 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val snap = tvHealthMonitor.captureSnapshot(prefs, oledProtection.isPureModeActive)
         healthRamRowRef?.let { row ->
             row.rowValue.text = "${snap.freeRamMb} / ${snap.totalRamMb} Mo"
-            row.rowSub.text = "Launcher : ${snap.appPssMb} Mo PSS · Mémoire libre système"
+            row.rowSub.text = "Mémoire utilisée par l’accueil : ${snap.appPssMb} Mo"
         }
         healthFpsRowRef?.let { row ->
             row.rowValue.text = if (snap.fps > 0) "${snap.fps} FPS" else "Mesure…"
             row.rowSub.text = if (snap.avgFrameTimeMs > 0f) {
-                String.format(Locale.FRANCE, "Frame-time moyen : %.1f ms (cible ≤ 16,7 ms)", snap.avgFrameTimeMs)
+                String.format(Locale.FRANCE, "Temps par image : %.1f ms (cible ≤ 16,7 ms)", snap.avgFrameTimeMs)
             } else {
-                "Échantillonnage Choreographer en cours…"
+                "Mesure de fluidité en cours…"
             }
         }
         healthGpuRowRef?.let { row ->
             row.rowValue.text = "${snap.perfScore} / ${snap.perfMaxScore}"
-            row.rowSub.text = "GPU : ${snap.glRenderer} · Intro : ${snap.welcomeDecisionLabel}"
+            row.rowSub.text = "Puce graphique : ${snap.glRenderer} · Intro : ${snap.welcomeDecisionLabel}"
         }
         healthOledRowRef?.let { row ->
             if (snap.oledFlavorEnabled) {
                 row.rowValue.text = if (snap.oledProtectionActive) "Actif" else "Inactif"
-                val pureTxt = if (snap.isPureModeActive) "Mode pur actif" else "Veille : ${snap.oledAutoPureDelayLabel}"
-                row.rowSub.text = "Pixel-shift Lissajous ±6/±4 dp · $pureTxt"
+                val pureTxt = if (snap.isPureModeActive) "Mode fond pur actif" else "Veille : ${snap.oledAutoPureDelayLabel}"
+                row.rowSub.text = "Décalage subtil de l’écran · $pureTxt"
             } else {
                 row.rowValue.text = "TV LED/LCD"
-                row.rowSub.text = "Édition TV standard · module OLED désactivé"
+                row.rowSub.text = "Édition TV standard · protection OLED non requise"
             }
         }
     }
@@ -1507,8 +1510,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
                 renderHomeApps()
                 updateConsoleStatusDots()
-                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.HOME_APPS) {
-                    rebuildHomeAppsPickerList(currentSettingsFocusKey)
+                if (currentScreen == Screen.SETTINGS && settingsSubpage == SettingsSubpage.HOME_APPS) {
+                    rebuildSettingsRightColumn(currentSettingsFocusKey)
                 } else if (currentScreen == Screen.ONBOARDING && onboardingStep == 1) {
                     renderOnboardingStep(keepFocus = false)
                 }
@@ -1981,45 +1984,285 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    // ---------- Panneau Paramètres (catégories courtes & fluides) ----------
+    // ---------- Panneau Paramètres 2 colonnes (Liquid Glass / Minimaliste OLED) ----------
+
+    private fun resolveCurrentSettingsStyle(): SettingsVisualStyle {
+        val perfScore = DevicePerfProbe.evaluateNow(this, prefs).score
+        return SettingsStyleResolver.resolve(
+            gpuScore = perfScore,
+            userOverride = prefs.settingsUiStyle,
+            performanceMode = prefs.performanceMode
+        )
+    }
 
     private fun openSettings(anchor: View? = b.btnGear) {
         cancelSettingsScrollMotion()
         b.settingsView.settingsScroll.scrollTo(0, 0)
-        settingsSubmenu = SettingsSubmenu.MAIN
+        settingsSubpage = SettingsSubpage.NONE
+        settingsFocusZone = SettingsFocusZone.SIDEBAR
+        settingsReturnRowKey = null
+        currentSettingsStyle = resolveCurrentSettingsStyle()
         setScreen(Screen.SETTINGS)
-        settingsFocusIndicator.reset()
-        UiMotion.animateOriginReveal(b.settingsView.settingsPanel, anchor, fromScale = 0.93f, durationMs = 220L)
-        rebuildSettingsList("cat_home")
+        applySettingsVisualStyle(currentSettingsStyle)
+        applySettingsBackdropBlurIfNeeded()
+        buildSettingsSidebar()
+        rebuildSettingsRightColumn(null)
+        if (currentSettingsStyle == SettingsVisualStyle.LIQUID_GLASS) {
+            UiMotion.animateOriginReveal(b.settingsView.settingsPanel, anchor, fromScale = 0.94f, durationMs = 200L)
+        } else {
+            b.settingsView.settingsPanel.animate().cancel()
+            b.settingsView.settingsPanel.alpha = 1f
+            b.settingsView.settingsPanel.scaleX = 1f
+            b.settingsView.settingsPanel.scaleY = 1f
+            b.settingsView.settingsPanel.visibility = View.VISIBLE
+        }
+        b.settingsView.settingsCategoryList.post {
+            settingsSidebarItems[settingsCategory]?.root?.requestFocus()
+        }
     }
 
-    private fun navigateSettingsSubmenu(
-        target: SettingsSubmenu,
-        focusKey: String?,
-        forward: Boolean = true,
-        anchorView: View? = null
-    ) {
-        val pivotRatio = if (anchorView != null && b.settingsView.settingsList.height > 0) {
-            ((anchorView.top + anchorView.height * 0.5f) / b.settingsView.settingsList.height.toFloat()).coerceIn(0.08f, 0.92f)
-        } else {
-            0.22f
+    private fun applySettingsBackdropBlurIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (currentScreen == Screen.SETTINGS &&
+                currentSettingsStyle == SettingsVisualStyle.LIQUID_GLASS &&
+                !prefs.performanceMode
+            ) {
+                val blur = RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP)
+                b.bgImage.setRenderEffect(blur)
+                b.homeContainer.setRenderEffect(blur)
+            } else {
+                b.bgImage.setRenderEffect(null)
+                b.homeContainer.setRenderEffect(null)
+            }
         }
+    }
+
+    private fun clearSettingsBackdropBlur() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            b.bgImage.setRenderEffect(null)
+            b.homeContainer.setRenderEffect(null)
+        }
+    }
+
+    private fun applySettingsVisualStyle(style: SettingsVisualStyle) {
+        currentSettingsStyle = style
+        val density = resources.displayMetrics.density
+        val isOled = style == SettingsVisualStyle.MINIMALIST_OLED
+        val stroke1 = (1f * density).toInt().coerceAtLeast(1)
+
+        b.settingsView.settingsPanel.setLayerType(View.LAYER_TYPE_NONE, null)
+        b.settingsView.settingsSidebar.setLayerType(View.LAYER_TYPE_NONE, null)
+        b.settingsView.settingsContentPane.setLayerType(View.LAYER_TYPE_NONE, null)
+
+        if (isOled) {
+            b.settingsView.settingsScrim.setBackgroundColor(0xFF0B0B0D.toInt())
+            b.settingsView.settingsPanel.elevation = 0f
+            b.settingsView.settingsPanel.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(0xFF0B0B0D.toInt())
+                setStroke(stroke1, 0xFF2C2C2E.toInt())
+            }
+            b.settingsView.settingsSidebar.setBackgroundColor(0xFF141416.toInt())
+            b.settingsView.settingsContentPane.setBackgroundColor(0xFF0B0B0D.toInt())
+            b.settingsView.settingsFooter.setBackgroundColor(0xFF0B0B0D.toInt())
+            b.settingsView.settingsVerticalDivider.setBackgroundColor(0xFF2C2C2E.toInt())
+            b.settingsView.settingsFooterDivider.setBackgroundColor(0xFF2C2C2E.toInt())
+            b.settingsView.settingsSidebarTitle.setTextColor(0xFF8E8E93.toInt())
+            b.settingsView.settingsModeBadge.setTextColor(0xFF8E8E93.toInt())
+        } else {
+            b.settingsView.settingsScrim.setBackgroundColor(0x78050812.toInt())
+            b.settingsView.settingsPanel.elevation = 12f * density
+            b.settingsView.settingsPanel.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xCC191E2D.toInt(), 0xBA111520.toInt())
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 20f * density
+                setStroke(stroke1, 0x3BFFFFFF.toInt())
+            }
+            b.settingsView.settingsSidebar.setBackgroundColor(0x16FFFFFF.toInt())
+            b.settingsView.settingsContentPane.setBackgroundColor(Color.TRANSPARENT)
+            b.settingsView.settingsFooter.setBackgroundColor(0x380A0D16.toInt())
+            b.settingsView.settingsVerticalDivider.setBackgroundColor(0x22FFFFFF.toInt())
+            b.settingsView.settingsFooterDivider.setBackgroundColor(0x1EFFFFFF.toInt())
+            b.settingsView.settingsSidebarTitle.setTextColor(0x8CF5F5F7.toInt())
+            b.settingsView.settingsModeBadge.setTextColor(0x8CF5F5F7.toInt())
+        }
+
+        b.settingsView.settingsPanel.clipToOutline = true
+        b.settingsView.settingsPanel.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val r = if (isOled) 14f * density else 20f * density
+                outline.setRoundRect(0, 0, view.width, view.height, r)
+            }
+        }
+        val perfScore = DevicePerfProbe.evaluateNow(this, prefs).score
+        b.settingsView.settingsModeBadge.text =
+            "${SettingsStyleResolver.styleLabel(style)} · $perfScore/9"
+    }
+
+    private fun categoryIconRes(cat: SettingsCategory): Int = when (cat) {
+        SettingsCategory.APPEARANCE -> R.drawable.ic_settings_appearance
+        SettingsCategory.SLIDESHOW -> R.drawable.ic_settings_photos
+        SettingsCategory.SOURCES -> R.drawable.ic_settings_sources
+        SettingsCategory.AUDIO -> R.drawable.ic_settings_audio
+        SettingsCategory.SYSTEM -> R.drawable.ic_settings_system
+    }
+
+    private fun buildSettingsSidebar() {
+        val list = b.settingsView.settingsCategoryList
+        list.removeAllViews()
+        settingsSidebarItems.clear()
+        val inflater = LayoutInflater.from(this)
+        val density = resources.displayMetrics.density
+        val categories = SettingsCategory.entries
+
+        categories.forEachIndexed { idx, cat ->
+            val item = ItemSettingsCategoryBinding.inflate(inflater, list, false)
+            item.root.id = View.generateViewId()
+            item.root.tag = cat.key
+            item.catLabel.text = cat.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES)
+            item.catIcon.setImageResource(categoryIconRes(cat))
+            item.catIconBadge.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 7f * density
+                setColor(cat.badgeColor)
+            }
+            item.root.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    settingsFocusZone = SettingsFocusZone.SIDEBAR
+                    updateSettingsFooterBackLabel()
+                    if (settingsCategory != cat || settingsSubpage != SettingsSubpage.NONE) {
+                        settingsCategory = cat
+                        settingsSubpage = SettingsSubpage.NONE
+                        settingsReturnRowKey = null
+                        rebuildSettingsRightColumn(null)
+                    }
+                }
+                refreshSidebarSelectionVisuals()
+            }
+            item.root.setOnClickListener {
+                settingsCategory = cat
+                settingsSubpage = SettingsSubpage.NONE
+                settingsReturnRowKey = null
+                rebuildSettingsRightColumn(null)
+                enterSettingsRightColumn()
+            }
+            settingsSidebarItems[cat] = item
+            list.addView(item.root)
+        }
+
+        // Borne focus haut/bas dans la barre latérale
+        categories.forEachIndexed { idx, cat ->
+            val root = settingsSidebarItems[cat]?.root ?: return@forEachIndexed
+            if (idx == 0) root.nextFocusUpId = root.id
+            if (idx == categories.lastIndex) root.nextFocusDownId = root.id
+        }
+        refreshSidebarSelectionVisuals()
+    }
+
+    private fun refreshSidebarSelectionVisuals() {
+        val density = resources.displayMetrics.density
+        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
+        val stroke1 = (1f * density).toInt().coerceAtLeast(1)
+
+        for ((cat, item) in settingsSidebarItems) {
+            val focused = item.root.isFocused
+            val selected = cat == settingsCategory
+            val bg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = if (isOled) 9f * density else 10f * density
+                when {
+                    focused && isOled -> {
+                        setColor(0xFFF5F5F7.toInt())
+                        setStroke(stroke1, Color.WHITE)
+                    }
+                    focused -> {
+                        setColor(0xEB0A84FF.toInt())
+                        setStroke(stroke1, 0x4DFFFFFF.toInt())
+                    }
+                    selected && isOled -> {
+                        setColor(0xFF1C1C1F.toInt())
+                        setStroke(stroke1, 0xFF3A3A3E.toInt())
+                    }
+                    selected -> {
+                        setColor(0x24FFFFFF.toInt())
+                        setStroke(stroke1, 0x30FFFFFF.toInt())
+                    }
+                    else -> {
+                        setColor(Color.TRANSPARENT)
+                    }
+                }
+            }
+            item.root.background = bg
+            item.catLabel.setTextColor(
+                when {
+                    focused && isOled -> Color.BLACK
+                    focused -> Color.WHITE
+                    selected -> Color.WHITE
+                    else -> 0xCCE5E5EA.toInt()
+                }
+            )
+        }
+    }
+
+    private fun enterSettingsRightColumn(focusKey: String? = null) {
+        val list = b.settingsView.settingsList
+        settingsFocusZone = SettingsFocusZone.CONTENT
+        updateSettingsFooterBackLabel()
+        refreshSidebarSelectionVisuals()
+        focusSettingsRowByTag(list, focusKey)
+    }
+
+    private fun focusSettingsSidebar(cat: SettingsCategory = settingsCategory) {
+        settingsFocusZone = SettingsFocusZone.SIDEBAR
+        settingsSubpage = SettingsSubpage.NONE
+        updateSettingsFooterBackLabel()
+        settingsSidebarItems[cat]?.root?.requestFocus()
+        refreshSidebarSelectionVisuals()
+    }
+
+    private fun openSettingsSubpage(
+        subpage: SettingsSubpage,
+        returnKey: String,
+        focusKey: String? = null
+    ) {
         cancelSettingsScrollMotion()
         b.settingsView.settingsScroll.scrollTo(0, 0)
         hideSoftKeyboard()
-        settingsSubmenu = target
-        settingsFocusIndicator.reset()
-        rebuildSettingsList(focusKey)
-        UiMotion.animateSubmenuTransition(b.settingsView.settingsList, pivotRatio, forward)
+        settingsReturnRowKey = returnKey
+        settingsSubpage = subpage
+        settingsFocusZone = SettingsFocusZone.CONTENT
+        updateSettingsFooterBackLabel()
+        rebuildSettingsRightColumn(focusKey)
+    }
+
+    private fun popSettingsSubpage() {
+        cancelSettingsScrollMotion()
+        b.settingsView.settingsScroll.scrollTo(0, 0)
+        hideSoftKeyboard()
+        stopHealthMonitoring()
+        val returnKey = settingsReturnRowKey
+        settingsSubpage = SettingsSubpage.NONE
+        settingsReturnRowKey = null
+        settingsFocusZone = SettingsFocusZone.CONTENT
+        updateSettingsFooterBackLabel()
+        rebuildSettingsRightColumn(returnKey)
+    }
+
+    private fun updateSettingsFooterBackLabel() {
+        b.settingsView.settingsFooterBackLabel.text = when {
+            settingsSubpage != SettingsSubpage.NONE -> "Retour"
+            settingsFocusZone == SettingsFocusZone.CONTENT -> "Catégories"
+            else -> "Fermer"
+        }
     }
 
     private fun cancelSettingsScrollMotion() {
         val scroll = b.settingsView.settingsScroll
         pendingSettingsScrollRunnable?.let { scroll.removeCallbacks(it) }
         pendingSettingsScrollRunnable = null
-        unlockSettingsIndicatorRunnable?.let { mainHandler.removeCallbacks(it) }
-        unlockSettingsIndicatorRunnable = null
-        settingsFocusIndicator.setScrollLocked(false)
     }
 
     private fun scrollSettingsToRow(rowView: View) {
@@ -2029,15 +2272,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             pendingSettingsScrollRunnable = null
             val h = scroll.height
             val child = scroll.getChildAt(0)
-            if (h <= 0 || child == null) {
-                if (rowView.isFocused) settingsFocusIndicator.moveTo(rowView)
-                return@Runnable
-            }
+            if (h <= 0 || child == null) return@Runnable
             val maxScrollY = (child.height - h).coerceAtLeast(0)
-            val pad = (24 * resources.displayMetrics.density).toInt()
-            val listTop = b.settingsView.settingsList.top
-            val top = listTop + rowView.top - pad
-            val bottom = listTop + rowView.bottom + pad
+            val pad = (22 * resources.displayMetrics.density).toInt()
+            var topInScroll = rowView.top
+            var curParent = rowView.parent
+            while (curParent is View && curParent !== child) {
+                topInScroll += curParent.top
+                curParent = curParent.parent
+            }
+            val top = topInScroll - pad
+            val bottom = topInScroll + rowView.height + pad
             val sy = scroll.scrollY
             val targetY = when {
                 top < sy -> top.coerceIn(0, maxScrollY)
@@ -2045,20 +2290,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 else -> sy
             }
             if (targetY != sy) {
-                settingsFocusIndicator.setScrollLocked(true)
                 scroll.scrollTo(0, targetY)
-                if (rowView.isFocused) {
-                    settingsFocusIndicator.moveTo(rowView, instant = true)
-                }
-                unlockSettingsIndicatorRunnable?.let { mainHandler.removeCallbacks(it) }
-                val unlock = Runnable {
-                    unlockSettingsIndicatorRunnable = null
-                    settingsFocusIndicator.setScrollLocked(false)
-                }
-                unlockSettingsIndicatorRunnable = unlock
-                mainHandler.postDelayed(unlock, 180L)
-            } else if (rowView.isFocused) {
-                settingsFocusIndicator.moveTo(rowView)
             }
         }
         pendingSettingsScrollRunnable = r
@@ -2071,393 +2303,347 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         imm.hideSoftInputFromWindow(token, 0)
     }
 
-    private fun addSettingsHeader(list: LinearLayout, title: String) {
+    private fun addSettingsGroupLabel(list: LinearLayout, title: String) {
         val density = resources.displayMetrics.density
+        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
         val tv = TextView(this).apply {
             text = title.uppercase(Locale.getDefault())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(0x8594A3B8.toInt())
-            letterSpacing = 0.14f
+            setTextColor(if (isOled) 0xFF8E8E93.toInt() else 0x8CF5F5F7.toInt())
+            letterSpacing = 0.08f
             typeface = ResourcesCompat.getFont(this@MainActivity, R.font.manrope_bold)
-            setPadding((6 * density).toInt(), (14 * density).toInt(), 0, (7 * density).toInt())
+            setPadding((6 * density).toInt(), (12 * density).toInt(), 0, (6 * density).toInt())
         }
         list.addView(tv)
     }
 
+    private fun addSettingsHeader(list: LinearLayout, title: String) {
+        addSettingsGroupLabel(list, title)
+    }
+
+    private fun createSettingsGroupCard(list: LinearLayout): LinearLayout {
+        val density = resources.displayMetrics.density
+        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
+        val stroke1 = (1f * density).toInt().coerceAtLeast(1)
+        val radius = if (isOled) 12f * density else 14f * density
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = true
+            clipToPadding = true
+            clipToOutline = true
+            setLayerType(View.LAYER_TYPE_NONE, null)
+            elevation = 0f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radius
+                if (isOled) {
+                    setColor(0xFF1C1C1F.toInt())
+                    setStroke(stroke1, 0xFF2C2C2E.toInt())
+                } else {
+                    setColor(0x18FFFFFF.toInt())
+                    setStroke(stroke1, 0x2AFFFFFF.toInt())
+                }
+            }
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (4 * density).toInt()
+            }
+        }
+        list.addView(card)
+        return card
+    }
+
+    private fun addDividerIfNeeded(card: LinearLayout) {
+        if (card.childCount == 0) return
+        val density = resources.displayMetrics.density
+        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
+        val div = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (1f * density).toInt().coerceAtLeast(1)
+            )
+            setBackgroundColor(if (isOled) 0xFF2C2C2E.toInt() else 0x1CFFFFFF.toInt())
+        }
+        card.addView(div)
+    }
+
     private fun addSettingsBackRow(
-        list: LinearLayout,
+        card: LinearLayout,
         key: String,
         label: String,
         onBack: () -> Unit
     ) {
-        val row = ItemSettingsRowBinding.inflate(LayoutInflater.from(this), list, false)
+        addDividerIfNeeded(card)
+        val row = ItemSettingsGroupRowBinding.inflate(LayoutInflater.from(this), card, false)
         row.rowLabel.text = "◀  $label"
         row.root.setOnClickListener { onBack() }
-        bindRowFocus(row, key, isAction = false)
-        list.addView(row.root)
+        bindGroupRowFocus(row, key)
+        card.addView(row.root)
     }
 
     private fun setSettingsHeader(
-        breadcrumb: String,
         title: String,
-        subtitle: String,
-        isRoot: Boolean = false
+        subtitle: String
     ) {
-        b.settingsView.settingsBreadcrumb.text = breadcrumb
+        val density = resources.displayMetrics.density
+        b.settingsView.settingsHeaderIcon.setImageResource(categoryIconRes(settingsCategory))
+        b.settingsView.settingsHeaderIconBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f * density
+            setColor(settingsCategory.badgeColor)
+        }
         b.settingsView.settingsTitle.text = title
         b.settingsView.settingsSubtitle.text = subtitle
         b.settingsView.settingsSubtitle.visibility = if (subtitle.isNotBlank()) View.VISIBLE else View.GONE
-        b.settingsView.settingsFooterBackLabel.text = if (isRoot) "Fermer" else "Précédent"
+        updateSettingsFooterBackLabel()
     }
 
-    private fun rebuildSettingsList(focusKey: String? = currentSettingsFocusKey) {
-        if (settingsSubmenu != SettingsSubmenu.TV_HEALTH) {
+    private fun rebuildSettingsRightColumn(focusKey: String? = null) {
+        if (settingsSubpage != SettingsSubpage.TV_HEALTH) {
             stopHealthMonitoring()
         }
-        when (settingsSubmenu) {
-            SettingsSubmenu.MAIN -> rebuildSettingsMainList(focusKey)
-            SettingsSubmenu.HOME -> rebuildSettingsHomeList(focusKey)
-            SettingsSubmenu.APPEARANCE -> rebuildSettingsAppearanceList(focusKey)
-            SettingsSubmenu.SYSTEM -> rebuildSettingsSystemList(focusKey)
-            SettingsSubmenu.HOME_APPS -> rebuildHomeAppsPickerList(focusKey)
-            SettingsSubmenu.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
-            SettingsSubmenu.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
-            SettingsSubmenu.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
-            SettingsSubmenu.TV_HEALTH -> rebuildTvHealthList(focusKey)
+        when (settingsSubpage) {
+            SettingsSubpage.NONE -> when (settingsCategory) {
+                SettingsCategory.APPEARANCE -> rebuildCategoryAppearance(focusKey)
+                SettingsCategory.SLIDESHOW -> rebuildCategorySlideshow(focusKey)
+                SettingsCategory.SOURCES -> rebuildCategorySources(focusKey)
+                SettingsCategory.AUDIO -> rebuildCategoryAudio(focusKey)
+                SettingsCategory.SYSTEM -> rebuildCategorySystem(focusKey)
+            }
+            SettingsSubpage.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
+            SettingsSubpage.HOME_APPS -> rebuildHomeAppsPickerList(focusKey)
+            SettingsSubpage.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
+            SettingsSubpage.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
+            SettingsSubpage.TV_HEALTH -> rebuildTvHealthList(focusKey)
+        }
+        bindSettingsVerticalFocusBounds()
+        if (settingsFocusZone == SettingsFocusZone.CONTENT) {
+            focusSettingsRowByTag(b.settingsView.settingsList, focusKey)
         }
     }
 
-    private fun rebuildSettingsMainList(focusKey: String? = "cat_home") {
-        setSettingsHeader(
-            breadcrumb = if (FlavorConfig.ENABLE_OLED_FEATURES) "OLED TV LAUNCHER" else "TV LAUNCHER",
-            title = getString(R.string.settings_title),
-            subtitle = "Personnalisation, effets saisonniers & système",
-            isRoot = true
-        )
-        val list = b.settingsView.settingsList
-        list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
+    private fun collectFocusableRows(container: ViewGroup, out: MutableList<View>) {
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child.isFocusable && child.visibility == View.VISIBLE) {
+                if (child.id == View.NO_ID) child.id = View.generateViewId()
+                out.add(child)
+            } else if (child is ViewGroup) {
+                collectFocusableRows(child, out)
+            }
+        }
+    }
 
-        fun addCategoryRow(
-            key: String,
-            title: String,
-            subtitle: String,
-            target: SettingsSubmenu,
-            initialFocus: String
-        ) {
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            row.rowLabel.text = title
+    private fun bindSettingsVerticalFocusBounds() {
+        val focusables = ArrayList<View>()
+        collectFocusableRows(b.settingsView.settingsList, focusables)
+        if (focusables.isNotEmpty()) {
+            focusables.first().nextFocusUpId = focusables.first().id
+            focusables.last().nextFocusDownId = focusables.last().id
+        }
+    }
+
+    private fun updateGroupToggleInPlace(
+        row: ItemSettingsGroupRowBinding,
+        checked: Boolean,
+        animate: Boolean
+    ) {
+        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
+        if (isOled) {
+            row.rowSwitchTrack.visibility = View.GONE
+            row.rowValue.visibility = View.VISIBLE
+            row.rowValue.text = if (checked) "Activé" else "Désactivé"
+        } else {
+            row.rowValue.visibility = View.GONE
+            row.rowSwitchTrack.visibility = View.VISIBLE
+            val trackColor = when {
+                checked -> 0xFF30D158.toInt()
+                row.root.isFocused -> 0x380B0B0F
+                else -> 0x38FFFFFF
+            }
+            val density = resources.displayMetrics.density
+            val trackH = 24f * density
+            val trackW = 44f * density
+            val thumbSize = 18f * density
+            val inset = 3f * density
+            val travel = trackW - thumbSize - inset * 2f
+            val targetTx = if (checked) travel else 0f
+
+            val trackDrawable = ((row.rowSwitchTrack.background as? GradientDrawable)?.mutate() as? GradientDrawable)
+                ?: GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = trackH * 0.5f
+                    row.rowSwitchTrack.background = this
+                }
+            trackDrawable.setColor(trackColor)
+            trackDrawable.setStroke(0, Color.TRANSPARENT)
+
+            if (row.rowSwitchThumb.background !is GradientDrawable) {
+                row.rowSwitchThumb.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.WHITE)
+                }
+            }
+            row.rowSwitchThumb.animate().cancel()
+            if (!animate || UiMotion.reducedMotion) {
+                row.rowSwitchThumb.translationX = targetTx
+            } else {
+                row.rowSwitchThumb.animate()
+                    .translationX(targetTx)
+                    .setDuration(150L)
+                    .setInterpolator(UiMotion.EASE_OUT)
+                    .start()
+            }
+        }
+    }
+
+    private fun bindGroupToggleRow(
+        card: LinearLayout,
+        key: String,
+        title: String,
+        subtitle: String?,
+        checkedProvider: () -> Boolean,
+        onToggle: () -> Unit
+    ): ItemSettingsGroupRowBinding {
+        addDividerIfNeeded(card)
+        val row = ItemSettingsGroupRowBinding.inflate(LayoutInflater.from(this), card, false)
+        row.rowLabel.text = title
+        if (!subtitle.isNullOrBlank()) {
             row.rowSub.visibility = View.VISIBLE
             row.rowSub.text = subtitle
-            row.rowValue.visibility = View.VISIBLE
-            row.rowValue.text = "▶"
-            row.root.setOnClickListener {
-                navigateSettingsSubmenu(target, initialFocus, forward = true, anchorView = row.root)
-            }
-            bindRowFocus(row, key, isAction = false)
-            list.addView(row.root)
         }
+        updateGroupToggleInPlace(row, checkedProvider(), animate = false)
+        row.root.setOnClickListener { onToggle() }
+        bindGroupRowFocus(row, key, toggleStateProvider = checkedProvider)
+        card.addView(row.root)
+        return row
+    }
 
-        val displayedCount = currentDisplayedHomeApps().size
-        val weatherLabel = WeatherCities.resolveFromPrefs(prefs).label
-        addCategoryRow(
-            key = "cat_home",
-            title = "Écran d’accueil",
-            subtitle = "$displayedCount applis · Météo ($weatherLabel) · Entrées HDMI",
-            target = SettingsSubmenu.HOME,
-            initialFocus = "home_apps_menu"
-        )
-
-        val bgLabel = when (prefs.bgMode) {
-            LauncherPrefs.BG_BLACK -> getString(R.string.bg_black_title)
-            LauncherPrefs.BG_STARS -> "Étoiles"
-            LauncherPrefs.BG_PHOTO -> if (slideshowController.currentPhotoCount() > 1) "Diaporama" else "Photo"
-            else -> "Aurore"
-        }
-        val effectsSummary = if (prefs.performanceMode) {
-            "Mode Performance"
-        } else {
-            SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
-        }
-        val audioSummary = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
-            if (spotifyController.isReady) "Spotify ✓" else "Spotify"
-        } else {
-            "Musique"
-        }
-        addCategoryRow(
-            key = "cat_appearance",
-            title = "Apparence & Effets",
-            subtitle = "$bgLabel · $effectsSummary · $audioSummary",
-            target = SettingsSubmenu.APPEARANCE,
-            initialFocus = "bg_mode_cycle"
-        )
-
-        val phoneRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        phoneRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-        phoneRow.rowPreview.visibility = View.VISIBLE
-        phoneRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
-        phoneRow.rowPreview.setBackgroundColor(0x40818CF8)
-        val p = (3 * resources.displayMetrics.density).toInt()
-        phoneRow.rowPreview.setPadding(p, p, p, p)
-        phoneRow.rowPreview.setImageResource(R.drawable.ic_phone_upload)
-        phoneRow.rowLabel.text = "Importer / Configurer depuis le téléphone"
-        phoneRow.rowSub.visibility = View.VISIBLE
-        phoneRow.rowSub.text = "QR Code · Photos, musiques, Spotify & météo"
-        phoneRow.rowValue.visibility = View.VISIBLE
-        phoneRow.rowValue.text = "QR ▶"
-        phoneRow.root.setOnClickListener {
-            openImportModal(
-                anchor = phoneRow.root,
-                returnSubmenu = SettingsSubmenu.MAIN,
-                returnFocusKey = "cat_phone_portal"
-            )
-        }
-        bindRowFocus(phoneRow, "cat_phone_portal", isAction = true)
-        list.addView(phoneRow.root)
-
-        val autoPerf = DevicePerfProbe.evaluateNow(this, prefs)
-        addCategoryRow(
-            key = "cat_tv_health",
-            title = "Santé TV",
-            subtitle = "RAM live · FPS interface · Score GPU (${autoPerf.score}/${autoPerf.maxScore})",
-            target = SettingsSubmenu.TV_HEALTH,
-            initialFocus = "health_back"
-        )
-
-        if (FlavorConfig.ENABLE_OLED_FEATURES) {
-            val oledLabel = if (prefs.oledProtectionEnabled) {
-                "OLED ON (${OledProtectionMath.formatDelay(prefs.oledPureDelaySec)})"
+    private fun bindGroupRowFocus(
+        row: ItemSettingsGroupRowBinding,
+        key: String,
+        toggleStateProvider: (() -> Boolean)? = null
+    ) {
+        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
+        val applyRowColors: (Boolean) -> Unit = { hasFocus ->
+            if (hasFocus) {
+                if (isOled) {
+                    row.root.setBackgroundColor(0xFFF5F5F7.toInt())
+                    row.rowLabel.setTextColor(Color.BLACK)
+                    row.rowSub.setTextColor(0xFF3A3A3C.toInt())
+                    row.rowValue.setTextColor(Color.BLACK)
+                    row.rowCheck.setTextColor(Color.BLACK)
+                } else {
+                    row.root.setBackgroundColor(0xECFFFFFF.toInt())
+                    row.rowLabel.setTextColor(0xFF0B0B0F.toInt())
+                    row.rowSub.setTextColor(0xA80B0B0F.toInt())
+                    row.rowValue.setTextColor(0xFF0B0B0F.toInt())
+                    row.rowCheck.setTextColor(0xFF0B0B0F.toInt())
+                }
             } else {
-                "Protection OLED OFF"
+                row.root.setBackgroundColor(Color.TRANSPARENT)
+                row.rowLabel.setTextColor(0xFFF5F5F7.toInt())
+                row.rowSub.setTextColor(if (isOled) 0xFF8E8E93.toInt() else 0x99F5F5F7.toInt())
+                row.rowValue.setTextColor(if (isOled) 0xFFD1D1D6.toInt() else 0xCCFFFFFF.toInt())
+                row.rowCheck.setTextColor(0xFF30D158.toInt())
             }
-            addCategoryRow(
-                key = "cat_system",
-                title = "Système / OLED",
-                subtitle = "$oledLabel · OTA v${BuildConfig.VERSION_NAME} · Export JSON",
-                target = SettingsSubmenu.SYSTEM,
-                initialFocus = "oled_protection_toggle"
-            )
-        } else {
-            addCategoryRow(
-                key = "cat_system",
-                title = "Système",
-                subtitle = "OTA v${BuildConfig.VERSION_NAME} · Sauvegarde JSON",
-                target = SettingsSubmenu.SYSTEM,
-                initialFocus = "ota_check"
-            )
+            if (toggleStateProvider != null) {
+                updateGroupToggleInPlace(row, toggleStateProvider(), animate = false)
+            }
         }
-
-        focusSettingsRowByTag(list, focusKey)
+        applyRowColors(false)
+        row.root.tag = key
+        row.root.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                settingsFocusZone = SettingsFocusZone.CONTENT
+                currentSettingsFocusKey = key
+                updateSettingsFooterBackLabel()
+                refreshSidebarSelectionVisuals()
+                scrollSettingsToRow(row.root)
+            }
+            applyRowColors(hasFocus)
+        }
     }
 
-    private fun rebuildSettingsHomeList(focusKey: String? = "home_apps_menu") {
-        setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Écran d’accueil",
-            title = "Écran d’accueil",
-            subtitle = "Applications favorites, météo locale & entrées HDMI"
-        )
-        val list = b.settingsView.settingsList
-        list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
-        val density = resources.displayMetrics.density
-        val previewStrokePx = (1f * density).toInt().coerceAtLeast(1)
-
-        addSettingsBackRow(list, "home_back", "Paramètres") {
-            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_home", forward = false)
+    private fun addGroupChoiceRow(
+        card: LinearLayout,
+        key: String,
+        title: String,
+        subtitle: String?,
+        valueProvider: () -> String,
+        onStep: (Int) -> Unit
+    ): ItemSettingsGroupRowBinding {
+        addDividerIfNeeded(card)
+        val row = ItemSettingsGroupRowBinding.inflate(LayoutInflater.from(this), card, false)
+        row.rowLabel.text = title
+        if (!subtitle.isNullOrBlank()) {
+            row.rowSub.visibility = View.VISIBLE
+            row.rowSub.text = subtitle
         }
-
-        // Applications favorites (sélection + ordre)
-        val displayedCount = currentDisplayedHomeApps().size
-        val favAppsRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        favAppsRow.rowLabel.text = "Applications favorites"
-        favAppsRow.rowSub.visibility = View.VISIBLE
-        favAppsRow.rowSub.text = "$displayedCount affichée(s) · cocher et réordonner"
-        favAppsRow.rowValue.visibility = View.VISIBLE
-        favAppsRow.rowValue.text = "Choisir ▶"
-        favAppsRow.root.setOnClickListener {
-            navigateSettingsSubmenu(SettingsSubmenu.HOME_APPS, "home_apps_back", forward = true, anchorView = favAppsRow.root)
+        row.rowValue.visibility = View.VISIBLE
+        row.rowValue.text = valueProvider()
+        val trigger: (Int) -> Unit = { delta ->
+            onStep(delta)
+            row.rowValue.text = valueProvider()
         }
-        bindRowFocus(favAppsRow, "home_apps_menu", isAction = false)
-        list.addView(favAppsRow.root)
-
-        // Météo (visible par défaut, désactivable)
-        val weatherToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        weatherToggleRow.rowLabel.text = "Afficher la météo"
-        weatherToggleRow.rowSub.visibility = View.VISIBLE
-        weatherToggleRow.rowSub.text = "Pilule météo Open-Meteo en haut à droite"
-        val toggleWeatherWidget = {
-            prefs.showWeatherWidget = !prefs.showWeatherWidget
-            updateSquishyToggleInPlace(weatherToggleRow, prefs.showWeatherWidget, animate = true)
-            renderWeather(lastWeatherReading)
-            if (prefs.showWeatherWidget) refreshWeatherAsync(force = false)
+        row.root.setOnClickListener { trigger(1) }
+        row.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                trigger(1)
+                return@setOnKeyListener true
+            }
+            false
         }
-        bindSquishyToggleRow(weatherToggleRow, "weather_widget_toggle", { prefs.showWeatherWidget }, toggleWeatherWidget)
-        list.addView(weatherToggleRow.root)
+        bindGroupRowFocus(row, key)
+        card.addView(row.root)
+        return row
+    }
 
-        // Météo / recherche libre de ville (Open-Meteo)
-        val weatherRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        val weatherKey = "weather_city"
-        val curWeatherPreset = WeatherCities.resolveFromPrefs(prefs)
-        weatherRow.rowLabel.text = "Météo / Ville"
-        weatherRow.rowSub.visibility = View.VISIBLE
-        weatherRow.rowSub.text = "Rechercher n’importe quelle ville (Open-Meteo)"
-        weatherRow.rowValue.visibility = View.VISIBLE
-        weatherRow.rowValue.text = "${curWeatherPreset.label} ▶"
-        weatherRow.root.setOnClickListener {
-            weatherSearchQuery = ""
-            weatherSearchResults = emptyList()
-            weatherSearchError = false
-            weatherSearchInProgress = false
-            navigateSettingsSubmenu(SettingsSubmenu.WEATHER_SEARCH, "weather_search_input", forward = true, anchorView = weatherRow.root)
+    private fun addGroupActionRow(
+        card: LinearLayout,
+        key: String,
+        title: String,
+        subtitle: String?,
+        valueText: String? = "›",
+        onClick: () -> Unit
+    ): ItemSettingsGroupRowBinding {
+        addDividerIfNeeded(card)
+        val row = ItemSettingsGroupRowBinding.inflate(LayoutInflater.from(this), card, false)
+        row.rowLabel.text = title
+        if (!subtitle.isNullOrBlank()) {
+            row.rowSub.visibility = View.VISIBLE
+            row.rowSub.text = subtitle
         }
-        bindRowFocus(weatherRow, weatherKey, isAction = false)
-        list.addView(weatherRow.root)
-
-        addSettingsHeader(list, getString(R.string.settings_section_inputs))
-
-        // Option pour masquer ou afficher la tuile « Barre de son »
-        val soundbarRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        soundbarRow.rowLabel.text = "Afficher la barre de son"
-        soundbarRow.rowSub.visibility = View.VISIBLE
-        soundbarRow.rowSub.text = "Masquer ou afficher les appareils Audio System / Samsung"
-        val toggleSoundbar = {
-            prefs.showSoundbarTile = !prefs.showSoundbarTile
-            updateSquishyToggleInPlace(soundbarRow, prefs.showSoundbarTile, animate = true)
-            renderConsoles()
-        }
-        bindSquishyToggleRow(soundbarRow, "show_soundbar_toggle", { prefs.showSoundbarTile }, toggleSoundbar)
-        list.addView(soundbarRow.root)
-        val portStatesCount = LauncherConfig.MAX_HDMI_PORTS + 1
-        for (console in LauncherConfig.DEFAULT_CONSOLES) {
-            val rowKey = "console_${console.id}"
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-            val cp = (3 * density).toInt()
-            row.rowPreview.visibility = View.VISIBLE
-            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
-            row.rowPreview.setPadding(cp, cp, cp, cp)
-            row.rowLabel.text = console.label
-            row.rowArrowLeft.visibility = View.VISIBLE
+        if (!valueText.isNullOrBlank()) {
             row.rowValue.visibility = View.VISIBLE
-            row.rowArrowRight.visibility = View.VISIBLE
-
-            val refreshConsoleRow = {
-                val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
-                val state = if (port > 0) hdmiStates[port] else null
-                val cecName = state?.cecDeviceName
-                val manualKey = prefs.getHdmiStyleOverride(console.id)
-                val (resolvedStyle, resolvedName) = if (LauncherConfig.DYNAMIC_CEC_LABELS) {
-                    HdmiCecStyleResolver.resolveWithOverride(cecName, manualKey)
-                } else {
-                    null to null
-                }
-                row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
-                row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
-                if (LauncherConfig.DYNAMIC_CEC_LABELS && !resolvedName.isNullOrBlank()) {
-                    row.rowSub.visibility = View.VISIBLE
-                    row.rowSub.text = resolvedName
-                } else {
-                    row.rowSub.visibility = View.GONE
-                }
-                row.rowValue.text = if (port > 0) "HDMI $port" else "Masquée"
-            }
-            refreshConsoleRow()
-
-            val cycle = { delta: Int ->
-                val cur = prefs.getHdmiPort(console.id, console.defaultHdmi)
-                val next = (cur + delta + portStatesCount) % portStatesCount
-                prefs.setHdmiPort(console.id, next)
-                refreshConsoleRow()
-                renderConsoles()
-            }
-            row.root.setOnClickListener { cycle(1) }
-            row.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        cycle(-1)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        cycle(1)
-                        return@setOnKeyListener true
-                    }
-                }
-                false
-            }
-            bindRowFocus(row, rowKey, isAction = false)
-            list.addView(row.root)
+            row.rowValue.text = valueText
         }
-
-        val hdmiOverrideRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        hdmiOverrideRow.rowLabel.text = "Box TV & appareils HDMI"
-        hdmiOverrideRow.rowSub.visibility = View.VISIBLE
-        hdmiOverrideRow.rowSub.text = "Orange, Bbox, Freebox, Canal+, consoles…"
-        hdmiOverrideRow.rowValue.visibility = View.VISIBLE
-        hdmiOverrideRow.rowValue.text = "Choisir ▶"
-        hdmiOverrideRow.root.setOnClickListener {
-            navigateSettingsSubmenu(
-                SettingsSubmenu.HDMI_OVERRIDES,
-                "hdmi_style_${LauncherConfig.DEFAULT_CONSOLES.first().id}",
-                forward = true,
-                anchorView = hdmiOverrideRow.root
-            )
-        }
-        bindRowFocus(hdmiOverrideRow, "hdmi_overrides_menu", isAction = false)
-        list.addView(hdmiOverrideRow.root)
-
-        focusSettingsRowByTag(list, focusKey)
+        row.root.setOnClickListener { onClick() }
+        bindGroupRowFocus(row, key)
+        card.addView(row.root)
+        return row
     }
 
-    private fun updateBgPreview(preview: ImageView, mode: String) {
-        when (mode) {
-            LauncherPrefs.BG_BLACK -> {
-                preview.setImageDrawable(null)
-                preview.setBackgroundColor(Color.BLACK)
-            }
-            LauncherPrefs.BG_STARS -> {
-                preview.setBackgroundColor(Color.TRANSPARENT)
-                preview.setImageResource(R.drawable.bg_milky_way)
-            }
-            LauncherPrefs.BG_PHOTO -> {
-                preview.setBackgroundColor(0xFF252730.toInt())
-                val firstFile = prefs.slideshowPhotoFiles(this).firstOrNull()
-                if (firstFile != null) {
-                    val opts = BitmapFactory.Options().apply {
-                        inSampleSize = 16
-                        inPreferredConfig = Bitmap.Config.RGB_565
-                    }
-                    val bmp = runCatching { BitmapFactory.decodeFile(firstFile.absolutePath, opts) }.getOrNull()
-                    preview.setImageBitmap(bmp)
-                } else {
-                    preview.setImageDrawable(null)
-                }
-            }
-            else -> {
-                preview.setBackgroundColor(Color.TRANSPARENT)
-                val cached = auroraBitmap
-                if (cached != null && !cached.isRecycled) preview.setImageBitmap(cached)
-                else preview.setImageDrawable(
-                    GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(0xFF18348C.toInt(), 0xFF4E1C8C.toInt(), 0xFF05050B.toInt())
-                    )
-                )
-            }
-        }
-    }
+    // ---------- 1. Apparence & OLED ----------
 
-    private fun rebuildSettingsAppearanceList(focusKey: String? = "bg_mode_cycle") {
+    private fun rebuildCategoryAppearance(focusKey: String?) {
         setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Apparence & Effets",
-            title = "Apparence & Effets",
-            subtitle = "Fond d’écran, saisons, mode performance & musique"
+            title = SettingsCategory.APPEARANCE.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES),
+            subtitle = "Fond d’écran, lisibilité, flocons et protection de l’écran"
         )
         val list = b.settingsView.settingsList
         list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
-        val density = resources.displayMetrics.density
 
-        addSettingsBackRow(list, "appearance_back", "Paramètres") {
-            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_appearance", forward = false)
-        }
+        addSettingsGroupLabel(list, "Fond & Lisibilité")
+        val bgCard = createSettingsGroupCard(list)
 
         val photoCount = slideshowController.currentPhotoCount()
         val bgOptions = buildList {
@@ -2468,673 +2654,678 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 add(LauncherPrefs.BG_PHOTO to if (photoCount > 1) "Diaporama ($photoCount)" else "Photo importée")
             }
         }
-        val bgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        bgRow.rowLabel.text = "Fond d’écran"
-        bgRow.rowPreview.visibility = View.VISIBLE
-        bgRow.rowArrowLeft.visibility = View.VISIBLE
-        bgRow.rowValue.visibility = View.VISIBLE
-        bgRow.rowArrowRight.visibility = View.VISIBLE
-        val refreshBgRow = {
-            val curIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
-            updateBgPreview(bgRow.rowPreview, prefs.bgMode)
-            bgRow.rowValue.text = bgOptions[curIdx].second
-        }
-        refreshBgRow()
-        val cycleBg = { delta: Int ->
-            val curIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
-            val nextIdx = ((curIdx + delta) % bgOptions.size + bgOptions.size) % bgOptions.size
-            prefs.bgMode = bgOptions[nextIdx].first
-            refreshBgRow()
-            applyBackground()
-        }
-        bgRow.root.setOnClickListener { cycleBg(1) }
-        bgRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    cycleBg(-1)
-                    return@setOnKeyListener true
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    cycleBg(1)
-                    return@setOnKeyListener true
-                }
+        addGroupChoiceRow(
+            card = bgCard,
+            key = "bg_mode_cycle",
+            title = "Fond d’écran",
+            subtitle = "Choisissez l’arrière-plan de l’écran d’accueil",
+            valueProvider = {
+                val curIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
+                bgOptions[curIdx].second
+            },
+            onStep = { delta ->
+                val curIdx = bgOptions.indexOfFirst { it.first == prefs.bgMode }.coerceAtLeast(0)
+                val nextIdx = ((curIdx + delta) % bgOptions.size + bgOptions.size) % bgOptions.size
+                prefs.bgMode = bgOptions[nextIdx].first
+                applyBackground()
             }
-            false
-        }
-        bindRowFocus(bgRow, "bg_mode_cycle", isAction = false)
-        list.addView(bgRow.root)
+        )
 
-        if (photoCount > 0) {
-            val intervalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            intervalRow.rowLabel.text = "Durée par image"
-            intervalRow.rowArrowLeft.visibility = View.VISIBLE
-            intervalRow.rowValue.visibility = View.VISIBLE
-            intervalRow.rowArrowRight.visibility = View.VISIBLE
-            val refreshIntervalRow = {
-                val cur = prefs.slideshowIntervalSec
-                intervalRow.rowValue.text = SlideshowMath.formatInterval(cur)
-                val (canLeft, canRight) = SlideshowMath.arrowBounds(SlideshowMath.INTERVALS_SEC, cur)
-                updateBoundedArrows(intervalRow, canLeft, canRight)
+        if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            addGroupActionRow(
+                card = bgCard,
+                key = "pure_wallpaper",
+                title = "Mode fond pur",
+                subtitle = "Affiche uniquement le fond d’écran (flèche ▼ sur l’accueil)",
+                valueText = if (photoCount > 0) "Diaporama ›" else "Lancer ›"
+            ) {
+                clearSettingsBackdropBlur()
+                setScreen(Screen.HOME)
+                b.root.post { oledProtection.enterManualPureMode() }
             }
-            refreshIntervalRow()
-            val adjustInterval = { delta: Int, wrap: Boolean ->
-                val next = SlideshowMath.stepInterval(prefs.slideshowIntervalSec, delta, wrap)
-                if (next != prefs.slideshowIntervalSec) {
-                    prefs.slideshowIntervalSec = next
-                    slideshowController.onIntervalChanged()
-                }
-                refreshIntervalRow()
+        }
+
+        addGroupChoiceRow(
+            card = bgCard,
+            key = "readability_veil",
+            title = "Voile de lisibilité",
+            subtitle = "Assombrit légèrement le fond sous l’heure et les rangées",
+            valueProvider = { ReadabilityVeilPolicy.label(prefs.readabilityVeilMode) },
+            onStep = { delta ->
+                prefs.readabilityVeilMode = ReadabilityVeilPolicy.cycle(prefs.readabilityVeilMode, delta)
+                applyBackground()
             }
-            intervalRow.root.setOnClickListener { adjustInterval(1, true) }
-            intervalRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        adjustInterval(-1, false)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        adjustInterval(1, false)
-                        return@setOnKeyListener true
+        )
+
+        addSettingsGroupLabel(list, "Effets visuels")
+        val fxCard = createSettingsGroupCard(list)
+
+        var effectRowRef: ItemSettingsGroupRowBinding? = null
+        var perfRowRef: ItemSettingsGroupRowBinding? = null
+
+        bindGroupToggleRow(
+            card = fxCard,
+            key = "snow_enabled_toggle",
+            title = "Flocons",
+            subtitle = "Active les particules de neige sur l’écran d’accueil",
+            checkedProvider = {
+                prefs.seasonalEffectsEnabled && prefs.seasonalEffectMode != LauncherPrefs.EFFECT_MODE_OFF
+            },
+            onToggle = {
+                val currentlyOn = prefs.seasonalEffectsEnabled &&
+                    prefs.seasonalEffectMode != LauncherPrefs.EFFECT_MODE_OFF
+                if (currentlyOn) {
+                    prefs.seasonalEffectsEnabled = false
+                } else {
+                    if (prefs.seasonalEffectMode == LauncherPrefs.EFFECT_MODE_OFF) {
+                        prefs.seasonalEffectMode = LauncherPrefs.EFFECT_MODE_WINTER
+                    }
+                    prefs.seasonalEffectsEnabled = true
+                    if (prefs.performanceMode) {
+                        prefs.performanceMode = false
+                        UiMotion.reducedMotion = false
+                        oledProtection.setPerformanceMode(false)
+                        perfRowRef?.let { updateGroupToggleInPlace(it, false, animate = true) }
                     }
                 }
-                false
+                applySeasonalOverlay()
+                effectRowRef?.rowValue?.text = SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
             }
-            bindRowFocus(intervalRow, "slideshow_interval", isAction = false)
-            list.addView(intervalRow.root)
+        )
 
-            val shuffleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            shuffleRow.rowLabel.text = "Diaporama aléatoire"
-            shuffleRow.rowSub.visibility = View.VISIBLE
-            shuffleRow.rowSub.text = "Mélange les photos par cycle sans répétition immédiate"
-            val toggleShuffle = {
-                prefs.slideshowShuffle = !prefs.slideshowShuffle
-                updateSquishyToggleInPlace(shuffleRow, prefs.slideshowShuffle, animate = true)
-                slideshowController.onShuffleChanged()
+        effectRowRef = addGroupChoiceRow(
+            card = fxCard,
+            key = "seasonal_effect_mode",
+            title = "Saison & météo en direct",
+            subtitle = "Hiver, Printemps, Été, Automne ou selon la météo",
+            valueProvider = { SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode) },
+            onStep = { delta ->
+                val next = SeasonalCatalog.cycleEffectMode(prefs.seasonalEffectMode, delta)
+                prefs.seasonalEffectMode = next
+                if (next != LauncherPrefs.EFFECT_MODE_OFF && prefs.performanceMode) {
+                    prefs.performanceMode = false
+                    UiMotion.reducedMotion = false
+                    oledProtection.setPerformanceMode(false)
+                    perfRowRef?.let { updateGroupToggleInPlace(it, false, animate = true) }
+                }
+                applySeasonalOverlay()
+                ambientMusic.refreshFromPrefs(userInitiated = false)
             }
-            bindSquishyToggleRow(shuffleRow, "slideshow_shuffle_toggle", { prefs.slideshowShuffle }, toggleShuffle)
-            list.addView(shuffleRow.root)
-        }
+        )
 
-        val denoiseRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        denoiseRow.rowLabel.text = "Réduction du bruit photo (4K)"
-        denoiseRow.rowSub.visibility = View.VISIBLE
-        denoiseRow.rowSub.text = "Débruitage YCbCr + bilatéral & seuil netteté à l’import"
-        denoiseRow.rowArrowLeft.visibility = View.VISIBLE
-        denoiseRow.rowValue.visibility = View.VISIBLE
-        denoiseRow.rowArrowRight.visibility = View.VISIBLE
-        val refreshDenoiseRow = {
-            denoiseRow.rowValue.text = Upscaler4K.DenoiseLevel.fromKey(prefs.photoDenoiseLevel).label
+        bindGroupToggleRow(
+            card = fxCard,
+            key = "seasonal_decor",
+            title = "Guirlande d’hiver",
+            subtitle = "Éclairage discret en haut de l’écran en mode Hiver",
+            checkedProvider = { prefs.isGarlandEnabled },
+            onToggle = {
+                prefs.seasonalDecorMode = if (prefs.isGarlandEnabled) {
+                    LauncherPrefs.DECOR_OFF
+                } else {
+                    LauncherPrefs.DECOR_GARLAND
+                }
+                applySeasonalOverlay()
+            }
+        )
+
+        val currentPureSnow = {
+            val score = DevicePerfProbe.evaluateNow(this, prefs).score
+            prefs.resolveSnowOnlyOnPureBg(score)
         }
-        refreshDenoiseRow()
-        val cycleDenoise = { delta: Int ->
-            val next = Upscaler4K.DenoiseLevel.cycle(prefs.photoDenoiseLevel, delta)
-            prefs.photoDenoiseLevel = next.key
-            refreshDenoiseRow()
-        }
-        denoiseRow.root.setOnClickListener { cycleDenoise(1) }
-        denoiseRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    cycleDenoise(-1)
-                    return@setOnKeyListener true
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    cycleDenoise(1)
-                    return@setOnKeyListener true
+        bindGroupToggleRow(
+            card = fxCard,
+            key = "seasonal_pure_bg_only",
+            title = "Flocons fond pur uniquement",
+            subtitle = "Masque les flocons quand les tuiles sont affichées",
+            checkedProvider = currentPureSnow,
+            onToggle = {
+                val next = !currentPureSnow()
+                prefs.snowOnlyOnPureBgPref = if (next) 1 else 0
+                applySeasonalOverlay()
+            }
+        )
+
+        perfRowRef = bindGroupToggleRow(
+            card = fxCard,
+            key = "performance_mode_toggle",
+            title = "Mode Performance",
+            subtitle = "Désactive les effets visuels pour maximiser la fluidité",
+            checkedProvider = { prefs.performanceMode },
+            onToggle = {
+                prefs.performanceMode = !prefs.performanceMode
+                UiMotion.reducedMotion = prefs.performanceMode
+                oledProtection.setPerformanceMode(prefs.performanceMode)
+                applySeasonalOverlay()
+                val nextStyle = resolveCurrentSettingsStyle()
+                if (nextStyle != currentSettingsStyle) {
+                    applySettingsVisualStyle(nextStyle)
+                    applySettingsBackdropBlurIfNeeded()
+                    refreshSidebarSelectionVisuals()
+                    rebuildSettingsRightColumn("performance_mode_toggle")
                 }
             }
-            false
-        }
-        bindRowFocus(denoiseRow, "photo_denoise_level", isAction = false)
-        list.addView(denoiseRow.root)
+        )
 
-        val importRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        importRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-        importRow.rowPreview.visibility = View.VISIBLE
-        importRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
-        importRow.rowPreview.setBackgroundColor(0x40818CF8)
-        val p = (3 * density).toInt()
-        importRow.rowPreview.setPadding(p, p, p, p)
-        importRow.rowPreview.setImageResource(R.drawable.ic_phone_upload)
-        importRow.rowLabel.text = "Importer / Configurer (téléphone)"
-        importRow.rowSub.visibility = View.VISIBLE
-        importRow.rowSub.text = if (photoCount > 0) {
-            "$photoCount photo(s) · Musiques & météo via QR Wi-Fi local"
-        } else {
-            "Photos diaporama, musiques & météo via QR Wi-Fi local"
+        if (FlavorConfig.ENABLE_OLED_FEATURES) {
+            addSettingsGroupLabel(list, "Protection OLED")
+            val oledCard = createSettingsGroupCard(list)
+            var delayRowRef: ItemSettingsGroupRowBinding? = null
+
+            bindGroupToggleRow(
+                card = oledCard,
+                key = "oled_protection_toggle",
+                title = "Pixel Shift OLED",
+                subtitle = "Décale légèrement l’affichage pour protéger l’écran",
+                checkedProvider = { prefs.oledProtectionEnabled },
+                onToggle = {
+                    prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
+                    oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
+                    delayRowRef?.root?.visibility = if (prefs.oledProtectionEnabled) View.VISIBLE else View.GONE
+                }
+            )
+
+            delayRowRef = addGroupChoiceRow(
+                card = oledCard,
+                key = "oled_pure_delay",
+                title = "Délai veille OLED",
+                subtitle = "Temps d’inactivité avant de masquer les tuiles",
+                valueProvider = { OledProtectionMath.formatDelay(prefs.oledPureDelaySec) },
+                onStep = { delta ->
+                    val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap = true)
+                    prefs.oledPureDelaySec = next
+                    oledProtection.setAutoPureDelaySeconds(next)
+                }
+            )
+            delayRowRef.root.visibility = if (prefs.oledProtectionEnabled) View.VISIBLE else View.GONE
         }
-        bindRowFocus(importRow, "import", isAction = true)
-        importRow.root.setOnClickListener {
+    }
+
+    // ---------- 2. Diaporama & Photos ----------
+
+    private fun rebuildCategorySlideshow(focusKey: String?) {
+        setSettingsHeader(
+            title = SettingsCategory.SLIDESHOW.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES),
+            subtitle = "Ordre de lecture, qualité d’image et envoi depuis le téléphone"
+        )
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+        val photoCount = slideshowController.currentPhotoCount()
+
+        addSettingsGroupLabel(list, "Lecture du diaporama")
+        val playCard = createSettingsGroupCard(list)
+
+        bindGroupToggleRow(
+            card = playCard,
+            key = "slideshow_shuffle_toggle",
+            title = "Diaporama aléatoire",
+            subtitle = "Mélange les photos sans répétition immédiate",
+            checkedProvider = { prefs.slideshowShuffle },
+            onToggle = {
+                prefs.slideshowShuffle = !prefs.slideshowShuffle
+                slideshowController.onShuffleChanged()
+            }
+        )
+
+        addGroupChoiceRow(
+            card = playCard,
+            key = "slideshow_interval",
+            title = "Intervalle",
+            subtitle = "Durée d’affichage de chaque photo",
+            valueProvider = { SlideshowMath.formatInterval(prefs.slideshowIntervalSec) },
+            onStep = { delta ->
+                val next = SlideshowMath.stepInterval(prefs.slideshowIntervalSec, delta, wrap = true)
+                prefs.slideshowIntervalSec = next
+                slideshowController.onIntervalChanged()
+            }
+        )
+
+        addSettingsGroupLabel(list, "Qualité d’image")
+        val qualityCard = createSettingsGroupCard(list)
+
+        addGroupChoiceRow(
+            card = qualityCard,
+            key = "photo_denoise_level",
+            title = "Niveau de débruitage photo",
+            subtitle = "Réduit le grain des photos numériques à l’import",
+            valueProvider = { Upscaler4K.DenoiseLevel.fromKey(prefs.photoDenoiseLevel).label },
+            onStep = { delta ->
+                val next = Upscaler4K.DenoiseLevel.cycle(prefs.photoDenoiseLevel, delta)
+                prefs.photoDenoiseLevel = next.key
+            }
+        )
+
+        addSettingsGroupLabel(list, "Téléphone & Galerie")
+        val portalCard = createSettingsGroupCard(list)
+
+        addGroupActionRow(
+            card = portalCard,
+            key = "import",
+            title = "Portail QR téléphone",
+            subtitle = if (photoCount > 0) {
+                "$photoCount photo(s) enregistrée(s) · envoyer photos et musiques"
+            } else {
+                "Envoyez des photos et musiques depuis votre téléphone"
+            },
+            valueText = "Ouvrir ›"
+        ) {
             openImportModal(
-                anchor = importRow.root,
-                returnSubmenu = SettingsSubmenu.APPEARANCE,
+                anchor = b.settingsView.settingsPanel,
+                returnCategory = SettingsCategory.SLIDESHOW,
+                returnSubpage = SettingsSubpage.NONE,
                 returnFocusKey = "import"
             )
         }
-        list.addView(importRow.root)
 
         if (photoCount > 0) {
-            val clearPhotosRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            clearPhotosRow.rowLabel.text = "Effacer la galerie photo"
-            clearPhotosRow.rowValue.visibility = View.VISIBLE
-            clearPhotosRow.rowValue.text = "$photoCount photo(s)"
-            clearPhotosRow.root.setOnClickListener {
+            addGroupActionRow(
+                card = portalCard,
+                key = "slideshow_clear",
+                title = "Effacer la galerie photo",
+                subtitle = "Supprime les photos importées de la TV",
+                valueText = "$photoCount photo(s)"
+            ) {
                 prefs.clearSlideshowPhotos(this)
                 if (prefs.bgMode == LauncherPrefs.BG_PHOTO) {
                     prefs.bgMode = LauncherPrefs.BG_AURORA
                 }
                 applyBackground()
                 showToast("Galerie photo effacée")
-                rebuildSettingsAppearanceList("import")
+                rebuildSettingsRightColumn("import")
             }
-            bindRowFocus(clearPhotosRow, "slideshow_clear", isAction = false)
-            list.addView(clearPhotosRow.root)
+        }
+    }
+
+    // ---------- 3. Sources & Tuiles ----------
+
+    private fun rebuildCategorySources(focusKey: String?) {
+        setSettingsHeader(
+            title = SettingsCategory.SOURCES.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES),
+            subtitle = "Entrées HDMI, barre de son, applications favorites et météo"
+        )
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+
+        addSettingsGroupLabel(list, "Entrées HDMI")
+        val hdmiCard = createSettingsGroupCard(list)
+
+        addGroupActionRow(
+            card = hdmiCard,
+            key = "hdmi_overrides_menu",
+            title = "Sources HDMI-CEC & noms",
+            subtitle = "Renomme automatiquement vos appareils HDMI",
+            valueText = "Configurer ›"
+        ) {
+            openSettingsSubpage(SettingsSubpage.HDMI_OVERRIDES, "hdmi_overrides_menu", "hdmi_override_back")
         }
 
-        addSettingsHeader(list, "Effets & Performance")
+        bindGroupToggleRow(
+            card = hdmiCard,
+            key = "show_soundbar_toggle",
+            title = "Afficher la barre de son",
+            subtitle = "Affiche ou masque la tuile audio sur la rangée HDMI",
+            checkedProvider = { prefs.showSoundbarTile },
+            onToggle = {
+                prefs.showSoundbarTile = !prefs.showSoundbarTile
+                renderConsoles()
+            }
+        )
 
-        val perfRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        val effectModeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        addSettingsGroupLabel(list, "Tuiles & Accueil")
+        val tilesCard = createSettingsGroupCard(list)
+        val displayedCount = currentDisplayedHomeApps().size
 
-        val refreshEffectModeSub = {
-            effectModeRow.rowSub.text = if (prefs.performanceMode) {
-                "En pause (Mode Performance actif)"
+        addGroupActionRow(
+            card = tilesCard,
+            key = "home_apps_menu",
+            title = "Ordre et visibilité des tuiles",
+            subtitle = "Choisissez et réorganisez vos applications favorites",
+            valueText = "$displayedCount applis ›"
+        ) {
+            openSettingsSubpage(SettingsSubpage.HOME_APPS, "home_apps_menu", "home_apps_back")
+        }
+
+        bindGroupToggleRow(
+            card = tilesCard,
+            key = "weather_widget_toggle",
+            title = "Widget météo sur l’accueil",
+            subtitle = "Affiche la température actuelle en haut à droite",
+            checkedProvider = { prefs.showWeatherWidget },
+            onToggle = {
+                prefs.showWeatherWidget = !prefs.showWeatherWidget
+                renderWeather(lastWeatherReading)
+                if (prefs.showWeatherWidget) refreshWeatherAsync(force = false)
+            }
+        )
+
+        val curWeatherPreset = WeatherCities.resolveFromPrefs(prefs)
+        addGroupActionRow(
+            card = tilesCard,
+            key = "weather_city",
+            title = "Ville météo",
+            subtitle = "Choisir la ville affichée sur l’écran d’accueil",
+            valueText = "${curWeatherPreset.label} ›"
+        ) {
+            weatherSearchQuery = ""
+            weatherSearchResults = emptyList()
+            weatherSearchError = false
+            weatherSearchInProgress = false
+            openSettingsSubpage(SettingsSubpage.WEATHER_SEARCH, "weather_city", "weather_search_input")
+        }
+    }
+
+    // ---------- 4. Audio & Ambiance ----------
+
+    private fun rebuildCategoryAudio(focusKey: String?) {
+        setSettingsHeader(
+            title = SettingsCategory.AUDIO.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES),
+            subtitle = "Musique d’ambiance locale et contrôle Spotify TV"
+        )
+        val list = b.settingsView.settingsList
+        list.removeAllViews()
+
+        val activeMusicSeason = ambientMusic.activeSeason()
+        val playlistTracks = ambientMusic.availableTracks(activeMusicSeason)
+
+        addSettingsGroupLabel(list, "Musique d’ambiance locale")
+        val localCard = createSettingsGroupCard(list)
+
+        val musicToggleRow = bindGroupToggleRow(
+            card = localCard,
+            key = "ambient_music_toggle",
+            title = "Musique d’ambiance locale",
+            subtitle = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
+                "En pause tant que la source Spotify est sélectionnée"
             } else {
-                "4 saisons (Hiver, Printemps, Été, Automne) ou Météo live"
+                "Musique douce jouée uniquement sur l’écran d’accueil"
+            },
+            checkedProvider = { prefs.ambientMusicEnabled },
+            onToggle = {
+                prefs.ambientMusicEnabled = !prefs.ambientMusicEnabled
+                ambientMusic.refreshFromPrefs(userInitiated = true)
             }
-        }
+        )
 
-        perfRow.rowLabel.text = "Mode Performance (sans effets)"
-        perfRow.rowSub.visibility = View.VISIBLE
-        perfRow.rowSub.text = "Coupe effets saisonniers, météo live et animations lourdes"
-        val togglePerf = {
-            prefs.performanceMode = !prefs.performanceMode
-            UiMotion.reducedMotion = prefs.performanceMode
-            oledProtection.setPerformanceMode(prefs.performanceMode)
-            applySeasonalOverlay()
-            updateSquishyToggleInPlace(perfRow, prefs.performanceMode, animate = true)
-            refreshEffectModeSub()
-        }
-        bindSquishyToggleRow(perfRow, "performance_mode_toggle", { prefs.performanceMode }, togglePerf)
-        list.addView(perfRow.root)
-
-        var autoSeasonalRowRef: ItemSettingsRowBinding? = null
-        var trackRowRef: ItemSettingsRowBinding? = null
-        var customAudioRowRef: ItemSettingsRowBinding? = null
-
-        effectModeRow.rowLabel.text = "Effets saisonniers & météo"
-        effectModeRow.rowSub.visibility = View.VISIBLE
-        refreshEffectModeSub()
-        effectModeRow.rowArrowLeft.visibility = View.VISIBLE
-        effectModeRow.rowValue.visibility = View.VISIBLE
-        effectModeRow.rowArrowRight.visibility = View.VISIBLE
-        effectModeRow.rowValue.text = SeasonalCatalog.effectModeLabel(prefs.seasonalEffectMode)
-        val cycleEffect = { delta: Int ->
-            val next = SeasonalCatalog.cycleEffectMode(prefs.seasonalEffectMode, delta)
-            prefs.seasonalEffectMode = next
-            if (next != LauncherPrefs.EFFECT_MODE_OFF && prefs.performanceMode) {
-                prefs.performanceMode = false
-                UiMotion.reducedMotion = false
-                oledProtection.setPerformanceMode(false)
-                updateSquishyToggleInPlace(perfRow, false, animate = true)
+        addGroupChoiceRow(
+            card = localCard,
+            key = "ambient_music_volume",
+            title = "Volume local dédié",
+            subtitle = "Volume de la musique de fond du launcher",
+            valueProvider = {
+                val cur = prefs.ambientMusicVolumePercent
+                if (cur == 0) "0 % (Muet)" else "$cur %"
+            },
+            onStep = { delta ->
+                val next = AmbientMusicMath.stepVolume(prefs.ambientMusicVolumePercent, delta, wrap = true)
+                if (next != prefs.ambientMusicVolumePercent) {
+                    prefs.ambientMusicVolumePercent = next
+                    ambientMusic.applyVolumeNow()
+                    ambientMusic.refreshFromPrefs(userInitiated = true)
+                }
             }
-            effectModeRow.rowValue.text = SeasonalCatalog.effectModeLabel(next)
-            refreshEffectModeSub()
-            applySeasonalOverlay()
-            ambientMusic.refreshFromPrefs(userInitiated = false)
-            val season = ambientMusic.activeSeason()
-            val tracks = ambientMusic.availableTracks(season)
-            autoSeasonalRowRef?.rowSub?.text = if (prefs.ambientMusicAutoSeasonal) {
-                "Saison active : ${SeasonalCatalog.label(season)} (${tracks.size} piste(s))"
+        )
+
+        addSettingsGroupLabel(list, "Playlist & Lecture")
+        val playlistCard = createSettingsGroupCard(list)
+
+        var trackRowRef: ItemSettingsGroupRowBinding? = null
+        var autoSeasonalRowRef: ItemSettingsGroupRowBinding? = null
+        var customAudioRowRef: ItemSettingsGroupRowBinding? = null
+
+        val seasonSub = {
+            val s = ambientMusic.activeSeason()
+            val tracks = ambientMusic.availableTracks(s)
+            if (prefs.ambientMusicAutoSeasonal) {
+                "Saison active : ${SeasonalCatalog.label(s)} (${tracks.size} piste(s))"
             } else {
                 "Toutes saisons (${tracks.size} piste(s))"
             }
-            trackRowRef?.rowValue?.text = ambientMusic.currentTrack(season)?.title ?: "—"
-            val customCnt = tracks.count { it.isCustom }
-            customAudioRowRef?.rowSub?.text = if (customCnt > 0) {
-                "$customCnt piste(s) perso ajoutée(s)"
-            } else {
-                "Importer des .mp3 / .ogg depuis le stockage TV"
-            }
         }
-        effectModeRow.root.setOnClickListener { cycleEffect(1) }
-        effectModeRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    cycleEffect(-1)
-                    return@setOnKeyListener true
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    cycleEffect(1)
-                    return@setOnKeyListener true
+
+        autoSeasonalRowRef = bindGroupToggleRow(
+            card = playlistCard,
+            key = "ambient_music_auto_seasonal",
+            title = "Playlist saisonnière",
+            subtitle = seasonSub(),
+            checkedProvider = { prefs.ambientMusicAutoSeasonal },
+            onToggle = {
+                val hadTracks = playlistTracks.isNotEmpty()
+                prefs.ambientMusicAutoSeasonal = !prefs.ambientMusicAutoSeasonal
+                ambientMusic.refreshFromPrefs(userInitiated = true)
+                val s = ambientMusic.activeSeason()
+                val newTracks = ambientMusic.availableTracks(s)
+                if (hadTracks == newTracks.isNotEmpty()) {
+                    autoSeasonalRowRef?.rowSub?.text = seasonSub()
+                    trackRowRef?.rowValue?.text = ambientMusic.currentTrack(s)?.title ?: "—"
+                    val customCnt = newTracks.count { it.isCustom }
+                    customAudioRowRef?.rowSub?.text = if (customCnt > 0) {
+                        "$customCnt piste(s) ajoutée(s)"
+                    } else {
+                        "Importer des fichiers audio depuis la TV"
+                    }
+                } else {
+                    rebuildSettingsRightColumn("ambient_music_auto_seasonal")
                 }
             }
-            false
-        }
-        bindRowFocus(effectModeRow, "seasonal_effect_mode", isAction = false)
-        list.addView(effectModeRow.root)
+        )
 
-        val decorRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        decorRow.rowLabel.text = "Guirlande de Noël"
-        decorRow.rowSub.visibility = View.VISIBLE
-        decorRow.rowSub.text = "Lumière blanche/argentée sobre en mode Hiver"
-        val toggleDecor = {
-            prefs.seasonalDecorMode = if (prefs.isGarlandEnabled) {
-                LauncherPrefs.DECOR_OFF
+        if (playlistTracks.isNotEmpty()) {
+            addGroupChoiceRow(
+                card = playlistCard,
+                key = "ambient_music_mode",
+                title = "Mode de lecture",
+                subtitle = "Enchaînement, aléatoire ou boucle sur la piste",
+                valueProvider = { AmbientMusicMath.modeLabel(prefs.ambientMusicMode) },
+                onStep = { delta ->
+                    val nextMode = AmbientMusicMath.cycleMode(prefs.ambientMusicMode, delta)
+                    prefs.ambientMusicMode = nextMode
+                    ambientMusic.refreshFromPrefs(userInitiated = true)
+                }
+            )
+
+            trackRowRef = addGroupChoiceRow(
+                card = playlistCard,
+                key = "ambient_music_track",
+                title = "Piste active",
+                subtitle = "Appuyez sur OK pour changer de morceau",
+                valueProvider = { ambientMusic.currentTrack(ambientMusic.activeSeason())?.title ?: "—" },
+                onStep = { delta ->
+                    val wasEnabled = prefs.ambientMusicEnabled
+                    prefs.ambientMusicEnabled = true
+                    ambientMusic.selectTrackByDelta(delta)
+                    if (!wasEnabled) {
+                        updateGroupToggleInPlace(musicToggleRow, true, animate = true)
+                    }
+                }
+            )
+        }
+
+        val customTracksCount = playlistTracks.count { it.isCustom }
+        customAudioRowRef = addGroupActionRow(
+            card = playlistCard,
+            key = "ambient_music_custom",
+            title = "Gérer la playlist & fichiers TV",
+            subtitle = if (customTracksCount > 0) {
+                "$customTracksCount piste(s) ajoutée(s)"
             } else {
-                LauncherPrefs.DECOR_GARLAND
+                "Importer des fichiers audio depuis la TV"
+            },
+            valueText = "Ouvrir ›"
+        ) {
+            onChooseCustomAudioClicked()
+        }
+
+        addSettingsGroupLabel(list, "Spotify TV (Optionnel)")
+        val spotifyCard = createSettingsGroupCard(list)
+
+        addGroupChoiceRow(
+            card = spotifyCard,
+            key = "ambient_audio_source",
+            title = "Source audio",
+            subtitle = "Musiques locales ou mini-contrôleur Spotify",
+            valueProvider = {
+                if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) "Spotify" else "Musiques locales"
+            },
+            onStep = {
+                prefs.audioSource = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
+                    LauncherPrefs.AUDIO_SOURCE_LOCAL
+                } else {
+                    LauncherPrefs.AUDIO_SOURCE_SPOTIFY
+                }
+                syncAudioConflictAndSpotifyUi()
+                rebuildSettingsRightColumn("ambient_audio_source")
             }
-            updateSquishyToggleInPlace(decorRow, prefs.isGarlandEnabled, animate = true)
-            applySeasonalOverlay()
-        }
-        bindSquishyToggleRow(decorRow, "seasonal_decor", { prefs.isGarlandEnabled }, toggleDecor)
-        list.addView(decorRow.root)
-
-        val pureSnowRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        pureSnowRow.rowLabel.text = "Flocons sur fond pur uniquement"
-        pureSnowRow.rowSub.visibility = View.VISIBLE
-        pureSnowRow.rowSub.text = "Masque la neige sur les tuiles pour éviter l’overdraw (auto si GPU ≤ 4/9)"
-        val currentPureSnow = {
-            val score = DevicePerfProbe.evaluateNow(this, prefs).score
-            prefs.resolveSnowOnlyOnPureBg(score)
-        }
-        val togglePureSnow = {
-            val next = !currentPureSnow()
-            prefs.snowOnlyOnPureBgPref = if (next) 1 else 0
-            updateSquishyToggleInPlace(pureSnowRow, next, animate = true)
-            applySeasonalOverlay()
-        }
-        bindSquishyToggleRow(pureSnowRow, "seasonal_pure_bg_only", currentPureSnow, togglePureSnow)
-        list.addView(pureSnowRow.root)
-
-        addSettingsHeader(list, "Musique d’ambiance")
-
-        val audioSourceRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        audioSourceRow.rowLabel.text = "Source audio"
-        audioSourceRow.rowSub.visibility = View.VISIBLE
-        audioSourceRow.rowSub.text = "Musiques locales (défaut) ou mini-contrôleur Spotify"
-        audioSourceRow.rowArrowLeft.visibility = View.VISIBLE
-        audioSourceRow.rowValue.visibility = View.VISIBLE
-        audioSourceRow.rowArrowRight.visibility = View.VISIBLE
-        audioSourceRow.rowValue.text = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
-            "Spotify"
-        } else {
-            "Musiques locales"
-        }
-        val toggleAudioSource = {
-            prefs.audioSource = if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
-                LauncherPrefs.AUDIO_SOURCE_LOCAL
-            } else {
-                LauncherPrefs.AUDIO_SOURCE_SPOTIFY
-            }
-            syncAudioConflictAndSpotifyUi()
-            rebuildSettingsAppearanceList("ambient_audio_source")
-        }
-        audioSourceRow.root.setOnClickListener { toggleAudioSource() }
-        audioSourceRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-            ) {
-                toggleAudioSource()
-                return@setOnKeyListener true
-            }
-            false
-        }
-        bindRowFocus(audioSourceRow, "ambient_audio_source", isAction = false)
-        list.addView(audioSourceRow.root)
-
-        val spotifyAccountRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        spotifyAccountRow.rowPreview.visibility = View.VISIBLE
-        spotifyAccountRow.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
-        val spPad = (3 * density).toInt()
-        spotifyAccountRow.rowPreview.setPadding(spPad, spPad, spPad, spPad)
-        spotifyAccountRow.rowPreview.setBackgroundColor(0x331ED760)
-        spotifyAccountRow.rowPreview.setImageResource(R.drawable.ic_brand_spotify)
-        spotifyAccountRow.rowSub.visibility = View.VISIBLE
-        spotifyAccountRow.rowValue.visibility = View.VISIBLE
+        )
 
         if (spotifyController.isCloudOAuthMode) {
             val spotifyConnected = spotifyController.isConnected
-            spotifyAccountRow.rowLabel.text = if (spotifyConnected) "Spotify Cloud connecté" else "Connecter Spotify Cloud"
-            spotifyAccountRow.rowSub.text = if (spotifyConnected) {
-                "Mode OAuth avancé · OK pour déconnecter"
-            } else {
-                "Mode OAuth avancé via QR code téléphone"
-            }
-            spotifyAccountRow.rowValue.text = if (spotifyConnected) "Déconnecter" else "QR ▶"
-            spotifyAccountRow.root.setOnClickListener {
+            addGroupActionRow(
+                card = spotifyCard,
+                key = "spotify_account",
+                title = if (spotifyConnected) "Compte Spotify connecté" else "Connecter Spotify",
+                subtitle = if (spotifyConnected) "OK pour déconnecter" else "Connexion rapide via QR code téléphone",
+                valueText = if (spotifyConnected) "Déconnecter" else "QR ›"
+            ) {
                 if (spotifyController.isConnected) {
                     spotifyController.disconnect()
                     showToast("Spotify déconnecté")
-                    rebuildSettingsAppearanceList("spotify_account")
+                    rebuildSettingsRightColumn("spotify_account")
                 } else {
                     openImportModal(
-                        anchor = spotifyAccountRow.root,
-                        returnScreen = Screen.SETTINGS,
-                        returnSubmenu = SettingsSubmenu.APPEARANCE,
+                        anchor = b.settingsView.settingsPanel,
+                        returnCategory = SettingsCategory.AUDIO,
+                        returnSubpage = SettingsSubpage.NONE,
                         returnFocusKey = "spotify_account",
                         initialTab = "spotify"
                     )
                 }
             }
-            bindRowFocus(spotifyAccountRow, "spotify_account", isAction = !spotifyConnected)
         } else {
             val spotifyInstalled = spotifyController.isSpotifyTvInstalled
             val notifGranted = spotifyController.isNotificationAccessGranted
             when {
-                !spotifyInstalled -> {
-                    spotifyAccountRow.rowLabel.text = "Installer Spotify TV"
-                    spotifyAccountRow.rowSub.text = "Requis pour contrôler Spotify localement sans compte OAuth"
-                    spotifyAccountRow.rowValue.text = "Play Store ▶"
-                    spotifyAccountRow.root.setOnClickListener {
-                        if (!spotifyController.openSpotifyPlayStore()) {
-                            showToast("Play Store indisponible — installe Spotify TV")
-                        }
-                    }
-                    bindRowFocus(spotifyAccountRow, "spotify_account", isAction = true)
-                }
-                !notifGranted -> {
-                    spotifyAccountRow.rowLabel.text = "Accès notifications Spotify"
-                    spotifyAccountRow.rowSub.text = "Autorise la lecture du titre et des commandes MediaSession"
-                    spotifyAccountRow.rowValue.text = "Autoriser ▶"
-                    spotifyAccountRow.root.setOnClickListener {
-                        if (!spotifyController.openNotificationAccessSettings()) {
-                            showToast("Menu masqué sur cette TV — active via ADB (allow_listener)")
-                        }
-                    }
-                    bindRowFocus(spotifyAccountRow, "spotify_account", isAction = true)
-                }
-                else -> {
-                    spotifyAccountRow.rowLabel.text = "Spotify TV prêt"
-                    spotifyAccountRow.rowSub.text = "Contrôle local actif (MediaSession) · OK pour ouvrir Spotify TV"
-                    spotifyAccountRow.rowValue.text = "Actif ✓"
-                    spotifyAccountRow.root.setOnClickListener {
-                        ambientMusic.setSuppressedBySpotify(true)
-                        if (!spotifyController.launchSpotifyTvApp()) {
-                            spotifyController.openSpotifyPlayStore()
-                        }
-                    }
-                    bindRowFocus(spotifyAccountRow, "spotify_account", isAction = false)
-                }
-            }
-        }
-        list.addView(spotifyAccountRow.root)
-
-        val activeMusicSeason = ambientMusic.activeSeason()
-        val playlistTracks = ambientMusic.availableTracks(activeMusicSeason)
-
-        val musicToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        musicToggleRow.rowLabel.text = "Musique d’ambiance locale"
-        if (prefs.audioSource == LauncherPrefs.AUDIO_SOURCE_SPOTIFY) {
-            musicToggleRow.rowSub.visibility = View.VISIBLE
-            musicToggleRow.rowSub.text = "En pause tant que la source Spotify est sélectionnée"
-        }
-        val toggleMusic = {
-            prefs.ambientMusicEnabled = !prefs.ambientMusicEnabled
-            updateSquishyToggleInPlace(musicToggleRow, prefs.ambientMusicEnabled, animate = true)
-            ambientMusic.refreshFromPrefs(userInitiated = true)
-        }
-        bindSquishyToggleRow(musicToggleRow, "ambient_music_toggle", { prefs.ambientMusicEnabled }, toggleMusic)
-        list.addView(musicToggleRow.root)
-
-        val autoSeasonalRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        autoSeasonalRowRef = autoSeasonalRow
-        autoSeasonalRow.rowLabel.text = "Playlist automatique selon la saison"
-        autoSeasonalRow.rowSub.visibility = View.VISIBLE
-        val refreshAutoSeasonalSub = {
-            val s = ambientMusic.activeSeason()
-            val tracks = ambientMusic.availableTracks(s)
-            autoSeasonalRow.rowSub.text = if (prefs.ambientMusicAutoSeasonal) {
-                "Saison active : ${SeasonalCatalog.label(s)} (${tracks.size} piste(s))"
-            } else {
-                "Toutes saisons (${tracks.size} piste(s))"
-            }
-            tracks
-        }
-        refreshAutoSeasonalSub()
-        val toggleAutoSeasonal = {
-            val hadTracks = playlistTracks.isNotEmpty()
-            prefs.ambientMusicAutoSeasonal = !prefs.ambientMusicAutoSeasonal
-            ambientMusic.refreshFromPrefs(userInitiated = true)
-            val newTracks = refreshAutoSeasonalSub()
-            if (hadTracks == newTracks.isNotEmpty()) {
-                updateSquishyToggleInPlace(autoSeasonalRow, prefs.ambientMusicAutoSeasonal, animate = true)
-                trackRowRef?.rowValue?.text = ambientMusic.currentTrack(ambientMusic.activeSeason())?.title ?: "—"
-                val customCnt = newTracks.count { it.isCustom }
-                customAudioRowRef?.rowSub?.text = if (customCnt > 0) {
-                    "$customCnt piste(s) perso ajoutée(s)"
-                } else {
-                    "Importer des .mp3 / .ogg depuis le stockage TV"
-                }
-            } else {
-                rebuildSettingsAppearanceList("ambient_music_auto_seasonal")
-            }
-        }
-        bindSquishyToggleRow(
-            autoSeasonalRow,
-            "ambient_music_auto_seasonal",
-            { prefs.ambientMusicAutoSeasonal },
-            toggleAutoSeasonal
-        )
-        list.addView(autoSeasonalRow.root)
-
-        if (playlistTracks.isNotEmpty()) {
-            val activeTrack = ambientMusic.currentTrack(activeMusicSeason)
-            val trackRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            trackRowRef = trackRow
-            trackRow.rowLabel.text = "Piste musicale"
-            trackRow.rowArrowLeft.visibility = View.VISIBLE
-            trackRow.rowValue.visibility = View.VISIBLE
-            trackRow.rowArrowRight.visibility = View.VISIBLE
-            trackRow.rowValue.text = activeTrack?.title ?: "—"
-            val switchTrack = { delta: Int ->
-                val wasEnabled = prefs.ambientMusicEnabled
-                prefs.ambientMusicEnabled = true
-                ambientMusic.selectTrackByDelta(delta)
-                trackRow.rowValue.text = ambientMusic.currentTrack(ambientMusic.activeSeason())?.title ?: "—"
-                if (!wasEnabled) {
-                    updateSquishyToggleInPlace(musicToggleRow, true, animate = true)
-                }
-            }
-            trackRow.root.setOnClickListener { switchTrack(1) }
-            trackRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        switchTrack(-1)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        switchTrack(1)
-                        return@setOnKeyListener true
+                !spotifyInstalled -> addGroupActionRow(
+                    card = spotifyCard,
+                    key = "spotify_account",
+                    title = "Installer Spotify TV",
+                    subtitle = "Requis pour afficher le mini-contrôleur Spotify",
+                    valueText = "Play Store ›"
+                ) {
+                    if (!spotifyController.openSpotifyPlayStore()) {
+                        showToast("Play Store indisponible — installez Spotify TV")
                     }
                 }
-                false
-            }
-            bindRowFocus(trackRow, "ambient_music_track", isAction = false)
-            list.addView(trackRow.root)
-
-            val modeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            modeRow.rowLabel.text = "Mode de lecture"
-            modeRow.rowArrowLeft.visibility = View.VISIBLE
-            modeRow.rowValue.visibility = View.VISIBLE
-            modeRow.rowArrowRight.visibility = View.VISIBLE
-            modeRow.rowValue.text = AmbientMusicMath.modeLabel(prefs.ambientMusicMode)
-            val cycleMode = { delta: Int ->
-                val nextMode = AmbientMusicMath.cycleMode(prefs.ambientMusicMode, delta)
-                prefs.ambientMusicMode = nextMode
-                ambientMusic.refreshFromPrefs(userInitiated = true)
-                modeRow.rowValue.text = AmbientMusicMath.modeLabel(nextMode)
-            }
-            modeRow.root.setOnClickListener { cycleMode(1) }
-            modeRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        cycleMode(-1)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        cycleMode(1)
-                        return@setOnKeyListener true
+                !notifGranted -> addGroupActionRow(
+                    card = spotifyCard,
+                    key = "spotify_account",
+                    title = "Autoriser Spotify TV",
+                    subtitle = "Permet d’afficher le titre en cours et les contrôles",
+                    valueText = "Autoriser ›"
+                ) {
+                    if (!spotifyController.openNotificationAccessSettings()) {
+                        showToast("Menu masqué sur cette TV")
                     }
                 }
-                false
-            }
-            bindRowFocus(modeRow, "ambient_music_mode", isAction = false)
-            list.addView(modeRow.root)
-        }
-
-        val musicVolRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        musicVolRow.rowLabel.text = "Volume musique"
-        musicVolRow.rowSub.visibility = View.VISIBLE
-        musicVolRow.rowSub.text = "Gain interne des pistes locales du launcher"
-        musicVolRow.rowArrowLeft.visibility = View.VISIBLE
-        musicVolRow.rowValue.visibility = View.VISIBLE
-        musicVolRow.rowArrowRight.visibility = View.VISIBLE
-        val refreshMusicVolRow = {
-            val cur = prefs.ambientMusicVolumePercent
-            musicVolRow.rowValue.text = if (cur == 0) "0 % (Muet)" else "$cur %"
-            val (canLeft, canRight) = SlideshowMath.arrowBounds(AmbientMusicMath.VOLUME_STEPS, cur)
-            updateBoundedArrows(musicVolRow, canLeft, canRight)
-        }
-        refreshMusicVolRow()
-        val adjustMusicVolume = { delta: Int, wrap: Boolean ->
-            val next = AmbientMusicMath.stepVolume(prefs.ambientMusicVolumePercent, delta, wrap)
-            if (next != prefs.ambientMusicVolumePercent) {
-                prefs.ambientMusicVolumePercent = next
-                ambientMusic.applyVolumeNow()
-                ambientMusic.refreshFromPrefs(userInitiated = true)
-            }
-            refreshMusicVolRow()
-        }
-        musicVolRow.root.setOnClickListener { adjustMusicVolume(1, true) }
-        musicVolRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    adjustMusicVolume(-1, false)
-                    return@setOnKeyListener true
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    adjustMusicVolume(1, false)
-                    return@setOnKeyListener true
+                else -> addGroupActionRow(
+                    card = spotifyCard,
+                    key = "spotify_account",
+                    title = "Spotify TV prêt",
+                    subtitle = "Contrôle actif sur l’accueil · OK pour ouvrir Spotify",
+                    valueText = "Actif ✓"
+                ) {
+                    ambientMusic.setSuppressedBySpotify(true)
+                    if (!spotifyController.launchSpotifyTvApp()) {
+                        spotifyController.openSpotifyPlayStore()
+                    }
                 }
             }
-            false
         }
-        bindRowFocus(musicVolRow, "ambient_music_volume", isAction = false)
-        list.addView(musicVolRow.root)
-
-        val customAudioRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        customAudioRowRef = customAudioRow
-        val customTracksCount = playlistTracks.count { it.isCustom }
-        customAudioRow.rowLabel.text = "Ajouter des musiques (TV)"
-        customAudioRow.rowSub.visibility = View.VISIBLE
-        customAudioRow.rowSub.text = if (customTracksCount > 0) {
-            "$customTracksCount piste(s) perso ajoutée(s)"
-        } else {
-            "Importer des .mp3 / .ogg depuis le stockage TV"
-        }
-        customAudioRow.rowValue.visibility = View.VISIBLE
-        customAudioRow.rowValue.text = "Playlist ▶"
-        customAudioRow.root.setOnClickListener { onChooseCustomAudioClicked() }
-        bindRowFocus(customAudioRow, "ambient_music_custom", isAction = false)
-        list.addView(customAudioRow.root)
-
-        focusSettingsRowByTag(list, focusKey)
     }
 
-    private fun rebuildSettingsSystemList(
-        focusKey: String? = if (FlavorConfig.ENABLE_OLED_FEATURES) "oled_protection_toggle" else "ota_check"
-    ) {
-        if (FlavorConfig.ENABLE_OLED_FEATURES) {
-            setSettingsHeader(
-                breadcrumb = "Paramètres  ›  Système / OLED",
-                title = "Système / OLED",
-                subtitle = "Protection dalle OLED, mises à jour OTA & sauvegarde"
-            )
-        } else {
-            setSettingsHeader(
-                breadcrumb = "Paramètres  ›  Système",
-                title = "Système",
-                subtitle = "Mises à jour OTA, sauvegarde & assistant"
-            )
-        }
+    // ---------- 5. Général & Système ----------
+
+    private fun rebuildCategorySystem(focusKey: String?) {
+        setSettingsHeader(
+            title = SettingsCategory.SYSTEM.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES),
+            subtitle = "Affichage adaptatif, sauvegarde, mises à jour et informations"
+        )
         val list = b.settingsView.settingsList
         list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
 
-        addSettingsBackRow(list, "system_back", "Paramètres") {
-            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_system", forward = false)
+        addSettingsGroupLabel(list, "Affichage & Performance")
+        val perfCard = createSettingsGroupCard(list)
+
+        val autoPerf = DevicePerfProbe.evaluateNow(this, prefs)
+        val styleLabel = SettingsStyleResolver.styleLabel(currentSettingsStyle)
+
+        addGroupActionRow(
+            card = perfCard,
+            key = "tv_health_menu",
+            title = "Score GPU & santé TV",
+            subtitle = "Mémoire libre, fluidité et état de la TV en direct",
+            valueText = "${autoPerf.score}/${autoPerf.maxScore} · $styleLabel ›"
+        ) {
+            openSettingsSubpage(SettingsSubpage.TV_HEALTH, "tv_health_menu", "health_back")
         }
 
-        if (FlavorConfig.ENABLE_OLED_FEATURES) {
-            val oledToggleRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            val delayRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        addGroupChoiceRow(
+            card = perfCard,
+            key = "settings_ui_style",
+            title = "Style d’interface",
+            subtitle = "Adapte le rendu selon la puissance de la TV",
+            valueProvider = { SettingsStyleResolver.overrideLabel(prefs.settingsUiStyle) },
+            onStep = { delta ->
+                prefs.settingsUiStyle = SettingsStyleResolver.cycleOverride(prefs.settingsUiStyle, delta)
+                val nextStyle = resolveCurrentSettingsStyle()
+                applySettingsVisualStyle(nextStyle)
+                applySettingsBackdropBlurIfNeeded()
+                refreshSidebarSelectionVisuals()
+                rebuildSettingsRightColumn("settings_ui_style")
+            }
+        )
 
-            oledToggleRow.rowLabel.text = "Protection OLED"
-            oledToggleRow.rowSub.visibility = View.VISIBLE
-            oledToggleRow.rowSub.text = "Pixel shift + veille anti-burn-in (uniquement sur dalle OLED)"
-            val toggleOled = {
-                prefs.oledProtectionEnabled = !prefs.oledProtectionEnabled
-                oledProtection.setProtectionEnabled(prefs.oledProtectionEnabled)
-                updateSquishyToggleInPlace(oledToggleRow, prefs.oledProtectionEnabled, animate = true)
-                delayRow.root.visibility = if (prefs.oledProtectionEnabled) View.VISIBLE else View.GONE
-            }
-            bindSquishyToggleRow(oledToggleRow, "oled_protection_toggle", { prefs.oledProtectionEnabled }, toggleOled)
-            list.addView(oledToggleRow.root)
+        addSettingsGroupLabel(list, "Sauvegarde")
+        val backupCard = createSettingsGroupCard(list)
 
-            delayRow.rowLabel.text = "Veille OLED (fond pur)"
-            delayRow.rowSub.visibility = View.VISIBLE
-            delayRow.rowSub.text = "Masque l’UI après inactivité (anti-burn-in)"
-            delayRow.rowArrowLeft.visibility = View.VISIBLE
-            delayRow.rowValue.visibility = View.VISIBLE
-            delayRow.rowArrowRight.visibility = View.VISIBLE
-            val refreshDelayRow = {
-                val cur = prefs.oledPureDelaySec
-                delayRow.rowValue.text = OledProtectionMath.formatDelay(cur)
-                val (canLeft, canRight) = SlideshowMath.arrowBounds(LauncherPrefs.OLED_PURE_DELAYS_SEC, cur)
-                updateBoundedArrows(delayRow, canLeft, canRight)
-            }
-            refreshDelayRow()
-            val adjustDelay = { delta: Int, wrap: Boolean ->
-                val next = OledProtectionMath.stepDelay(prefs.oledPureDelaySec, delta, wrap)
-                prefs.oledPureDelaySec = next
-                oledProtection.setAutoPureDelaySeconds(next)
-                refreshDelayRow()
-            }
-            delayRow.root.setOnClickListener { adjustDelay(1, true) }
-            delayRow.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        adjustDelay(-1, false)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        adjustDelay(1, false)
-                        return@setOnKeyListener true
-                    }
-                }
-                false
-            }
-            bindRowFocus(delayRow, "oled_pure_delay", isAction = false)
-            delayRow.root.visibility = if (prefs.oledProtectionEnabled) View.VISIBLE else View.GONE
-            list.addView(delayRow.root)
-
-            val photoCount = slideshowController.currentPhotoCount()
-            val pureRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            pureRow.rowLabel.text = "Lancer le mode fond pur"
-            pureRow.rowSub.visibility = View.VISIBLE
-            pureRow.rowSub.text = "Aussi accessible via ▼ tout en bas de l’accueil"
-            pureRow.rowValue.visibility = View.VISIBLE
-            pureRow.rowValue.text = if (photoCount > 0) "Diaporama" else "Fond pur"
-            pureRow.root.setOnClickListener {
-                setScreen(Screen.HOME)
-                b.root.post { oledProtection.enterManualPureMode() }
-            }
-            bindRowFocus(pureRow, "pure_wallpaper", isAction = false)
-            list.addView(pureRow.root)
+        addGroupActionRow(
+            card = backupCard,
+            key = "config_export",
+            title = "Exporter la configuration (.json)",
+            subtitle = "Sauvegarde vos préférences dans ${ConfigBackupManager.BACKUP_FILENAME}",
+            valueText = "Exporter"
+        ) {
+            exportConfigJsonAsync()
         }
 
-        addSettingsHeader(list, "Animation & Santé TV")
+        val existingBackup = ConfigBackupManager.findImportableBackupFile(this)
+        addGroupActionRow(
+            card = backupCard,
+            key = "config_import",
+            title = "Importer une configuration (.json)",
+            subtitle = if (existingBackup != null) {
+                "Restaurer depuis ${existingBackup.name}"
+            } else {
+                "Restaure un fichier ${ConfigBackupManager.BACKUP_FILENAME}"
+            },
+            valueText = "Importer"
+        ) {
+            importConfigJsonAsync()
+        }
 
-        val welcomeTriggerRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        welcomeTriggerRow.rowLabel.text = "Animation de bienvenue"
-        welcomeTriggerRow.rowSub.visibility = View.VISIBLE
-        welcomeTriggerRow.rowSub.text = "Interruptible instantanément sur n’importe quelle touche"
-        welcomeTriggerRow.rowArrowLeft.visibility = View.VISIBLE
-        welcomeTriggerRow.rowValue.visibility = View.VISIBLE
-        welcomeTriggerRow.rowArrowRight.visibility = View.VISIBLE
+        addGroupActionRow(
+            card = backupCard,
+            key = "launch_onboarding",
+            title = "Assistant de démarrage",
+            subtitle = "Reconfigurer météo, applis, musique et ports HDMI",
+            valueText = "Lancer ›"
+        ) {
+            clearSettingsBackdropBlur()
+            openOnboarding()
+        }
+
+        addSettingsGroupLabel(list, "Démarrage & Démo")
+        val introCard = createSettingsGroupCard(list)
+
         val triggerLabel = { t: String ->
             when (t) {
                 LauncherPrefs.WELCOME_TRIGGER_FIRST_LAUNCH -> "Premier lancement"
@@ -3142,66 +3333,40 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 else -> "À chaque démarrage"
             }
         }
-        welcomeTriggerRow.rowValue.text = triggerLabel(prefs.welcomeAnimTrigger)
-        val cycleTrigger = { delta: Int ->
-            val opts = LauncherPrefs.WELCOME_TRIGGERS
-            val idx = opts.indexOf(prefs.welcomeAnimTrigger).coerceAtLeast(0)
-            val next = opts[((idx + delta) % opts.size + opts.size) % opts.size]
-            prefs.welcomeAnimTrigger = next
-            welcomeTriggerRow.rowValue.text = triggerLabel(next)
-        }
-        welcomeTriggerRow.root.setOnClickListener { cycleTrigger(1) }
-        welcomeTriggerRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { cycleTrigger(-1); return@setOnKeyListener true }
-                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { cycleTrigger(1); return@setOnKeyListener true }
+        addGroupChoiceRow(
+            card = introCard,
+            key = "welcome_anim_trigger",
+            title = "Animation de bienvenue",
+            subtitle = "Interruptible à tout moment avec la télécommande",
+            valueProvider = { triggerLabel(prefs.welcomeAnimTrigger) },
+            onStep = { delta ->
+                val opts = LauncherPrefs.WELCOME_TRIGGERS
+                val idx = opts.indexOf(prefs.welcomeAnimTrigger).coerceAtLeast(0)
+                prefs.welcomeAnimTrigger = opts[((idx + delta) % opts.size + opts.size) % opts.size]
             }
-            false
-        }
-        bindRowFocus(welcomeTriggerRow, "welcome_anim_trigger", isAction = false)
-        list.addView(welcomeTriggerRow.root)
+        )
 
-        val welcomeModeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        welcomeModeRow.rowLabel.text = "Qualité de l’animation"
-        welcomeModeRow.rowSub.visibility = View.VISIBLE
-        welcomeModeRow.rowSub.text = "S’adapte automatiquement au GPU/RAM de la TV"
-        welcomeModeRow.rowArrowLeft.visibility = View.VISIBLE
-        welcomeModeRow.rowValue.visibility = View.VISIBLE
-        welcomeModeRow.rowArrowRight.visibility = View.VISIBLE
-        val refreshWelcomeModeRow = {
-            welcomeModeRow.rowValue.text = DevicePerfScorer.formatModeLabel(prefs.welcomeAnimMode)
-        }
-        refreshWelcomeModeRow()
-        val cycleWelcomeMode = { delta: Int ->
-            val modes = LauncherPrefs.WELCOME_MODES
-            val curIdx = modes.indexOf(prefs.welcomeAnimMode).coerceAtLeast(0)
-            val nextIdx = ((curIdx + delta) % modes.size + modes.size) % modes.size
-            prefs.welcomeAnimMode = modes[nextIdx]
-            refreshWelcomeModeRow()
-        }
-        welcomeModeRow.root.setOnClickListener { cycleWelcomeMode(1) }
-        welcomeModeRow.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    cycleWelcomeMode(-1)
-                    return@setOnKeyListener true
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    cycleWelcomeMode(1)
-                    return@setOnKeyListener true
-                }
+        addGroupChoiceRow(
+            card = introCard,
+            key = "welcome_anim_mode",
+            title = "Qualité de l’animation",
+            subtitle = "S’adapte automatiquement aux capacités de la TV",
+            valueProvider = { DevicePerfScorer.formatModeLabel(prefs.welcomeAnimMode) },
+            onStep = { delta ->
+                val modes = LauncherPrefs.WELCOME_MODES
+                val curIdx = modes.indexOf(prefs.welcomeAnimMode).coerceAtLeast(0)
+                prefs.welcomeAnimMode = modes[((curIdx + delta) % modes.size + modes.size) % modes.size]
             }
-            false
-        }
-        bindRowFocus(welcomeModeRow, "welcome_anim_mode", isAction = false)
-        list.addView(welcomeModeRow.root)
+        )
 
-        val replayWelcomeRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        replayWelcomeRow.rowLabel.text = "Rejouer l’animation de bienvenue"
-        replayWelcomeRow.rowSub.visibility = View.VISIBLE
-        replayWelcomeRow.rowSub.text = "Teste le rendu sur cet écran (OK ou Retour pour passer)"
-        replayWelcomeRow.rowValue.visibility = View.VISIBLE
-        replayWelcomeRow.rowValue.text = "Lire ▶"
-        replayWelcomeRow.root.setOnClickListener {
+        addGroupActionRow(
+            card = introCard,
+            key = "welcome_anim_replay",
+            title = "Rejouer l’animation d’accueil",
+            subtitle = "Aperçu immédiat sur votre écran",
+            valueText = "Lire ›"
+        ) {
+            clearSettingsBackdropBlur()
             setScreen(Screen.HOME)
             val forced = when (prefs.welcomeAnimMode) {
                 LauncherPrefs.WELCOME_MODE_FALLBACK -> WelcomeAnimDecision.FALLBACK
@@ -3210,48 +3375,44 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             b.root.post { maybePlayWelcomeAnimation(forced, triggerSource = "replay") }
         }
-        bindRowFocus(replayWelcomeRow, "welcome_anim_replay", isAction = false)
-        list.addView(replayWelcomeRow.root)
 
-        val replayDemoRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        replayDemoRow.rowLabel.text = "Rejouer la démo vidéo"
-        replayDemoRow.rowSub.visibility = View.VISIBLE
-        replayDemoRow.rowSub.text = "Streaming 1080p 30 fps (OK ou Retour pour passer)"
-        replayDemoRow.rowValue.visibility = View.VISIBLE
-        replayDemoRow.rowValue.text = "Lire ▶"
-        replayDemoRow.root.setOnClickListener {
+        addGroupActionRow(
+            card = introCard,
+            key = "demo_video_replay",
+            title = "Rejouer la vidéo de démo",
+            subtitle = "Présentation produit en haute définition",
+            valueText = "Lire ›"
+        ) {
             b.root.post { replayDemoVideoFromSettings() }
         }
-        bindRowFocus(replayDemoRow, "demo_video_replay", isAction = false)
-        list.addView(replayDemoRow.root)
 
-        addSettingsHeader(list, "Mises à jour & Sauvegarde")
+        addSettingsGroupLabel(list, "Mises à jour & Système")
+        val sysCard = createSettingsGroupCard(list)
 
-        // Mise à jour OTA (GitHub Releases, 100 % à la demande)
-        val otaRow = ItemSettingsRowBinding.inflate(inflater, list, false)
         val avail = otaAvailableRelease
-        otaRow.rowLabel.text = when {
-            otaDownloading -> "Téléchargement de la mise à jour…"
-            otaChecking -> "Vérification GitHub Releases…"
-            avail != null -> "Installer la mise à jour v${avail.versionName}"
-            else -> "Vérifier les mises à jour (OTA)"
-        }
-        otaRow.rowSub.visibility = View.VISIBLE
-        otaRow.rowSub.text = when {
-            otaDownloading -> "Téléchargement APK en cours : $otaDownloadPercent %"
-            otaStatusText != null -> otaStatusText
-            avail != null && avail.changelog.isNotBlank() -> avail.changelog
-            else -> "${getString(R.string.app_name)} · v${BuildConfig.VERSION_NAME} (${BuildConfig.APPLICATION_ID}) · à la demande"
-        }
-        otaRow.rowValue.visibility = View.VISIBLE
-        otaRow.rowValue.text = when {
-            otaDownloading -> "$otaDownloadPercent %"
-            otaChecking -> "…"
-            avail != null -> "Installer ▶"
-            else -> "Vérifier"
-        }
-        otaRow.root.setOnClickListener {
-            if (otaChecking || otaDownloading) return@setOnClickListener
+        addGroupActionRow(
+            card = sysCard,
+            key = "ota_check",
+            title = when {
+                otaDownloading -> "Téléchargement de la mise à jour…"
+                otaChecking -> "Vérification des mises à jour…"
+                avail != null -> "Installer la version v${avail.versionName}"
+                else -> "Vérifier les mises à jour (OTA)"
+            },
+            subtitle = when {
+                otaDownloading -> "Téléchargement en cours : $otaDownloadPercent %"
+                otaStatusText != null -> otaStatusText
+                avail != null && avail.changelog.isNotBlank() -> avail.changelog
+                else -> "Recherche manuelle d’une nouvelle version"
+            },
+            valueText = when {
+                otaDownloading -> "$otaDownloadPercent %"
+                otaChecking -> "…"
+                avail != null -> "Installer ›"
+                else -> "Vérifier"
+            }
+        ) {
+            if (otaChecking || otaDownloading) return@addGroupActionRow
             val existingApk = otaDownloadedApk
             if (avail != null && existingApk != null && existingApk.isFile) {
                 installOtaApk(existingApk)
@@ -3261,198 +3422,119 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 checkOtaUpdateAsync()
             }
         }
-        bindRowFocus(otaRow, "ota_check", isAction = avail != null)
-        list.addView(otaRow.root)
 
-        // Export configuration (.json)
-        val exportRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        exportRow.rowLabel.text = "Exporter la configuration (.json)"
-        exportRow.rowSub.visibility = View.VISIBLE
-        exportRow.rowSub.text = "Sauvegarde toutes les préférences dans ${ConfigBackupManager.BACKUP_FILENAME}"
-        exportRow.rowValue.visibility = View.VISIBLE
-        exportRow.rowValue.text = "Exporter"
-        exportRow.root.setOnClickListener { exportConfigJsonAsync() }
-        bindRowFocus(exportRow, "config_export", isAction = false)
-        list.addView(exportRow.root)
-
-        // Import configuration (.json)
-        val importCfgRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        importCfgRow.rowLabel.text = "Importer une configuration (.json)"
-        importCfgRow.rowSub.visibility = View.VISIBLE
-        val existingBackup = ConfigBackupManager.findImportableBackupFile(this)
-        importCfgRow.rowSub.text = if (existingBackup != null) {
-            "Restaurer depuis ${existingBackup.name} (${existingBackup.parentFile?.name ?: "local"})"
-        } else {
-            "Lit ${ConfigBackupManager.BACKUP_FILENAME} (ou via le portail téléphone QR)"
+        addGroupActionRow(
+            card = sysCard,
+            key = "app_version_info",
+            title = "Version",
+            subtitle = getString(R.string.app_name),
+            valueText = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        ) {
+            showToast("${getString(R.string.app_name)} · v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         }
-        importCfgRow.rowValue.visibility = View.VISIBLE
-        importCfgRow.rowValue.text = "Importer"
-        importCfgRow.root.setOnClickListener { importConfigJsonAsync() }
-        bindRowFocus(importCfgRow, "config_import", isAction = false)
-        list.addView(importCfgRow.root)
 
-        // Relancer l'assistant 4 étapes
-        val wizardRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        wizardRow.rowLabel.text = "Assistant de configuration"
-        wizardRow.rowSub.visibility = View.VISIBLE
-        wizardRow.rowSub.text = "Météo → Applis favorites → Musique / Spotify → Ports HDMI"
-        wizardRow.rowValue.visibility = View.VISIBLE
-        wizardRow.rowValue.text = "Lancer ▶"
-        wizardRow.root.setOnClickListener { openOnboarding() }
-        bindRowFocus(wizardRow, "launch_onboarding", isAction = false)
-        list.addView(wizardRow.root)
+        addGroupActionRow(
+            card = sysCard,
+            key = "sys_all",
+            title = "Toutes les applications",
+            subtitle = "Ouvre la liste complète des applications installées",
+            valueText = "Ouvrir ›"
+        ) {
+            clearSettingsBackdropBlur()
+            openDrawer()
+        }
 
-        addSettingsHeader(list, "Système")
-
-        val allRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        allRow.rowLabel.text = "Toutes les applications"
-        bindRowFocus(allRow, "sys_all", isAction = false)
-        allRow.root.setOnClickListener { openDrawer() }
-        list.addView(allRow.root)
-
-        val tvSettingsRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        tvSettingsRow.rowLabel.text = "Paramètres Android TV"
-        tvSettingsRow.rowValue.visibility = View.VISIBLE
-        tvSettingsRow.rowValue.text = "Google TV"
-        bindRowFocus(tvSettingsRow, "sys_android", isAction = false)
-        tvSettingsRow.root.setOnClickListener {
+        addGroupActionRow(
+            card = sysCard,
+            key = "sys_android",
+            title = "Paramètres Android TV",
+            subtitle = "Réglages système du téléviseur",
+            valueText = "Ouvrir ›"
+        ) {
             runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
                 .onFailure { showToast("Paramètres système indisponibles") }
         }
-        list.addView(tvSettingsRow.root)
-
-        val spotifyCloudRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        spotifyCloudRow.rowLabel.text = "Mode Spotify Cloud (OAuth avancé)"
-        spotifyCloudRow.rowSub.visibility = View.VISIBLE
-        spotifyCloudRow.rowSub.text = "Option avancée · Par défaut : contrôle local MediaSession"
-        val toggleSpotifyCloud = {
-            val next = !prefs.spotifyCloudOAuthEnabled
-            spotifyController.setCloudOAuthMode(next)
-            syncAudioConflictAndSpotifyUi()
-            updateSquishyToggleInPlace(spotifyCloudRow, next, animate = true)
-            showToast(
-                if (next) "Mode Spotify Cloud (OAuth) activé" else "Mode Spotify local (MediaSession) activé"
-            )
-        }
-        bindSquishyToggleRow(
-            spotifyCloudRow,
-            "sys_spotify_cloud_oauth",
-            { prefs.spotifyCloudOAuthEnabled },
-            toggleSpotifyCloud
-        )
-        list.addView(spotifyCloudRow.root)
-
-        focusSettingsRowByTag(list, focusKey)
     }
 
-    private fun rebuildTvHealthList(focusKey: String? = "health_back") {
+    // ---------- Sous-page : Santé TV & Score GPU ----------
+
+    private fun rebuildTvHealthList(focusKey: String?) {
         setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Santé TV",
-            title = "Tableau de bord « Santé TV »",
-            subtitle = "Mesures en direct · sonde arrêtée dès fermeture de cet écran"
+            title = "Score GPU & santé TV",
+            subtitle = "Mesures en direct de votre téléviseur"
         )
         val list = b.settingsView.settingsList
         list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
 
-        addSettingsBackRow(list, "health_back", "Paramètres") {
-            navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_tv_health", forward = false)
+        val navCard = createSettingsGroupCard(list)
+        addSettingsBackRow(navCard, "health_back", "Général & Système") {
+            popSettingsSubpage()
         }
 
-        val ramRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        ramRow.rowLabel.text = "Mémoire RAM"
-        ramRow.rowSub.visibility = View.VISIBLE
-        ramRow.rowValue.visibility = View.VISIBLE
-        bindRowFocus(ramRow, "health_ram", isAction = false)
-        list.addView(ramRow.root)
+        addSettingsGroupLabel(list, "État en direct")
+        val metricsCard = createSettingsGroupCard(list)
+
+        val ramRow = addGroupActionRow(metricsCard, "health_ram", "Mémoire vive", "…", "…") {}
         healthRamRowRef = ramRow
 
-        val fpsRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        fpsRow.rowLabel.text = "Fluidité de l’interface"
-        fpsRow.rowSub.visibility = View.VISIBLE
-        fpsRow.rowValue.visibility = View.VISIBLE
-        bindRowFocus(fpsRow, "health_fps", isAction = false)
-        list.addView(fpsRow.root)
+        val fpsRow = addGroupActionRow(metricsCard, "health_fps", "Fluidité de l’affichage", "…", "…") {}
         healthFpsRowRef = fpsRow
 
-        val gpuRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        gpuRow.rowLabel.text = "Score GPU & Animation"
-        gpuRow.rowSub.visibility = View.VISIBLE
-        gpuRow.rowValue.visibility = View.VISIBLE
-        bindRowFocus(gpuRow, "health_gpu", isAction = false)
-        list.addView(gpuRow.root)
+        val gpuRow = addGroupActionRow(metricsCard, "health_gpu", "Score graphique", "…", "…") {}
         healthGpuRowRef = gpuRow
 
-        val oledRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        oledRow.rowLabel.text = "Protections OLED"
-        oledRow.rowSub.visibility = View.VISIBLE
-        oledRow.rowValue.visibility = View.VISIBLE
-        bindRowFocus(oledRow, "health_oled", isAction = false)
-        list.addView(oledRow.root)
+        val oledRow = addGroupActionRow(metricsCard, "health_oled", "Protection d’écran", "…", "…") {}
         healthOledRowRef = oledRow
 
-        val testAnimRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        testAnimRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-        testAnimRow.rowLabel.text = "Tester l’animation de bienvenue"
-        testAnimRow.rowSub.visibility = View.VISIBLE
-        testAnimRow.rowSub.text = "Rejoue l’intro selon le mode configuré"
-        testAnimRow.rowValue.visibility = View.VISIBLE
-        testAnimRow.rowValue.text = "Lire ▶"
-        testAnimRow.root.setOnClickListener {
-            stopHealthMonitoring()
-            setScreen(Screen.HOME)
-            b.root.post { maybePlayWelcomeAnimation(triggerSource = "replay") }
-        }
-        bindRowFocus(testAnimRow, "health_test_anim", isAction = true)
-        list.addView(testAnimRow.root)
+        addSettingsGroupLabel(list, "Actions")
+        val actionsCard = createSettingsGroupCard(list)
 
-        val recalcGpuRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        recalcGpuRow.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-        recalcGpuRow.rowLabel.text = "Recalculer le score GPU"
-        recalcGpuRow.rowSub.visibility = View.VISIBLE
-        recalcGpuRow.rowSub.text = "Relance la sonde EGL/GPU et met à jour le cache"
-        recalcGpuRow.rowValue.visibility = View.VISIBLE
-        recalcGpuRow.rowValue.text = "Recalculer ↻"
-        recalcGpuRow.root.setOnClickListener {
-            recalcGpuRow.rowValue.text = "Mesure…"
+        val recalcRow = addGroupActionRow(
+            card = actionsCard,
+            key = "health_recalc_gpu",
+            title = "Recalculer le score graphique",
+            subtitle = "Relance l’analyse de performance de la TV",
+            valueText = "Recalculer ↻"
+        ) {
             DevicePerfProbe.recalibrateNow(applicationContext, prefs, executor) { result ->
                 mainHandler.post {
-                    recalcGpuRow.rowValue.text = "Recalculer ↻"
                     updateTvHealthRowsInPlace()
                     applySeasonalOverlay()
-                    showToast("Score GPU : ${result.score}/${result.maxScore} (${result.glRenderer})")
+                    val nextStyle = resolveCurrentSettingsStyle()
+                    if (nextStyle != currentSettingsStyle) {
+                        applySettingsVisualStyle(nextStyle)
+                        applySettingsBackdropBlurIfNeeded()
+                        refreshSidebarSelectionVisuals()
+                        rebuildSettingsRightColumn("health_recalc_gpu")
+                    }
+                    showToast("Score graphique : ${result.score}/${result.maxScore}")
                 }
             }
         }
-        bindRowFocus(recalcGpuRow, "health_recalc_gpu", isAction = true)
-        list.addView(recalcGpuRow.root)
+        recalcRow.root.tag = "health_recalc_gpu"
 
         updateTvHealthRowsInPlace()
         startHealthMonitoring()
-        focusSettingsRowByTag(list, focusKey)
     }
 
     private fun rebuildHomeAppsPickerList(focusKey: String? = "home_apps_back") {
         setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Accueil  ›  Applis",
             title = "Applications favorites",
-            subtitle = "OK pour épingler · ◀ ▶ pour réordonner"
+            subtitle = "OK pour afficher ou masquer · ▶ pour avancer dans l’ordre"
         )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
 
-        addSettingsBackRow(list, "home_apps_back", "Écran d’accueil") {
-            navigateSettingsSubmenu(SettingsSubmenu.HOME, "home_apps_menu", forward = false)
+        val navCard = createSettingsGroupCard(list)
+        addSettingsBackRow(navCard, "home_apps_back", "Sources & Tuiles") {
+            popSettingsSubpage()
         }
 
         if (installedApps.isEmpty()) {
-            val loadingRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            loadingRow.rowLabel.text = "Chargement des applications…"
-            bindRowFocus(loadingRow, "home_apps_loading", isAction = false)
-            list.addView(loadingRow.root)
-            focusSettingsRowByTag(list, focusKey)
+            val loadingCard = createSettingsGroupCard(list)
+            addGroupActionRow(loadingCard, "home_apps_loading", "Chargement des applications…", null, null) {}
             return
         }
 
@@ -3462,59 +3544,60 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val pinnedApps = currentOrdered.mapNotNull { byPkg[it] }
         val otherApps = installedApps.filter { it.packageName !in currentSet }
 
-        addSettingsHeader(list, "Affichées sur l’accueil (${pinnedApps.size})")
+        addSettingsGroupLabel(list, "Affichées sur l’accueil (${pinnedApps.size})")
+        val pinnedCard = createSettingsGroupCard(list)
         if (pinnedApps.isEmpty()) {
-            val emptyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            emptyRow.rowLabel.text = "Aucune appli épinglée"
-            emptyRow.rowSub.visibility = View.VISIBLE
-            emptyRow.rowSub.text = "Appuie sur OK sur une appli ci-dessous pour l’ajouter"
-            bindRowFocus(emptyRow, "home_apps_empty", isAction = false)
-            list.addView(emptyRow.root)
+            addGroupActionRow(
+                pinnedCard,
+                "home_apps_empty",
+                "Aucune application épinglée",
+                "Appuyez sur OK sur une application ci-dessous pour l’ajouter",
+                null
+            ) {}
         } else {
             pinnedApps.forEachIndexed { idx, app ->
                 val rowKey = "fav_app_${app.packageName}"
-                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-                bindAppPreviewIcon(row, app, density)
+                addDividerIfNeeded(pinnedCard)
+                val row = ItemSettingsGroupRowBinding.inflate(inflater, pinnedCard, false)
+                bindGroupAppPreviewIcon(row, app, density)
                 row.rowLabel.text = app.matchedSpec?.label ?: app.label
                 row.rowSub.visibility = View.VISIBLE
-                row.rowSub.text = "#${idx + 1} · OK : masquer · ◀ ▶ : déplacer"
-                row.rowArrowLeft.visibility = if (idx > 0) View.VISIBLE else View.GONE
-                row.rowArrowRight.visibility = if (idx < pinnedApps.lastIndex) View.VISIBLE else View.GONE
+                row.rowSub.text = "#${idx + 1} · OK : masquer · ▶ : déplacer"
+                row.rowValue.visibility = View.VISIBLE
+                row.rowValue.text = if (idx < pinnedApps.lastIndex) "#${idx + 1} ▶" else "#${idx + 1}"
                 row.rowCheck.visibility = View.VISIBLE
 
                 row.root.setOnClickListener {
                     val updated = PinnedAppsMath.toggle(currentOrdered, app.packageName)
                     prefs.pinnedAppPackages = updated
                     renderHomeApps()
-                    rebuildHomeAppsPickerList(rowKey)
+                    rebuildSettingsRightColumn(rowKey)
                 }
                 row.root.setOnKeyListener { _, keyCode, event ->
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && idx > 0) {
-                            prefs.pinnedAppPackages = PinnedAppsMath.move(currentOrdered, app.packageName, -1)
+                    if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        val delta = if (idx < pinnedApps.lastIndex) 1 else -idx
+                        if (delta != 0) {
+                            prefs.pinnedAppPackages = PinnedAppsMath.move(currentOrdered, app.packageName, delta)
                             renderHomeApps()
-                            rebuildHomeAppsPickerList(rowKey)
-                            return@setOnKeyListener true
-                        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && idx < pinnedApps.lastIndex) {
-                            prefs.pinnedAppPackages = PinnedAppsMath.move(currentOrdered, app.packageName, 1)
-                            renderHomeApps()
-                            rebuildHomeAppsPickerList(rowKey)
-                            return@setOnKeyListener true
+                            rebuildSettingsRightColumn(rowKey)
                         }
+                        return@setOnKeyListener true
                     }
                     false
                 }
-                bindRowFocus(row, rowKey, isAction = false)
-                list.addView(row.root)
+                bindGroupRowFocus(row, rowKey)
+                pinnedCard.addView(row.root)
             }
         }
 
         if (otherApps.isNotEmpty()) {
-            addSettingsHeader(list, "Autres applis installées (${otherApps.size})")
+            addSettingsGroupLabel(list, "Autres applications (${otherApps.size})")
+            val otherCard = createSettingsGroupCard(list)
             for (app in otherApps) {
                 val rowKey = "fav_app_${app.packageName}"
-                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-                bindAppPreviewIcon(row, app, density)
+                addDividerIfNeeded(otherCard)
+                val row = ItemSettingsGroupRowBinding.inflate(inflater, otherCard, false)
+                bindGroupAppPreviewIcon(row, app, density)
                 row.rowLabel.text = app.matchedSpec?.label ?: app.label
                 row.rowSub.visibility = View.VISIBLE
                 row.rowSub.text = "OK : ajouter sur l’accueil"
@@ -3522,27 +3605,74 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     val updated = PinnedAppsMath.toggle(currentOrdered, app.packageName)
                     prefs.pinnedAppPackages = updated
                     renderHomeApps()
-                    rebuildHomeAppsPickerList(rowKey)
+                    rebuildSettingsRightColumn(rowKey)
                 }
-                bindRowFocus(row, rowKey, isAction = false)
-                list.addView(row.root)
+                bindGroupRowFocus(row, rowKey)
+                otherCard.addView(row.root)
             }
         }
 
-        val resetRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        resetRow.rowLabel.text = "Réinitialiser la sélection par défaut"
-        resetRow.rowSub.visibility = View.VISIBLE
-        resetRow.rowSub.text = "Restaure les applications recommandées"
-        resetRow.root.setOnClickListener {
+        addSettingsGroupLabel(list, "Réinitialisation")
+        val resetCard = createSettingsGroupCard(list)
+        addGroupActionRow(
+            card = resetCard,
+            key = "home_apps_reset",
+            title = "Réinitialiser la sélection par défaut",
+            subtitle = "Restaure les applications recommandées",
+            valueText = "Rétablir"
+        ) {
             prefs.resetPinnedApps()
             renderHomeApps()
             showToast("Sélection par défaut restaurée")
-            rebuildHomeAppsPickerList("home_apps_back")
+            rebuildSettingsRightColumn("home_apps_back")
         }
-        bindRowFocus(resetRow, "home_apps_reset", isAction = false)
-        list.addView(resetRow.root)
+    }
 
-        focusSettingsRowByTag(list, focusKey)
+    private fun bindGroupAppPreviewIcon(
+        row: ItemSettingsGroupRowBinding,
+        app: LauncherConfig.InstalledApp,
+        density: Float
+    ) {
+        row.rowPreview.visibility = View.VISIBLE
+        row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+        val pad = (2 * density).toInt()
+        row.rowPreview.setPadding(pad, pad, pad, pad)
+        val spec = app.matchedSpec
+        if (spec != null) {
+            row.rowPreview.tag = null
+            row.rowPreview.background = spec.bg.toDrawable(4f * density, 1)
+            if (spec.wordmark == null) {
+                row.rowPreview.setImageResource(spec.iconRes)
+            } else {
+                row.rowPreview.setImageDrawable(null)
+            }
+        } else {
+            row.rowPreview.setBackgroundColor(0xFF1F222B.toInt())
+            val cached = homeVisualCache[app.packageName]?.drawable
+            if (cached != null) {
+                row.rowPreview.tag = null
+                row.rowPreview.setImageDrawable(cached)
+            } else {
+                row.rowPreview.tag = app.packageName
+                row.rowPreview.setImageResource(R.drawable.ic_all_apps)
+                val pkg = app.packageName
+                val actName = app.activityName
+                executor.execute {
+                    val visual = AppRepository.loadAppVisual(
+                        context = applicationContext,
+                        packageName = pkg,
+                        activityName = actName,
+                        computeDominantColor = false
+                    )
+                    val drawable = visual.drawable ?: return@execute
+                    mainHandler.post {
+                        if (!isDestroyed && row.rowPreview.tag == pkg && row.root.isAttachedToWindow) {
+                            row.rowPreview.setImageDrawable(drawable)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun bindAppPreviewIcon(
@@ -3592,93 +3722,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    private fun updateBoundedArrows(row: ItemSettingsRowBinding, canLeft: Boolean, canRight: Boolean) {
-        row.rowArrowLeft.alpha = if (canLeft) 1f else 0.25f
-        row.rowArrowRight.alpha = if (canRight) 1f else 0.25f
-    }
-
-    private fun updateSquishyToggleInPlace(
-        row: ItemSettingsRowBinding,
-        checked: Boolean,
-        animate: Boolean = true
-    ) {
-        UiMotion.bindSquishyToggle(
-            track = row.rowSwitchTrack,
-            thumb = row.rowSwitchThumb,
-            checked = checked,
-            focused = row.root.isFocused,
-            animate = animate,
-            density = resources.displayMetrics.density
-        )
-    }
-
-    private fun bindSquishyToggleRow(
-        row: ItemSettingsRowBinding,
-        key: String,
-        checkedProvider: () -> Boolean,
-        onToggle: () -> Unit
-    ) {
-        val density = resources.displayMetrics.density
-        row.rowSwitchTrack.visibility = View.VISIBLE
-        UiMotion.bindSquishyToggle(
-            track = row.rowSwitchTrack,
-            thumb = row.rowSwitchThumb,
-            checked = checkedProvider(),
-            focused = false,
-            animate = false,
-            density = density
-        )
-        row.root.setOnClickListener { onToggle() }
-        bindRowFocus(row, key, isAction = false, toggleStateProvider = checkedProvider)
-    }
-
-    private fun bindRowFocus(
-        row: ItemSettingsRowBinding,
-        key: String,
-        isAction: Boolean,
-        toggleStateProvider: (() -> Boolean)? = null
-    ) {
-        val hasValue = row.rowValue.visibility == View.VISIBLE ||
-            row.rowArrowLeft.visibility == View.VISIBLE ||
-            row.rowArrowRight.visibility == View.VISIBLE
-        row.rowValuePill.visibility = if (hasValue) View.VISIBLE else View.GONE
-        row.rowValuePill.setBackgroundResource(R.drawable.bg_value_pill_unfocused)
-
-        row.root.tag = key
-        row.root.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus) {
-                currentSettingsFocusKey = key
-                scrollSettingsToRow(row.root)
-            }
-            row.root.scaleX = 1f
-            row.root.scaleY = 1f
-            row.rowLabel.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFF1F5F9.toInt())
-            row.rowSub.setTextColor(if (hasFocus) 0x9E0B0E14.toInt() else 0x8CF1F5F9.toInt())
-            row.rowValue.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFFE2E8F0.toInt())
-            row.rowArrowLeft.setTextColor(if (hasFocus) 0xB30B0E14.toInt() else 0x99F1F5F9.toInt())
-            row.rowArrowRight.setTextColor(if (hasFocus) 0xB30B0E14.toInt() else 0x99F1F5F9.toInt())
-            row.rowCheck.setTextColor(if (hasFocus) 0xFF0B0E14.toInt() else 0xFF4ADE80.toInt())
-            if (hasValue) {
-                row.rowValuePill.setBackgroundResource(
-                    if (hasFocus) R.drawable.bg_value_pill_focused else R.drawable.bg_value_pill_unfocused
-                )
-            }
-            if (toggleStateProvider != null) {
-                UiMotion.bindSquishyToggle(
-                    track = row.rowSwitchTrack,
-                    thumb = row.rowSwitchThumb,
-                    checked = toggleStateProvider(),
-                    focused = hasFocus,
-                    animate = false,
-                    density = resources.displayMetrics.density
-                )
-            }
-            if (isAction) {
-                row.rowPreview.setBackgroundColor(if (hasFocus) 0xFF1E1B4B.toInt() else 0x40818CF8)
-            }
-        }
-    }
-
     // ---------- Sélection fichier audio personnalisé (stockage TV) ----------
 
     private fun onChooseCustomAudioClicked() {
@@ -3715,20 +3758,18 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun openTvAudioPickerSubmenu() {
-        settingsSubmenu = SettingsSubmenu.AUDIO_PICKER
-        settingsFocusIndicator.reset()
         audioScanInProgress = true
         scannedAudioCandidates = emptyList()
-        rebuildAudioPickerList("audio_pick_back")
+        openSettingsSubpage(SettingsSubpage.AUDIO_PICKER, "ambient_music_custom", "audio_pick_back")
 
         executor.execute {
             val found = AmbientMusicController.scanTvStorageAudio(applicationContext)
             mainHandler.post {
                 audioScanInProgress = false
                 scannedAudioCandidates = found
-                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.AUDIO_PICKER) {
+                if (currentScreen == Screen.SETTINGS && settingsSubpage == SettingsSubpage.AUDIO_PICKER) {
                     val focus = if (found.isNotEmpty()) "audio_cand_0" else "audio_track_0"
-                    rebuildAudioPickerList(focus)
+                    rebuildSettingsRightColumn(focus)
                 }
             }
         }
@@ -3736,9 +3777,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun rebuildHdmiOverridesList(focusKey: String? = "hdmi_override_back") {
         setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Accueil  ›  HDMI",
-            title = "Appareils HDMI",
-            subtitle = "Associer un type d’appareil à chaque port"
+            title = "Sources HDMI-CEC & noms",
+            subtitle = "Attribuez un port HDMI et un type d’appareil"
         )
         val list = b.settingsView.settingsList
         list.removeAllViews()
@@ -3746,22 +3786,78 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val density = resources.displayMetrics.density
         val previewStrokePx = (1f * density).toInt().coerceAtLeast(1)
 
-        addSettingsBackRow(list, "hdmi_override_back", "Écran d’accueil") {
-            navigateSettingsSubmenu(SettingsSubmenu.HOME, "hdmi_overrides_menu", forward = false)
+        val navCard = createSettingsGroupCard(list)
+        addSettingsBackRow(navCard, "hdmi_override_back", "Sources & Tuiles") {
+            popSettingsSubpage()
         }
 
-        addSettingsHeader(list, "Type d’appareil par port HDMI")
+        addSettingsGroupLabel(list, "Ports HDMI sur l’accueil")
+        val portsCard = createSettingsGroupCard(list)
+        val portStatesCount = LauncherConfig.MAX_HDMI_PORTS + 1
+        for (console in LauncherConfig.DEFAULT_CONSOLES) {
+            val rowKey = "console_${console.id}"
+            addDividerIfNeeded(portsCard)
+            val row = ItemSettingsGroupRowBinding.inflate(inflater, portsCard, false)
+            val cp = (3 * density).toInt()
+            row.rowPreview.visibility = View.VISIBLE
+            row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
+            row.rowPreview.setPadding(cp, cp, cp, cp)
+            row.rowLabel.text = console.label
+            row.rowValue.visibility = View.VISIBLE
+
+            val refreshConsoleRow = {
+                val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
+                val state = if (port > 0) hdmiStates[port] else null
+                val cecName = state?.cecDeviceName
+                val manualKey = prefs.getHdmiStyleOverride(console.id)
+                val (resolvedStyle, resolvedName) = if (LauncherConfig.DYNAMIC_CEC_LABELS) {
+                    HdmiCecStyleResolver.resolveWithOverride(cecName, manualKey)
+                } else {
+                    null to null
+                }
+                row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
+                row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
+                if (LauncherConfig.DYNAMIC_CEC_LABELS && !resolvedName.isNullOrBlank()) {
+                    row.rowSub.visibility = View.VISIBLE
+                    row.rowSub.text = resolvedName
+                } else {
+                    row.rowSub.visibility = View.GONE
+                }
+                row.rowValue.text = if (port > 0) "HDMI $port" else "Masquée"
+            }
+            refreshConsoleRow()
+
+            val cycle = { delta: Int ->
+                val cur = prefs.getHdmiPort(console.id, console.defaultHdmi)
+                val next = (cur + delta + portStatesCount) % portStatesCount
+                prefs.setHdmiPort(console.id, next)
+                refreshConsoleRow()
+                renderConsoles()
+            }
+            row.root.setOnClickListener { cycle(1) }
+            row.root.setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycle(1)
+                    return@setOnKeyListener true
+                }
+                false
+            }
+            bindGroupRowFocus(row, rowKey)
+            portsCard.addView(row.root)
+        }
+
+        addSettingsGroupLabel(list, "Appareil & icône par port")
+        val styleCard = createSettingsGroupCard(list)
         for (console in LauncherConfig.DEFAULT_CONSOLES) {
             val rowKey = "hdmi_style_${console.id}"
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+            addDividerIfNeeded(styleCard)
+            val row = ItemSettingsGroupRowBinding.inflate(inflater, styleCard, false)
             val cp = (3 * density).toInt()
             row.rowPreview.visibility = View.VISIBLE
             row.rowPreview.scaleType = ImageView.ScaleType.FIT_CENTER
             row.rowPreview.setPadding(cp, cp, cp, cp)
             row.rowSub.visibility = View.VISIBLE
-            row.rowArrowLeft.visibility = View.VISIBLE
             row.rowValue.visibility = View.VISIBLE
-            row.rowArrowRight.visibility = View.VISIBLE
 
             val refreshHdmiOverrideRow = {
                 val port = prefs.getHdmiPort(console.id, console.defaultHdmi)
@@ -3771,7 +3867,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 row.rowPreview.background = (resolvedStyle?.bg ?: console.bg).toDrawable(4f * density, previewStrokePx)
                 row.rowPreview.setImageResource(resolvedStyle?.iconRes ?: console.iconRes)
                 row.rowLabel.text = if (port > 0) "HDMI $port" else "${console.label} (masquée)"
-                row.rowSub.text = resolvedName?.let { "Affiché : $it" } ?: "Détection automatique CEC"
+                row.rowSub.text = resolvedName?.let { "Affiché : $it" } ?: "Détection automatique"
                 row.rowValue.text = HdmiCecStyleResolver.presetLabel(manualKey)
             }
             refreshHdmiOverrideRow()
@@ -3784,36 +3880,29 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             row.root.setOnClickListener { cycleStyle(1) }
             row.root.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        cycleStyle(-1)
-                        return@setOnKeyListener true
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        cycleStyle(1)
-                        return@setOnKeyListener true
-                    }
+                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    cycleStyle(1)
+                    return@setOnKeyListener true
                 }
                 false
             }
-            bindRowFocus(row, rowKey, isAction = false)
-            list.addView(row.root)
+            bindGroupRowFocus(row, rowKey)
+            styleCard.addView(row.root)
         }
-
-        focusSettingsRowByTag(list, focusKey)
     }
 
     private fun rebuildAudioPickerList(focusKey: String? = "audio_pick_back") {
         setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Apparence  ›  Musique",
             title = "Playlist audio",
-            subtitle = "Pistes saisonnières & import depuis le stockage TV"
+            subtitle = "Pistes saisonnières et import depuis la TV"
         )
         val list = b.settingsView.settingsList
         list.removeAllViews()
         val inflater = LayoutInflater.from(this)
 
-        addSettingsBackRow(list, "audio_pick_back", "Apparence & Effets") {
-            navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "ambient_music_custom", forward = false)
+        val navCard = createSettingsGroupCard(list)
+        addSettingsBackRow(navCard, "audio_pick_back", "Audio & Ambiance") {
+            popSettingsSubpage()
         }
 
         val activeSeason = ambientMusic.activeSeason()
@@ -3824,10 +3913,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         } else {
             "Playlist complète (${tracks.size})"
         }
-        addSettingsHeader(list, headerTitle)
+        addSettingsGroupLabel(list, headerTitle)
+        val tracksCard = createSettingsGroupCard(list)
         tracks.forEachIndexed { idx, track ->
             val rowKey = "audio_track_$idx"
-            val row = ItemSettingsRowBinding.inflate(inflater, list, false)
+            addDividerIfNeeded(tracksCard)
+            val row = ItemSettingsGroupRowBinding.inflate(inflater, tracksCard, false)
             row.rowLabel.text = track.title
             row.rowSub.visibility = View.VISIBLE
             val origin = if (track.isCustom) "Piste personnalisée" else "Piste intégrée"
@@ -3837,75 +3928,86 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 prefs.ambientMusicEnabled = true
                 ambientMusic.selectTrack(track.id)
                 showToast("Lecture : ${track.title}")
-                rebuildAudioPickerList(rowKey)
+                rebuildSettingsRightColumn(rowKey)
             }
-            bindRowFocus(row, rowKey, isAction = false)
-            list.addView(row.root)
+            bindGroupRowFocus(row, rowKey)
+            tracksCard.addView(row.root)
         }
 
         val missingSlots = ambientMusic.missingSlotsForActiveSeason()
         if (missingSlots.isNotEmpty()) {
-            addSettingsHeader(list, "Slots saisonniers à importer")
+            addSettingsGroupLabel(list, "Pistes recommandées à ajouter")
+            val slotsCard = createSettingsGroupCard(list)
             missingSlots.forEachIndexed { idx, slot ->
                 val slotKey = "audio_slot_$idx"
-                val slotRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                slotRow.rowLabel.text = slot.title
-                slotRow.rowSub.visibility = View.VISIBLE
-                slotRow.rowSub.text = "Importer depuis le téléphone (QR) dans ${AmbientMusicMath.seasonTagLabel(slot.seasonTag)}"
-                slotRow.rowValue.visibility = View.VISIBLE
-                slotRow.rowValue.text = "QR ▶"
-                slotRow.root.setOnClickListener {
-                    openImportModal(slotRow.root, SettingsSubmenu.AUDIO_PICKER, slotKey)
+                addGroupActionRow(
+                    card = slotsCard,
+                    key = slotKey,
+                    title = slot.title,
+                    subtitle = "Envoyer depuis le téléphone (${AmbientMusicMath.seasonTagLabel(slot.seasonTag)})",
+                    valueText = "QR ›"
+                ) {
+                    openImportModal(
+                        anchor = b.settingsView.settingsPanel,
+                        returnCategory = SettingsCategory.AUDIO,
+                        returnSubpage = SettingsSubpage.AUDIO_PICKER,
+                        returnFocusKey = slotKey
+                    )
                 }
-                bindRowFocus(slotRow, slotKey, isAction = false)
-                list.addView(slotRow.root)
             }
         }
 
         if (prefs.hasCustomAudio(this)) {
-            val clearRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            clearRow.rowLabel.text = "Supprimer les pistes importées"
-            clearRow.rowSub.visibility = View.VISIBLE
-            clearRow.rowSub.text = "Conserve uniquement les pistes saisonnières intégrées"
-            clearRow.root.setOnClickListener {
+            addSettingsGroupLabel(list, "Gestion")
+            val clearCard = createSettingsGroupCard(list)
+            addGroupActionRow(
+                card = clearCard,
+                key = "audio_clear_custom",
+                title = "Supprimer les pistes importées",
+                subtitle = "Conserve uniquement les pistes intégrées",
+                valueText = "Supprimer"
+            ) {
                 prefs.clearCustomAudio(this)
                 prefs.ambientMusicTrackId = ""
                 ambientMusic.refreshFromPrefs(userInitiated = true)
                 showToast("Pistes importées supprimées")
-                rebuildAudioPickerList("audio_track_0")
+                rebuildSettingsRightColumn("audio_track_0")
             }
-            bindRowFocus(clearRow, "audio_clear_custom", isAction = false)
-            list.addView(clearRow.root)
         }
 
-        addSettingsHeader(list, "Ajouter depuis le stockage TV")
+        addSettingsGroupLabel(list, "Ajouter depuis la TV")
+        val scanCard = createSettingsGroupCard(list)
         when {
             audioScanInProgress -> {
-                val loadingRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                loadingRow.rowLabel.text = "Recherche de fichiers audio…"
-                loadingRow.rowSub.visibility = View.VISIBLE
-                loadingRow.rowSub.text = "Music, Download et dossier du launcher"
-                bindRowFocus(loadingRow, "audio_pick_loading", isAction = false)
-                list.addView(loadingRow.root)
+                addGroupActionRow(
+                    scanCard,
+                    "audio_pick_loading",
+                    "Recherche de fichiers audio…",
+                    "Dossiers Music et Download",
+                    null
+                ) {}
             }
             scannedAudioCandidates.isEmpty() -> {
-                val emptyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-                emptyRow.rowLabel.text = "Aucun fichier audio détecté"
-                emptyRow.rowSub.visibility = View.VISIBLE
-                emptyRow.rowSub.text =
-                    "Copie tes .mp3 / .ogg dans /sdcard/Music ou Android/data/$packageName/files/Music"
-                emptyRow.root.setOnClickListener { openTvAudioPickerSubmenu() }
-                bindRowFocus(emptyRow, "audio_pick_empty", isAction = false)
-                list.addView(emptyRow.root)
+                addGroupActionRow(
+                    scanCard,
+                    "audio_pick_empty",
+                    "Aucun fichier audio détecté",
+                    "Copiez vos fichiers .mp3 ou .ogg dans le dossier Music de la TV",
+                    "Actualiser"
+                ) {
+                    openTvAudioPickerSubmenu()
+                }
             }
             else -> {
                 scannedAudioCandidates.forEachIndexed { idx, cand ->
                     val rowKey = "audio_cand_$idx"
-                    val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-                    row.rowLabel.text = cand.displayName
-                    row.rowSub.visibility = View.VISIBLE
-                    row.rowSub.text = "${cand.sourceLabel} · OK pour ajouter à la playlist"
-                    row.root.setOnClickListener {
+                    addGroupActionRow(
+                        card = scanCard,
+                        key = rowKey,
+                        title = cand.displayName,
+                        subtitle = "${cand.sourceLabel} · OK pour ajouter à la playlist",
+                        valueText = "Ajouter"
+                    ) {
                         val targetSeason = if (prefs.ambientMusicAutoSeasonal) {
                             AmbientMusicMath.seasonTagFor(ambientMusic.activeSeason())
                         } else {
@@ -3918,33 +4020,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                             seasonTag = targetSeason
                         )
                     }
-                    bindRowFocus(row, rowKey, isAction = false)
-                    list.addView(row.root)
                 }
             }
         }
-
-        focusSettingsRowByTag(list, focusKey)
     }
 
-    private fun focusSettingsRowByTag(list: LinearLayout, focusKey: String?) {
-        list.post {
-            var target: View? = null
-            for (i in 0 until list.childCount) {
-                val v = list.getChildAt(i)
-                if (v.tag == focusKey) {
-                    target = v
-                    break
-                }
-            }
-            if (target == null) {
-                for (i in 0 until list.childCount) {
-                    val v = list.getChildAt(i)
-                    if (v.isFocusable) {
-                        target = v
-                        break
-                    }
-                }
+    private fun focusSettingsRowByTag(container: ViewGroup, focusKey: String?) {
+        container.post {
+            val all = ArrayList<View>()
+            collectFocusableRows(container, all)
+            val target = if (!focusKey.isNullOrBlank()) {
+                all.firstOrNull { it.tag == focusKey } ?: all.firstOrNull()
+            } else {
+                all.firstOrNull()
             }
             target?.requestFocus()
         }
@@ -3972,10 +4060,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     ambientMusic.refreshFromPrefs(userInitiated = true)
                     showToast("Ajouté et en lecture : ${track.title}")
                     if (currentScreen == Screen.SETTINGS) {
-                        if (settingsSubmenu == SettingsSubmenu.AUDIO_PICKER) {
-                            rebuildAudioPickerList("audio_pick_back")
+                        if (settingsSubpage == SettingsSubpage.AUDIO_PICKER) {
+                            rebuildSettingsRightColumn("audio_pick_back")
                         } else {
-                            rebuildSettingsList("ambient_music_track")
+                            rebuildSettingsRightColumn("ambient_music_track")
                         }
                     }
                 }.onFailure { err ->
@@ -3987,27 +4075,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun rebuildWeatherSearchList(focusKey: String? = "weather_search_input") {
         setSettingsHeader(
-            breadcrumb = "Paramètres  ›  Accueil  ›  Météo",
             title = "Ville météo",
-            subtitle = "Recherche Open-Meteo & accès rapide"
+            subtitle = "Recherchez votre ville ou choisissez un raccourci"
         )
         val list = b.settingsView.settingsList
         list.removeAllViews()
-        val inflater = LayoutInflater.from(this)
         val density = resources.displayMetrics.density
 
-        addSettingsBackRow(list, "weather_search_back", "Écran d’accueil") {
-            navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+        val navCard = createSettingsGroupCard(list)
+        addSettingsBackRow(navCard, "weather_search_back", "Sources & Tuiles") {
+            popSettingsSubpage()
         }
 
         val curPreset = WeatherCities.resolveFromPrefs(prefs)
-        addSettingsHeader(list, "Recherche libre (Open-Meteo)")
+        addSettingsGroupLabel(list, "Rechercher une ville")
 
         val input = EditText(this).apply {
             tag = "weather_search_input"
             setText(weatherSearchQuery)
             setSelection(weatherSearchQuery.length)
-            hint = "Ex: New York, Paris, Tokyo…"
+            hint = "Ex : Lyon, Paris, Tokyo…"
             setHintTextColor(0x66F4F5F7)
             setTextColor(0xFFF4F5F7.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -4022,27 +4109,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = (6 * density).toInt()
+                bottomMargin = (8 * density).toInt()
             }
             val updateInputBg = { focused: Boolean ->
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 8f * density
+                    cornerRadius = 10f * density
                     setColor(if (focused) 0xFF1A1D26.toInt() else 0xFF13151C.toInt())
                     setStroke(
-                        (if (focused) 2f else 1f).let { (it * density).toInt().coerceAtLeast(1) },
-                        if (focused) 0xFFF4F5F7.toInt() else 0x33FFFFFF
+                        ((if (focused) 2f else 1f) * density).toInt().coerceAtLeast(1),
+                        if (focused) 0xFFF5F5F7.toInt() else 0x33FFFFFF
                     )
                 }
             }
             updateInputBg(false)
-            setOnFocusChangeListener { v, hasFocus ->
+            setOnFocusChangeListener { _, hasFocus ->
                 updateInputBg(hasFocus)
                 if (hasFocus) {
+                    settingsFocusZone = SettingsFocusZone.CONTENT
                     currentSettingsFocusKey = "weather_search_input"
-                    b.settingsView.settingsList.post {
-                        if (v.isFocused) settingsFocusIndicator.moveTo(v)
-                    }
+                    updateSettingsFooterBackLabel()
                 }
             }
             setOnEditorActionListener { _, actionId, event ->
@@ -4057,38 +4143,35 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         list.addView(input)
 
-        val searchBtn = ItemSettingsRowBinding.inflate(inflater, list, false)
-        searchBtn.root.setBackgroundResource(R.drawable.bg_settings_action_selector)
-        searchBtn.rowLabel.text = if (weatherSearchInProgress) "Recherche en cours…" else "Rechercher cette ville"
-        searchBtn.rowSub.visibility = View.VISIBLE
-        searchBtn.rowSub.text = "Actuelle : ${curPreset.label}"
-        searchBtn.rowValue.visibility = View.VISIBLE
-        searchBtn.rowValue.text = "OK ▶"
-        searchBtn.root.setOnClickListener {
+        val searchCard = createSettingsGroupCard(list)
+        addGroupActionRow(
+            card = searchCard,
+            key = "weather_search_btn",
+            title = if (weatherSearchInProgress) "Recherche en cours…" else "Rechercher cette ville",
+            subtitle = "Ville actuelle : ${curPreset.label}",
+            valueText = "Chercher ›"
+        ) {
             runWeatherCitySearch(input.text.toString())
         }
-        bindRowFocus(searchBtn, "weather_search_btn", isAction = true)
-        list.addView(searchBtn.root)
 
         if (weatherSearchInProgress) {
-            addSettingsHeader(list, "Résultats")
-            val loadingRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            loadingRow.rowLabel.text = "Interrogation d’Open-Meteo…"
-            bindRowFocus(loadingRow, "weather_loading", isAction = false)
-            list.addView(loadingRow.root)
+            addSettingsGroupLabel(list, "Résultats")
+            val loadCard = createSettingsGroupCard(list)
+            addGroupActionRow(loadCard, "weather_loading", "Recherche en cours…", null, null) {}
         } else if (weatherSearchResults.isNotEmpty()) {
-            addSettingsHeader(list, "Résultats (${weatherSearchResults.size})")
+            addSettingsGroupLabel(list, "Résultats (${weatherSearchResults.size})")
+            val resCard = createSettingsGroupCard(list)
             weatherSearchResults.forEachIndexed { idx, city ->
                 val rowKey = "weather_res_$idx"
-                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-                row.rowLabel.text = city.name
-                row.rowSub.visibility = View.VISIBLE
                 val sub = city.subtitle()
                 val coords = String.format(Locale.US, "%.2f, %.2f", city.latitude, city.longitude)
-                row.rowSub.text = if (sub.isNotEmpty()) "$sub · $coords" else coords
-                row.rowValue.visibility = View.VISIBLE
-                row.rowValue.text = "Choisir"
-                row.root.setOnClickListener {
+                addGroupActionRow(
+                    card = resCard,
+                    key = rowKey,
+                    title = city.name,
+                    subtitle = if (sub.isNotEmpty()) "$sub · $coords" else coords,
+                    valueText = "Choisir"
+                ) {
                     hideSoftKeyboard()
                     prefs.setCustomWeatherCity(city.name, city.latitude, city.longitude)
                     weatherController.clearFailureBackoff()
@@ -4097,21 +4180,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     applySeasonalOverlay()
                     refreshWeatherAsync(force = true)
                     showToast("Météo : ${city.name}")
-                    navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+                    popSettingsSubpage()
                 }
-                bindRowFocus(row, rowKey, isAction = false)
-                list.addView(row.root)
             }
         } else if (weatherSearchQuery.isNotBlank()) {
-            addSettingsHeader(list, "Résultats")
-            val emptyRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-            emptyRow.rowLabel.text = if (weatherSearchError) "Erreur réseau Open-Meteo" else "Aucune ville trouvée"
-            emptyRow.rowSub.visibility = View.VISIBLE
-            emptyRow.rowSub.text = "Vérifie l’orthographe ou réessaie"
-            bindRowFocus(emptyRow, "weather_empty", isAction = false)
-            list.addView(emptyRow.root)
+            addSettingsGroupLabel(list, "Résultats")
+            val emptyCard = createSettingsGroupCard(list)
+            addGroupActionRow(
+                emptyCard,
+                "weather_empty",
+                if (weatherSearchError) "Service météo indisponible" else "Aucune ville trouvée",
+                "Vérifiez l’orthographe ou réessayez",
+                null
+            ) {}
         } else {
-            addSettingsHeader(list, "Accès rapide")
+            addSettingsGroupLabel(list, "Accès rapide")
+            val quickCard = createSettingsGroupCard(list)
             val quickCities = listOf(
                 WeatherCities.CityPreset(WeatherCities.KEY_DEFAULT, LauncherConfig.WEATHER_CITY ?: "Pont-à-Mousson", LauncherConfig.WEATHER_LAT ?: 48.9044, LauncherConfig.WEATHER_LON ?: 6.0542),
                 WeatherCities.CityPreset("paris", "Paris", 48.8566, 2.3522),
@@ -4121,15 +4205,18 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             )
             quickCities.forEach { preset ->
                 val rowKey = "weather_quick_${preset.key}"
-                val row = ItemSettingsRowBinding.inflate(inflater, list, false)
-                row.rowLabel.text = preset.label
                 val isSelected = if (preset.key == WeatherCities.KEY_OFF) {
                     prefs.weatherCityKey == WeatherCities.KEY_OFF
                 } else {
                     curPreset.label.equals(preset.label, ignoreCase = true)
                 }
-                row.rowCheck.visibility = if (isSelected) View.VISIBLE else View.GONE
-                row.root.setOnClickListener {
+                val row = addGroupActionRow(
+                    card = quickCard,
+                    key = rowKey,
+                    title = preset.label,
+                    subtitle = null,
+                    valueText = null
+                ) {
                     hideSoftKeyboard()
                     if (preset.key == WeatherCities.KEY_OFF) {
                         prefs.weatherCityKey = WeatherCities.KEY_OFF
@@ -4147,20 +4234,17 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     applySeasonalOverlay()
                     refreshWeatherAsync(force = true)
                     showToast(if (preset.key == WeatherCities.KEY_OFF) "Météo désactivée" else "Météo : ${preset.label}")
-                    navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
+                    popSettingsSubpage()
                 }
-                bindRowFocus(row, rowKey, isAction = false)
-                list.addView(row.root)
+                row.rowCheck.visibility = if (isSelected) View.VISIBLE else View.GONE
             }
         }
-
-        focusSettingsRowByTag(list, focusKey)
     }
 
     private fun runWeatherCitySearch(rawQuery: String) {
         val q = rawQuery.trim()
         if (q.length < 2) {
-            showToast("Tape au moins 2 lettres pour rechercher une ville")
+            showToast("Tapez au moins 2 lettres pour rechercher une ville")
             return
         }
         hideSoftKeyboard()
@@ -4168,22 +4252,22 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         weatherSearchInProgress = true
         weatherSearchError = false
         weatherSearchResults = emptyList()
-        rebuildWeatherSearchList("weather_search_btn")
+        rebuildSettingsRightColumn("weather_search_btn")
 
         weatherExecutor.execute {
             val result = runCatching { WeatherGeocoder.searchCities(q, count = 8) }
             mainHandler.post {
-                if (currentScreen != Screen.SETTINGS || settingsSubmenu != SettingsSubmenu.WEATHER_SEARCH) return@post
+                if (currentScreen != Screen.SETTINGS || settingsSubpage != SettingsSubpage.WEATHER_SEARCH) return@post
                 weatherSearchInProgress = false
                 result.onSuccess { matches ->
                     weatherSearchError = false
                     weatherSearchResults = matches
                     val nextFocus = if (matches.isNotEmpty()) "weather_res_0" else "weather_search_input"
-                    rebuildWeatherSearchList(nextFocus)
+                    rebuildSettingsRightColumn(nextFocus)
                 }.onFailure {
                     weatherSearchError = true
                     weatherSearchResults = emptyList()
-                    rebuildWeatherSearchList("weather_search_input")
+                    rebuildSettingsRightColumn("weather_search_input")
                 }
             }
         }
@@ -4196,8 +4280,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         otaStatusText = "Interrogation de GitHub Releases…"
         otaAvailableRelease = null
         otaDownloadedApk = null
-        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-            rebuildSettingsSystemList("ota_check")
+        if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+            rebuildSettingsRightColumn("ota_check")
         }
         executor.execute {
             val result = OtaUpdater.checkForUpdate()
@@ -4222,8 +4306,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         showToast(result.message)
                     }
                 }
-                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                    rebuildSettingsSystemList("ota_check")
+                if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                    rebuildSettingsRightColumn("ota_check")
                 }
             }
         }
@@ -4233,15 +4317,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         otaDownloading = true
         otaDownloadPercent = 0
         otaStatusText = "Téléchargement de v${release.versionName}…"
-        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-            rebuildSettingsSystemList("ota_check")
+        if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+            rebuildSettingsRightColumn("ota_check")
         }
         executor.execute {
             val res = OtaUpdater.downloadApk(applicationContext, release.apkUrl) { pct ->
                 mainHandler.post {
                     otaDownloadPercent = pct
-                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                        rebuildSettingsSystemList("ota_check")
+                    if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                        rebuildSettingsRightColumn("ota_check")
                     }
                 }
             }
@@ -4255,8 +4339,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     otaStatusText = "Erreur téléchargement : ${err.message ?: "réseau"}"
                     showToast(otaStatusText!!)
                 }
-                if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                    rebuildSettingsSystemList("ota_check")
+                if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                    rebuildSettingsRightColumn("ota_check")
                 }
             }
         }
@@ -4283,8 +4367,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             mainHandler.post {
                 res.onSuccess { file ->
                     showToast("Configuration exportée : ${file.name}")
-                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                        rebuildSettingsSystemList("config_export")
+                    if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                        rebuildSettingsRightColumn("config_export")
                     }
                 }.onFailure { err ->
                     showToast("Échec export : ${err.message ?: "écriture"}")
@@ -4300,8 +4384,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 res.onSuccess { file ->
                     applyAllPreferencesAfterImport()
                     showToast("Configuration restaurée depuis ${file.name} ✓")
-                    if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.SYSTEM) {
-                        rebuildSettingsSystemList("config_import")
+                    if (currentScreen == Screen.SETTINGS && settingsCategory == SettingsCategory.SYSTEM && settingsSubpage == SettingsSubpage.NONE) {
+                        rebuildSettingsRightColumn("config_import")
                     }
                 }.onFailure { err ->
                     showToast(err.message ?: "Fichier launcher-config.json introuvable")
@@ -4854,13 +4938,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun openImportModal(
         anchor: View? = currentFocus,
-        returnSubmenu: SettingsSubmenu = SettingsSubmenu.APPEARANCE,
+        returnCategory: SettingsCategory = SettingsCategory.SLIDESHOW,
+        returnSubpage: SettingsSubpage = SettingsSubpage.NONE,
         returnFocusKey: String = "import",
         returnScreen: Screen = Screen.SETTINGS,
         initialTab: String? = null
     ) {
+        clearSettingsBackdropBlur()
         importReturnScreen = returnScreen
-        importReturnSubmenu = returnSubmenu
+        importReturnCategory = returnCategory
+        importReturnSubpage = returnSubpage
         importReturnFocusKey = returnFocusKey
         importInitialTab = initialTab
         setScreen(Screen.IMPORT)
@@ -5183,8 +5270,14 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
             else -> {
                 setScreen(Screen.SETTINGS)
-                settingsSubmenu = importReturnSubmenu
-                rebuildSettingsList(importReturnFocusKey)
+                settingsCategory = importReturnCategory
+                settingsSubpage = importReturnSubpage
+                settingsFocusZone = SettingsFocusZone.CONTENT
+                currentSettingsStyle = resolveCurrentSettingsStyle()
+                applySettingsVisualStyle(currentSettingsStyle)
+                applySettingsBackdropBlurIfNeeded()
+                buildSettingsSidebar()
+                rebuildSettingsRightColumn(importReturnFocusKey)
             }
         }
     }
@@ -5196,6 +5289,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         if (screen != Screen.SETTINGS) {
             cancelSettingsScrollMotion()
             stopHealthMonitoring()
+            clearSettingsBackdropBlur()
         }
         if (previousScreen == Screen.DRAWER && screen != Screen.DRAWER && ::drawerAdapter.isInitialized) {
             drawerAdapter.releaseIconCache(b.drawerView.drawerGrid)
@@ -5304,33 +5398,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             Screen.IMPORT -> closeImportToSettings()
             Screen.SEARCH -> closeSearchOverlay(restoreFocus = true)
             Screen.SETTINGS -> {
-                when (settingsSubmenu) {
-                    SettingsSubmenu.HOME_APPS -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "home_apps_menu", forward = false)
-                    }
-                    SettingsSubmenu.HDMI_OVERRIDES -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "hdmi_overrides_menu", forward = false)
-                    }
-                    SettingsSubmenu.WEATHER_SEARCH -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.HOME, "weather_city", forward = false)
-                    }
-                    SettingsSubmenu.TV_HEALTH -> {
-                        stopHealthMonitoring()
-                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_tv_health", forward = false)
-                    }
-                    SettingsSubmenu.AUDIO_PICKER -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.APPEARANCE, "ambient_music_custom", forward = false)
-                    }
-                    SettingsSubmenu.HOME -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_home", forward = false)
-                    }
-                    SettingsSubmenu.APPEARANCE -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_appearance", forward = false)
-                    }
-                    SettingsSubmenu.SYSTEM -> {
-                        navigateSettingsSubmenu(SettingsSubmenu.MAIN, "cat_system", forward = false)
-                    }
-                    SettingsSubmenu.MAIN -> setScreen(Screen.HOME)
+                when (SettingsNavigationMath.resolveBackAction(settingsFocusZone, settingsSubpage != SettingsSubpage.NONE)) {
+                    SettingsBackOutcome.POP_SUBPAGE -> popSettingsSubpage()
+                    SettingsBackOutcome.FOCUS_SIDEBAR -> focusSettingsSidebar(settingsCategory)
+                    SettingsBackOutcome.CLOSE_SETTINGS -> setScreen(Screen.HOME)
                 }
             }
             Screen.DRAWER -> setScreen(Screen.HOME)
@@ -5569,12 +5640,29 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 }
             }
             if (currentScreen == Screen.SETTINGS && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                if (currentFocus is EditText) {
-                    return super.dispatchKeyEvent(event)
+                when (
+                    SettingsNavigationMath.resolveDpadLeftAction(
+                        zone = settingsFocusZone,
+                        hasSubpage = settingsSubpage != SettingsSubpage.NONE,
+                        focusedRowTag = currentFocus?.tag as? String,
+                        isEditingText = currentFocus is EditText
+                    )
+                ) {
+                    DpadLeftOutcome.PASS_TO_VIEW -> return super.dispatchKeyEvent(event)
+                    DpadLeftOutcome.NO_OP -> return true
+                    DpadLeftOutcome.POP_SUBPAGE -> {
+                        popSettingsSubpage()
+                        return true
+                    }
+                    DpadLeftOutcome.FOCUS_SIDEBAR -> {
+                        focusSettingsSidebar(settingsCategory)
+                        return true
+                    }
                 }
-                val tag = currentFocus?.tag as? String
-                if (!SettingsKeyMath.consumesDpadLeft(tag)) {
-                    handleBack()
+            }
+            if (currentScreen == Screen.SETTINGS && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (settingsFocusZone == SettingsFocusZone.SIDEBAR) {
+                    enterSettingsRightColumn()
                     return true
                 }
             }

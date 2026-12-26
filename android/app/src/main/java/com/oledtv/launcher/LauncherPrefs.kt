@@ -90,6 +90,16 @@ class LauncherPrefs(context: Context) {
             WELCOME_TRIGGER_OFF
         )
 
+        const val SETTINGS_STYLE_AUTO = "auto"
+        const val SETTINGS_STYLE_LIQUID_GLASS = "liquid_glass"
+        const val SETTINGS_STYLE_MINIMALIST = "minimalist"
+
+        val SETTINGS_STYLES = listOf(
+            SETTINGS_STYLE_AUTO,
+            SETTINGS_STYLE_LIQUID_GLASS,
+            SETTINGS_STYLE_MINIMALIST
+        )
+
         val SLIDESHOW_INTERVALS_SEC = intArrayOf(5, 10, 15, 30, 60, 300)
         const val DEFAULT_SLIDESHOW_INTERVAL_SEC = 30
         val OLED_PURE_DELAYS_SEC = intArrayOf(120, 300, 600, 900, 0)
@@ -577,4 +587,16 @@ class LauncherPrefs(context: Context) {
         0 -> false
         else -> SeasonalPerfProfile.isLowGpuScore(gpuScore)
     }
+
+    var settingsUiStyle: String
+        get() = SettingsStyleResolver.normalizeOverride(prefs.getString("settings_ui_style_v1_2", null))
+        set(value) {
+            prefs.edit().putString("settings_ui_style_v1_2", SettingsStyleResolver.normalizeOverride(value)).apply()
+        }
+
+    var readabilityVeilMode: String
+        get() = ReadabilityVeilPolicy.normalize(prefs.getString("readability_veil_mode_v1_2", null))
+        set(value) {
+            prefs.edit().putString("readability_veil_mode_v1_2", ReadabilityVeilPolicy.normalize(value)).apply()
+        }
 }

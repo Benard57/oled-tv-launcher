@@ -324,7 +324,7 @@ class AmbientMusicTest {
             "hdmi_style_hdmi1"
         )
         for (tag in valueRows) {
-            assertTrue("DPAD_LEFT should adjust value on '$tag'", SettingsKeyMath.consumesDpadLeft(tag))
+            assertFalse("DPAD_LEFT must never alter or consume value row '$tag' in 2-column settings", SettingsKeyMath.consumesDpadLeft(tag))
         }
     }
 }

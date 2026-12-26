@@ -1,7 +1,7 @@
 {
-  "versionCode": 47,
-  "versionName": "1.1.8",
-  "changelog": "Version v1.1.8 : Traitement photo 4K amélioré dans Upscaler4K avec débruitage streaming faible RAM avant upscaling (lissage chrominance YCbCr + filtre bilatéral préservant les contours sur la luminance Y) et seuil anti-bruit (coring) sur l'Unsharp Mask, intensité réglable (Désactivé / Léger / Moyen / Fort) dans les Paramètres et le portail QR téléphone ; nouvelle option « Diaporama aléatoire » (mélange par cycle sans répétition immédiate, incluse dans la sauvegarde JSON).",
+  "versionCode": 48,
+  "versionName": "1.2.0",
+  "changelog": "Version v1.2.0 : Refonte complète des Paramètres en 2 colonnes (5 catégories unifiées : Apparence & OLED, Diaporama & Photos, Sources & Tuiles, Audio & Ambiance, Général & Système) avec deux rendus adaptatifs selon le score GPU (Liquid Glass sur GPU ≥ 5/9, Minimaliste OLED sans blur ni ombre sur GPU ≤ 4/9), voile de lisibilité réglable et navigation D-pad stricte (DPAD_LEFT et Retour ne modifient jamais un interrupteur).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
