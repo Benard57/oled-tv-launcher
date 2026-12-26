@@ -109,7 +109,9 @@ data class WinterRenderProfile(
     val winterFlakeCount: Int,
     val weatherSnowFlakeCount: Int,
     val frameIntervalMs: Long,
-    val drawTileSnowCaps: Boolean
+    val drawTileSnowCaps: Boolean,
+    val simplifyTiles: Boolean = lightMode,
+    val snowOnlyOnPureBackground: Boolean = lightMode
 )
 
 object SeasonalPerfProfile {
@@ -126,7 +128,9 @@ object SeasonalPerfProfile {
         winterFlakeCount = FULL_WINTER_FLAKE_COUNT,
         weatherSnowFlakeCount = FULL_WEATHER_SNOW_FLAKE_COUNT,
         frameIntervalMs = FULL_FRAME_INTERVAL_MS,
-        drawTileSnowCaps = true
+        drawTileSnowCaps = true,
+        simplifyTiles = false,
+        snowOnlyOnPureBackground = false
     )
 
     val LIGHT_WINTER_PROFILE = WinterRenderProfile(
@@ -134,13 +138,30 @@ object SeasonalPerfProfile {
         winterFlakeCount = LIGHT_WINTER_FLAKE_COUNT,
         weatherSnowFlakeCount = LIGHT_WEATHER_SNOW_FLAKE_COUNT,
         frameIntervalMs = LIGHT_FRAME_INTERVAL_MS,
-        drawTileSnowCaps = false
+        drawTileSnowCaps = false,
+        simplifyTiles = true,
+        snowOnlyOnPureBackground = true
     )
 
     fun isLowGpuScore(gpuScore: Int): Boolean = gpuScore <= LOW_GPU_SCORE_THRESHOLD
 
     fun resolveWinterProfile(gpuScore: Int): WinterRenderProfile =
         if (isLowGpuScore(gpuScore)) LIGHT_WINTER_PROFILE else FULL_WINTER_PROFILE
+
+    /**
+     * Détermine si la couche décor (flocons/guirlandes) doit être rendue à l'instant T :
+     * - Si [snowOnlyOnPureBg] est actif (automatique quand score GPU <= 4/9), les flocons ne s'affichent
+     *   que sur le fond pur / mode ambiant et sont coupés dès que les tuiles sont visibles (zéro overdraw).
+     */
+    fun shouldRenderOverlay(
+        effectsEnabled: Boolean,
+        performanceMode: Boolean,
+        snowOnlyOnPureBg: Boolean,
+        pureBackgroundActive: Boolean
+    ): Boolean {
+        if (!effectsEnabled || performanceMode) return false
+        return !snowOnlyOnPureBg || pureBackgroundActive
+    }
 }
 
 object SeasonalCatalog {

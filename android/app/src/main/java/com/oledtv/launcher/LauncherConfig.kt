@@ -11,12 +11,16 @@ object LauncherConfig {
         class Gradient(vararg val colors: Int) : TileBackground()
         data class Glass(val tintColor: Int) : TileBackground()
 
-        fun toDrawable(cornerRadiusPx: Float, strokeWidthPx: Int = 2): Drawable = when (this) {
+        fun toDrawable(
+            cornerRadiusPx: Float,
+            strokeWidthPx: Int = 2,
+            opaqueLowGpu: Boolean = false
+        ): Drawable = when (this) {
             is Solid -> GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = cornerRadiusPx
                 setColor(color)
-                setStroke(strokeWidthPx, Color.argb(44, 255, 255, 255))
+                setStroke(strokeWidthPx, if (opaqueLowGpu) Color.rgb(48, 56, 70) else Color.argb(44, 255, 255, 255))
             }
             is Gradient -> GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
@@ -24,19 +28,31 @@ object LauncherConfig {
             ).apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = cornerRadiusPx
-                setStroke(strokeWidthPx, Color.argb(46, 255, 255, 255))
+                setStroke(strokeWidthPx, if (opaqueLowGpu) Color.rgb(52, 60, 74) else Color.argb(46, 255, 255, 255))
             }
             is Glass -> {
-                val topLeft = blendWithBase(0x14, 0x19, 0x26, tintColor, 0.20f, 222)
-                val bottomRight = blendWithBase(0x0B, 0x0F, 0x18, tintColor, 0.07f, 214)
-                val border = blendWithBase(0xFF, 0xFF, 0xFF, tintColor, 0.22f, 54)
-                GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(topLeft, bottomRight)
-                ).apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = cornerRadiusPx
-                    setStroke(strokeWidthPx, border)
+                if (opaqueLowGpu) {
+                    // Fond opaque uni sans transparence ni dégradé pour éviter l'overdraw sur GPU <= 4/9
+                    val solidFill = blendWithBase(0x11, 0x16, 0x22, tintColor, 0.18f, 255)
+                    val solidBorder = blendWithBase(0x2E, 0x36, 0x46, tintColor, 0.20f, 255)
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = cornerRadiusPx
+                        setColor(solidFill)
+                        setStroke(strokeWidthPx, solidBorder)
+                    }
+                } else {
+                    val topLeft = blendWithBase(0x14, 0x19, 0x26, tintColor, 0.20f, 222)
+                    val bottomRight = blendWithBase(0x0B, 0x0F, 0x18, tintColor, 0.07f, 214)
+                    val border = blendWithBase(0xFF, 0xFF, 0xFF, tintColor, 0.22f, 54)
+                    GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(topLeft, bottomRight)
+                    ).apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = cornerRadiusPx
+                        setStroke(strokeWidthPx, border)
+                    }
                 }
             }
         }

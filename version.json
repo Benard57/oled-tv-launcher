@@ -1,7 +1,7 @@
 {
-  "versionCode": 41,
-  "versionName": "1.1.2",
-  "changelog": "Version v1.1.2 : Mode Hiver Léger automatique sur TV à GPU modeste (score <= 4/9 : 20 flocons au lieu de 58, cadence décor ~27-28 FPS, guirlandes 100 % drawBitmap sans allocation, D-pad maintenu à 60 FPS, release() propre des bitmaps) et persistance anti-régression du score GPU dans SharedPreferences (SCORER_VERSION = 2, restauration immédiate même si EGL renvoie null, jamais écrasé par 0/Inconnu, bouton Recalculer le score GPU dans Santé TV). Validé sur Philips 55POS901F/12 (Android 8, QM161E, 51 Mo PSS).",
+  "versionCode": 42,
+  "versionName": "1.1.3",
+  "changelog": "Version v1.1.3 : Mode léger anti-overdraw automatique (score GPU <= 4/9) : suppression des ombres/élévations/glows, des fonds semi-transparents et des FBO hardware inutiles sur les tuiles et le voile de lisibilité (focus net ultra réactif), et flocons réservés au fond pur / mode ambiant quand les tuiles sont affichées (option activable dans Paramètres › Apparence & Effets). Rendu complet conservé sur GPU >= 5/9. Validé sur Philips 55POS901F/12 (Android 8, QM161E).",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

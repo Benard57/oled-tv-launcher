@@ -119,4 +119,53 @@ class SeasonalEffectsTest {
         philipsLight.release()
         fullWinter.release()
     }
+
+    @Test
+    fun lowGpuAntiOverdrawSimplifiesTilesAndRestrictsSnowToPureBackground() {
+        // Score GPU <= 4/9 (Philips 55POS901F/12 = 3/9) : tuiles simplifiées + flocons sur fond pur uniquement
+        val lowProfile = SeasonalPerfProfile.resolveWinterProfile(3)
+        assertTrue(lowProfile.simplifyTiles)
+        assertTrue(lowProfile.snowOnlyOnPureBackground)
+
+        // Tuiles visibles -> flocons coupés ; Fond pur / mode ambiant -> flocons affichés
+        assertFalse(
+            SeasonalPerfProfile.shouldRenderOverlay(
+                effectsEnabled = true,
+                performanceMode = false,
+                snowOnlyOnPureBg = lowProfile.snowOnlyOnPureBackground,
+                pureBackgroundActive = false
+            )
+        )
+        assertTrue(
+            SeasonalPerfProfile.shouldRenderOverlay(
+                effectsEnabled = true,
+                performanceMode = false,
+                snowOnlyOnPureBg = lowProfile.snowOnlyOnPureBackground,
+                pureBackgroundActive = true
+            )
+        )
+
+        // Score GPU >= 5/9 : rendu complet conservé même par-dessus les tuiles
+        val fullProfile = SeasonalPerfProfile.resolveWinterProfile(5)
+        assertFalse(fullProfile.simplifyTiles)
+        assertFalse(fullProfile.snowOnlyOnPureBackground)
+        assertTrue(
+            SeasonalPerfProfile.shouldRenderOverlay(
+                effectsEnabled = true,
+                performanceMode = false,
+                snowOnlyOnPureBg = fullProfile.snowOnlyOnPureBackground,
+                pureBackgroundActive = false
+            )
+        )
+
+        // Mode Performance coupe toujours l'overlay même sur fond pur
+        assertFalse(
+            SeasonalPerfProfile.shouldRenderOverlay(
+                effectsEnabled = true,
+                performanceMode = true,
+                snowOnlyOnPureBg = false,
+                pureBackgroundActive = true
+            )
+        )
+    }
 }

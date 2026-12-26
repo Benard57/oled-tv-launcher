@@ -547,4 +547,22 @@ class LauncherPrefs(context: Context) {
         set(value) {
             prefs.edit().putInt("perf_scorer_version_v3_1", value).apply()
         }
+
+    /**
+     * Mode « Flocons sur fond pur uniquement » :
+     * -1 = Auto (activé si score GPU <= 4/9, désactivé si >= 5/9),
+     *  1 = Activé (flocons masqués quand les tuiles sont visibles),
+     *  0 = Désactivé (flocons affichés même par-dessus les tuiles).
+     */
+    var snowOnlyOnPureBgPref: Int
+        get() = prefs.getInt("snow_only_on_pure_bg_v1_1_3", -1)
+        set(value) {
+            prefs.edit().putInt("snow_only_on_pure_bg_v1_1_3", value.coerceIn(-1, 1)).apply()
+        }
+
+    fun resolveSnowOnlyOnPureBg(gpuScore: Int): Boolean = when (snowOnlyOnPureBgPref) {
+        1 -> true
+        0 -> false
+        else -> SeasonalPerfProfile.isLowGpuScore(gpuScore)
+    }
 }

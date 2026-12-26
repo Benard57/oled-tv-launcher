@@ -499,13 +499,23 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun applySeasonalOverlay() {
         val perfScore = DevicePerfProbe.evaluateNow(this, prefs).score
+        val lowGpu = SeasonalPerfProfile.isLowGpuScore(perfScore)
+        UiMotion.lowGpuTileMode = lowGpu
+        b.bgVeil.setLowGpuMode(lowGpu)
+        if (lowGpu) {
+            b.spotifyMiniBar.elevation = 0f
+            b.weatherContainer.elevation = 0f
+        }
+        val pureActive = ::oledProtection.isInitialized && oledProtection.isPureModeActive
         b.seasonalOverlay.configure(
             enabled = prefs.seasonalEffectsEnabled,
             effectMode = prefs.seasonalEffectMode,
             performanceMode = prefs.performanceMode,
             liveWeatherCode = lastWeatherReading?.weatherCode,
             garlandEnabled = prefs.isGarlandEnabled,
-            gpuPerfScore = perfScore
+            gpuPerfScore = perfScore,
+            pureBackgroundActive = pureActive,
+            snowOnlyOnPureBg = prefs.resolveSnowOnlyOnPureBg(perfScore)
         )
     }
 
@@ -651,6 +661,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private fun onPureWallpaperModeChanged(active: Boolean) {
         if (active) {
             if (prefs.bgMode == LauncherPrefs.BG_PHOTO && slideshowController.isRunning()) {
+                applySeasonalOverlay()
                 return
             }
             if (prefs.hasCustomPhoto(this)) {
@@ -661,10 +672,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             }
         } else {
             if (prefs.bgMode == LauncherPrefs.BG_PHOTO && slideshowController.isRunning()) {
+                applySeasonalOverlay()
                 return
             }
             applyBackground()
         }
+        applySeasonalOverlay()
     }
 
     private fun applyBackground() {
@@ -1711,7 +1724,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         radius: Float,
         strokePx: Int
     ) {
-        item.tileBox.background = spec.bg.toDrawable(radius, strokePx)
+        val lowGpu = UiMotion.lowGpuTileMode
+        item.tileBox.background = spec.bg.toDrawable(radius, strokePx, opaqueLowGpu = lowGpu)
+        if (lowGpu) {
+            item.tileBox.elevation = 0f
+            item.tileLabel.setShadowLayer(0f, 0f, 0f, 0)
+        }
         item.tileLabel.text = spec.label
         if (spec.wordmark != null) {
             item.tileIcon.visibility = View.GONE
@@ -1748,6 +1766,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun bindHomeAppFocus(item: ItemAppTileBinding, root: View) {
+        if (UiMotion.lowGpuTileMode) {
+            item.tileBox.elevation = 0f
+            item.tileLabel.setShadowLayer(0f, 0f, 0f, 0)
+        }
         root.setOnFocusChangeListener { v, hasFocus ->
             UiMotion.animateTileFocus(
                 tileBox = item.tileBox,
@@ -1843,7 +1865,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val wideIcon = resolvedStyle?.wideIcon ?: console.wideIcon
         val density = resources.displayMetrics.density
         val strokePx = (1f * density).toInt().coerceAtLeast(1)
-        tileBox.background = bg.toDrawable(radius, strokePx)
+        val lowGpu = UiMotion.lowGpuTileMode
+        tileBox.background = bg.toDrawable(radius, strokePx, opaqueLowGpu = lowGpu)
+        if (lowGpu) {
+            tileBox.elevation = 0f
+        }
         iconView.setImageResource(iconRes)
 
         val targetW = ((if (wideIcon) 70 else 40) * density).toInt()
@@ -2651,6 +2677,23 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         bindSquishyToggleRow(decorRow, "seasonal_decor", { prefs.isGarlandEnabled }, toggleDecor)
         list.addView(decorRow.root)
+
+        val pureSnowRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        pureSnowRow.rowLabel.text = "Flocons sur fond pur uniquement"
+        pureSnowRow.rowSub.visibility = View.VISIBLE
+        pureSnowRow.rowSub.text = "Masque la neige sur les tuiles pour éviter l’overdraw (auto si GPU ≤ 4/9)"
+        val currentPureSnow = {
+            val score = DevicePerfProbe.evaluateNow(this, prefs).score
+            prefs.resolveSnowOnlyOnPureBg(score)
+        }
+        val togglePureSnow = {
+            val next = !currentPureSnow()
+            prefs.snowOnlyOnPureBgPref = if (next) 1 else 0
+            updateSquishyToggleInPlace(pureSnowRow, next, animate = true)
+            applySeasonalOverlay()
+        }
+        bindSquishyToggleRow(pureSnowRow, "seasonal_pure_bg_only", currentPureSnow, togglePureSnow)
+        list.addView(pureSnowRow.root)
 
         addSettingsHeader(list, "Musique d’ambiance")
 

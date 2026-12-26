@@ -28,6 +28,14 @@ object UiMotion {
     @Volatile
     var reducedMotion: Boolean = false
 
+    /**
+     * Mode anti-overdraw automatique quand le score GPU <= 4/9 :
+     * coupe élévation/ombres, scale et withLayer() (FBO hardware) sur les tuiles au focus,
+     * en gardant uniquement la bordure nette de focus ultra réactive.
+     */
+    @Volatile
+    var lowGpuTileMode: Boolean = false
+
     val EASE_OUT = PathInterpolator(0.23f, 1f, 0.32f, 1f)
     val EASE_IN_OUT = PathInterpolator(0.77f, 0f, 0.175f, 1f)
     val FAST_OUT_SLOW_IN = PathInterpolator(0.4f, 0f, 0.2f, 1f)
@@ -151,6 +159,12 @@ object UiMotion {
         tileBox.rotation = 0f
         tileBox.translationX = 0f
         tileBox.translationY = 0f
+        if (lowGpuTileMode) {
+            tileBox.elevation = 0f
+            tileBox.scaleX = 1f
+            tileBox.scaleY = 1f
+            return
+        }
         val targetScale = if (hasFocus) 1.04f else 1f
         if (reducedMotion) {
             tileBox.scaleX = targetScale

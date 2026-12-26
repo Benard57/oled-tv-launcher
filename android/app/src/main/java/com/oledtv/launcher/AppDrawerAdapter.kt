@@ -150,11 +150,16 @@ class AppDrawerAdapter(
             lp.marginEnd = (22f * density).toInt()
             b.root.layoutParams = lp
 
+            val lowGpu = UiMotion.lowGpuTileMode
+            if (lowGpu) {
+                b.tileBox.elevation = 0f
+                b.tileLabel.setShadowLayer(0f, 0f, 0f, 0)
+            }
             b.tileLabel.text = app.label
             val spec = app.matchedSpec
             if (spec != null) {
                 boundPackage = null
-                b.tileBox.background = spec.bg.toDrawable(radius, strokePx)
+                b.tileBox.background = spec.bg.toDrawable(radius, strokePx, opaqueLowGpu = lowGpu)
                 if (spec.wordmark != null) {
                     b.tileIcon.setImageDrawable(null)
                     b.tileIcon.visibility = View.GONE
@@ -176,7 +181,7 @@ class AppDrawerAdapter(
                 val hue = (abs(app.label.hashCode()) % 360).toFloat()
                 val tintColor = Color.HSVToColor(floatArrayOf(hue, 0.42f, 0.72f))
                 b.tileBox.background = LauncherConfig.TileBackground.Glass(tintColor)
-                    .toDrawable(radius, strokePx)
+                    .toDrawable(radius, strokePx, opaqueLowGpu = lowGpu)
                 val cached = iconCache[app.packageName] ?: app.bannerOrIcon
                 if (cached != null) {
                     applyThirdPartyDrawable(cached)

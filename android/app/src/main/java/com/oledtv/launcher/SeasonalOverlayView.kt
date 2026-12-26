@@ -78,10 +78,17 @@ class SeasonalOverlayView @JvmOverloads constructor(
         performanceMode: Boolean = false,
         liveWeatherCode: Int? = null,
         garlandEnabled: Boolean = true,
-        gpuPerfScore: Int = DevicePerfScorer.MAX_SCORE
+        gpuPerfScore: Int = DevicePerfScorer.MAX_SCORE,
+        pureBackgroundActive: Boolean = false,
+        snowOnlyOnPureBg: Boolean = SeasonalPerfProfile.isLowGpuScore(gpuPerfScore)
     ) {
-        val effectiveEnabled = enabled && !performanceMode
-        val nextKey = if (!effectiveEnabled) {
+        val allowedNow = SeasonalPerfProfile.shouldRenderOverlay(
+            effectsEnabled = enabled,
+            performanceMode = performanceMode,
+            snowOnlyOnPureBg = snowOnlyOnPureBg,
+            pureBackgroundActive = pureBackgroundActive
+        )
+        val nextKey = if (!allowedNow) {
             "none"
         } else {
             SeasonalCatalog.resolveActiveEffectKey(
@@ -95,7 +102,7 @@ class SeasonalOverlayView @JvmOverloads constructor(
         val keyChanged = nextKey != activeEffectKey
         val winterProfileChanged = nextProfile.lightMode != winterProfile.lightMode &&
             (nextKey == "season:winter" || nextKey == "weather:snow")
-        effectsEnabled = effectiveEnabled && nextKey != "none"
+        effectsEnabled = allowedNow && nextKey != "none"
         activeEffectKey = nextKey
         winterProfile = nextProfile
 

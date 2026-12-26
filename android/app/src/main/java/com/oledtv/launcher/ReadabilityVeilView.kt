@@ -25,9 +25,24 @@ class ReadabilityVeilView @JvmOverloads constructor(
     private val linearPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ovalMatrix = Matrix()
     private var lightTopMode = false
+    private var lowGpuMode = false
 
     init {
         setLayerType(LAYER_TYPE_HARDWARE, null)
+    }
+
+    /**
+     * En mode GPU modeste (score <= 4/9) : retire LAYER_TYPE_HARDWARE (évite un FBO plein écran)
+     * et coupe le shader radial plein écran pour limiter l'overdraw.
+     */
+    fun setLowGpuMode(enabled: Boolean) {
+        if (lowGpuMode == enabled) return
+        lowGpuMode = enabled
+        setLayerType(if (enabled) LAYER_TYPE_NONE else LAYER_TYPE_HARDWARE, null)
+        if (width > 0 && height > 0) {
+            rebuildShaders(width, height)
+            invalidate()
+        }
     }
 
     fun setLightTopMode(isLightTop: Boolean) {
@@ -108,7 +123,7 @@ class ReadabilityVeilView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawRect(0f, 0f, width.toFloat(), height * 0.28f, topScrimPaint)
-        if (!lightTopMode && radialPaint.shader != null) {
+        if (!lightTopMode && !lowGpuMode && radialPaint.shader != null) {
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), radialPaint)
         }
         canvas.drawRect(0f, height * 0.28f, width.toFloat(), height.toFloat(), linearPaint)
