@@ -288,4 +288,71 @@ class AmbientMusicTest {
         assertTrue(s4 > s0 && s8 > s4 && sEnd > s8)
         assertEquals(target, sEnd, 0.0001f)
     }
+
+    @Test
+    fun systemVolumeMathMapsStreamMusicStepsMuteAndBounds() {
+        assertEquals(1, SystemVolumeMath.stepSizeForMax(15))
+        assertEquals(1, SystemVolumeMath.stepSizeForMax(25))
+        assertEquals(3, SystemVolumeMath.stepSizeForMax(60))
+        assertEquals(5, SystemVolumeMath.stepSizeForMax(100))
+
+        assertEquals(0, SystemVolumeMath.percentFromStream(0, 15))
+        assertEquals(53, SystemVolumeMath.percentFromStream(8, 15))
+        assertEquals(100, SystemVolumeMath.percentFromStream(15, 15))
+        assertEquals(0, SystemVolumeMath.percentFromStream(8, 15, isMuted = true))
+
+        assertEquals("0 % (Muet)", SystemVolumeMath.formatVolumeLabel(0, 15))
+        assertEquals("0 % (Muet)", SystemVolumeMath.formatVolumeLabel(10, 15, isMuted = true))
+        assertEquals("50 %", SystemVolumeMath.formatVolumeLabel(30, 60))
+
+        assertEquals(0, SystemVolumeMath.stepStreamVolume(0, 15, -1, wrap = false))
+        assertEquals(15, SystemVolumeMath.stepStreamVolume(15, 15, 1, wrap = false))
+        assertEquals(0, SystemVolumeMath.stepStreamVolume(15, 15, 1, wrap = true))
+        assertEquals(15, SystemVolumeMath.stepStreamVolume(0, 15, -1, wrap = true))
+        assertEquals(33, SystemVolumeMath.stepStreamVolume(30, 60, 1, wrap = false))
+        assertEquals(27, SystemVolumeMath.stepStreamVolume(30, 60, -1, wrap = false))
+
+        assertEquals(false to true, SystemVolumeMath.arrowBounds(0, 15))
+        assertEquals(true to true, SystemVolumeMath.arrowBounds(7, 15))
+        assertEquals(true to false, SystemVolumeMath.arrowBounds(15, 15))
+        assertEquals(false to true, SystemVolumeMath.arrowBounds(10, 15, isMuted = true))
+    }
+
+    @Test
+    fun settingsDpadLeftNeverTogglesSwitchRows() {
+        val toggleRows = listOf(
+            "oled_protection_toggle",
+            "performance_mode_toggle",
+            "seasonal_decor",
+            "seasonal_pure_bg_only",
+            "weather_widget_toggle",
+            "show_soundbar_toggle",
+            "ambient_music_toggle",
+            "ambient_music_auto_seasonal",
+            "sys_spotify_cloud_oauth",
+            null
+        )
+        for (tag in toggleRows) {
+            assertFalse("DPAD_LEFT must go back on toggle '$tag'", SettingsKeyMath.consumesDpadLeft(tag))
+        }
+
+        val valueRows = listOf(
+            "media_music_volume",
+            "ambient_music_volume",
+            "bg_mode_cycle",
+            "slideshow_interval",
+            "seasonal_effect_mode",
+            "ambient_audio_source",
+            "ambient_music_track",
+            "ambient_music_mode",
+            "oled_pure_delay",
+            "welcome_anim_trigger",
+            "welcome_anim_mode",
+            "console_hdmi1",
+            "hdmi_style_hdmi1"
+        )
+        for (tag in valueRows) {
+            assertTrue("DPAD_LEFT should adjust value on '$tag'", SettingsKeyMath.consumesDpadLeft(tag))
+        }
+    }
 }

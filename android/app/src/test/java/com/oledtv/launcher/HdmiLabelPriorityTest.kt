@@ -50,19 +50,58 @@ class HdmiLabelPriorityTest {
     }
 
     @Test
-    fun dynamicSystemLabelOnPrimaryOverridesStaticCustomLabel() {
+    fun customLabelTakesPriorityOverSystemLabelOnSameInput() {
         val primary = HdmiLabelPriorityResolver.InputLabels(
-            systemLabel = "PlayStation 5",
-            customLabel = "Lecteur Blu-ray",
+            systemLabel = "Playback 1",
+            customLabel = "Canal+",
             state = TvInputManager.INPUT_STATE_CONNECTED
         )
 
+        assertEquals("Canal+", HdmiLabelPriorityResolver.extractPreferredLabel(primary))
         val resolved = HdmiLabelPriorityResolver.resolve(primary, emptyList())
-        assertEquals("PlayStation 5", resolved)
-        assertEquals(
-            HdmiCecStyleResolver.DeviceCategory.PLAYSTATION,
-            HdmiCecStyleResolver.resolve(resolved)?.category
+        assertEquals("Canal+", resolved)
+        val (style, displayName) = HdmiCecStyleResolver.resolveWithOverride(resolved, HdmiCecStyleResolver.OVERRIDE_AUTO)
+        assertEquals(HdmiCecStyleResolver.DeviceCategory.CANAL_DECODER, style?.category)
+        assertEquals(R.drawable.ic_canalplus, style?.iconRes)
+        assertEquals("Canal+", displayName)
+    }
+
+    @Test
+    fun customLabelOnPrimaryTakesPriorityOverGenericPlaybackCecChild() {
+        val primary = HdmiLabelPriorityResolver.InputLabels(
+            systemLabel = "HDMI 2",
+            customLabel = "Canal+",
+            state = TvInputManager.INPUT_STATE_CONNECTED
         )
+        val genericChild = HdmiLabelPriorityResolver.InputLabels(
+            systemLabel = "Playback 1",
+            customLabel = null,
+            state = TvInputManager.INPUT_STATE_CONNECTED
+        )
+
+        val resolved = HdmiLabelPriorityResolver.resolve(primary, listOf(genericChild))
+        assertEquals("Canal+", resolved)
+    }
+
+    @Test
+    fun genericPlayback1MapsToLecteurBlurayWhenNoCustomLabel() {
+        val primary = HdmiLabelPriorityResolver.InputLabels(
+            systemLabel = "HDMI 3",
+            customLabel = null,
+            state = TvInputManager.INPUT_STATE_CONNECTED
+        )
+        val playbackChild = HdmiLabelPriorityResolver.InputLabels(
+            systemLabel = "Playback 1",
+            customLabel = null,
+            state = TvInputManager.INPUT_STATE_CONNECTED
+        )
+
+        val resolved = HdmiLabelPriorityResolver.resolve(primary, listOf(playbackChild))
+        assertEquals("Playback 1", resolved)
+        val (style, displayName) = HdmiCecStyleResolver.resolveWithOverride(resolved, HdmiCecStyleResolver.OVERRIDE_AUTO)
+        assertEquals(HdmiCecStyleResolver.DeviceCategory.BLURAY_PLAYER, style?.category)
+        assertEquals(R.drawable.ic_bluray, style?.iconRes)
+        assertEquals("Lecteur Blu-ray", displayName)
     }
 
     @Test

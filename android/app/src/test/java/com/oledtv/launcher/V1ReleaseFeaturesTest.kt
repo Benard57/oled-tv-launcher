@@ -13,16 +13,16 @@ import kotlin.random.Random
 class V1ReleaseFeaturesTest {
 
     @Test
-    fun `versionCode 42 with versionName 1_1_3 is treated as an OTA upgrade over 1_1_2`() {
-        assertEquals(42, BuildConfig.VERSION_CODE)
-        assertEquals("1.1.3", BuildConfig.VERSION_NAME)
-        assertEquals("OLED TV LAUNCHER  ·  V1.1.3", WelcomeOverlayView.formatSubtitle())
+    fun `versionCode 43 with versionName 1_1_4 is treated as an OTA upgrade over 1_1_3`() {
+        assertEquals(43, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.4", BuildConfig.VERSION_NAME)
+        assertEquals("OLED TV LAUNCHER  ·  V1.1.4", WelcomeOverlayView.formatSubtitle())
 
         val json = """
             {
-              "versionCode": 42,
-              "versionName": "1.1.3",
-              "changelog": "Version v1.1.3 : Mode léger anti-overdraw et flocons réservés au fond pur",
+              "versionCode": 43,
+              "versionName": "1.1.4",
+              "changelog": "Version v1.1.4 : HDMI-CEC Blu-ray/Canal+, DPAD_LEFT Paramètres & volume STREAM_MUSIC",
               "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
               "apks": {
                 "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
@@ -32,10 +32,10 @@ class V1ReleaseFeaturesTest {
         """.trimIndent()
         val release = OtaUpdateParser.parseReleaseInfo(json, "tv")
         assertNotNull(release)
-        assertEquals(42, release!!.versionCode)
-        assertEquals("1.1.3", release.versionName)
-        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 41, remote = release))
-        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 42, remote = release))
+        assertEquals(43, release!!.versionCode)
+        assertEquals("1.1.4", release.versionName)
+        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 42, remote = release))
+        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 43, remote = release))
     }
 
     @Test

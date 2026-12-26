@@ -98,7 +98,7 @@ object HdmiCecStyleResolver {
         defaultDisplayName = "Freebox"
     )
 
-    /** Canal+ / Le Décodeur : noir & blanc minimaliste + logo Canal+. */
+    /** Canal+ / Le Décodeur : noir & blanc minimaliste + logo officiel Canal+. */
     val CANAL_STYLE = DeviceVisualStyle(
         category = DeviceCategory.CANAL_DECODER,
         bg = LauncherConfig.TileBackground.Gradient(
@@ -106,7 +106,7 @@ object HdmiCecStyleResolver {
             0xFF161922.toInt(),
             0xFF262B38.toInt()
         ),
-        iconRes = R.drawable.ic_brand_canalplus,
+        iconRes = R.drawable.ic_canalplus,
         wideIcon = true,
         defaultDisplayName = "Canal+"
     )
@@ -119,7 +119,7 @@ object HdmiCecStyleResolver {
             0xFF13335E.toInt(),
             0xFF5D7FA3.toInt()
         ),
-        iconRes = R.drawable.ic_brand_bluray,
+        iconRes = R.drawable.ic_bluray,
         wideIcon = true,
         defaultDisplayName = "Lecteur Blu-ray"
     )
@@ -168,7 +168,9 @@ object HdmiCecStyleResolver {
     private val orangeRegex = Regex(
         "(\\borange\\b|\\blivebox\\b|\\buhd\\b|\\bdecodeur\\b|\\bsagemcom\\b|\\brecept\\.?\\s*numerique\\b|\\brecepteur\\s*numerique\\b)"
     )
-    private val blurayRegex = Regex("(blu[-\\s]?ray|\\bbd\\b|panasonic|ub\\s?9000|ub\\s?820|ub\\s?450|\\bdvd\\b)")
+    private val blurayRegex = Regex(
+        "(blu[-\\s]?ray|\\bbd\\b|\\bbd[-\\s]?player\\b|\\bplayback(\\s*\\d+)?\\b|\\bplayer(\\s*\\d+)?\\b|\\bdisc(\\s*player)?\\b|\\bdvd\\b|\\bpanasonic\\b|\\bub\\s?9000\\b|\\bub\\s?820\\b|\\bub\\s?450\\b|\\bub\\s?420\\b|\\bub\\s?150\\b|\\bdp[-\\s]?ub\\d+\\b)"
+    )
     private val freeRegex = Regex(
         "(\\bfreebox\\b|\\bfree\\b|\\bfree\\s*tv\\b|\\bpop\\b|\\bdelta\\b|\\bultra\\b|\\bdevialet\\b|\\brevolution\\b)"
     )
@@ -250,6 +252,9 @@ object HdmiCecStyleResolver {
         if (rawName.isNullOrBlank()) return null
         if (style?.category == DeviceCategory.ORANGE_DECODER && genericReceptRegex.matches(normalize(rawName))) {
             return "Orange TV"
+        }
+        if (style?.category == DeviceCategory.BLURAY_PLAYER) {
+            return BLURAY_STYLE.defaultDisplayName ?: "Lecteur Blu-ray"
         }
         return rawName
     }

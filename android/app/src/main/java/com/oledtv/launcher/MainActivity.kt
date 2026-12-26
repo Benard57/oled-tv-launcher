@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -180,6 +181,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var healthFpsRowRef: ItemSettingsRowBinding? = null
     private var healthGpuRowRef: ItemSettingsRowBinding? = null
     private var healthOledRowRef: ItemSettingsRowBinding? = null
+    private var mediaVolumeRowRef: ItemSettingsRowBinding? = null
+    private val systemAudioManager: AudioManager? by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
 
     private val toastHideRunnable = Runnable {
         b.toastView.animate().alpha(0f).setDuration(180).withEndAction {
@@ -220,6 +225,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private val clockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             updateDateText()
+        }
+    }
+
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val streamType = intent?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", AudioManager.STREAM_MUSIC)
+                ?: AudioManager.STREAM_MUSIC
+            if (streamType == AudioManager.STREAM_MUSIC) {
+                refreshMediaVolumeRowIfVisible()
+            }
         }
     }
 
@@ -346,6 +361,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             addAction(Intent.ACTION_DATE_CHANGED)
         }
         registerReceiver(clockReceiver, filter)
+        val volumeFilter = IntentFilter().apply {
+            addAction("android.media.VOLUME_CHANGED_ACTION")
+            addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, volumeReceiver, volumeFilter, ContextCompat.RECEIVER_EXPORTED)
+        }
         hdmiController.registerChangeListener(mainHandler) { refreshHdmiOnly() }
         registerNetworkCallback()
         updateDateText()
@@ -440,6 +462,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         activityResumed = false
         stopHealthMonitoring()
         runCatching { unregisterReceiver(clockReceiver) }
+        runCatching { unregisterReceiver(volumeReceiver) }
         unregisterNetworkCallback()
         hdmiController.unregisterChangeListener()
         updateSeasonalOverlayActive()
@@ -2110,6 +2133,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         if (settingsSubmenu != SettingsSubmenu.TV_HEALTH) {
             stopHealthMonitoring()
         }
+        if (settingsSubmenu != SettingsSubmenu.APPEARANCE) {
+            mediaVolumeRowRef = null
+        }
         when (settingsSubmenu) {
             SettingsSubmenu.MAIN -> rebuildSettingsMainList(focusKey)
             SettingsSubmenu.HOME -> rebuildSettingsHomeList(focusKey)
@@ -2929,8 +2955,53 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             list.addView(modeRow.root)
         }
 
+        val mediaVolRow = ItemSettingsRowBinding.inflate(inflater, list, false)
+        mediaVolRow.rowLabel.text = "Volume musique"
+        mediaVolRow.rowSub.visibility = View.VISIBLE
+        mediaVolRow.rowSub.text = "Volume multimédia système (Spotify, musique, TV)"
+        mediaVolRow.rowArrowLeft.visibility = View.VISIBLE
+        mediaVolRow.rowValue.visibility = View.VISIBLE
+        mediaVolRow.rowArrowRight.visibility = View.VISIBLE
+        mediaVolumeRowRef = mediaVolRow
+        refreshMediaVolumeRow(mediaVolRow)
+        val adjustMediaVolume = { delta: Int, wrap: Boolean ->
+            val am = systemAudioManager
+            if (am != null) {
+                val maxVol = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+                if (maxVol > 0) {
+                    val isMuted = runCatching { am.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+                    val curVol = if (isMuted) 0 else runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+                    val nextVol = SystemVolumeMath.stepStreamVolume(curVol, maxVol, delta, wrap)
+                    runCatching {
+                        if (isMuted && nextVol > 0) {
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                        }
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                    }
+                }
+            }
+            refreshMediaVolumeRow(mediaVolRow)
+        }
+        mediaVolRow.root.setOnClickListener { adjustMediaVolume(1, true) }
+        mediaVolRow.root.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    adjustMediaVolume(-1, false)
+                    return@setOnKeyListener true
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    adjustMediaVolume(1, false)
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+        bindRowFocus(mediaVolRow, "media_music_volume", isAction = false)
+        list.addView(mediaVolRow.root)
+
         val musicVolRow = ItemSettingsRowBinding.inflate(inflater, list, false)
-        musicVolRow.rowLabel.text = "Volume musique"
+        musicVolRow.rowLabel.text = "Volume ambiance (local)"
+        musicVolRow.rowSub.visibility = View.VISIBLE
+        musicVolRow.rowSub.text = "Gain interne des pistes locales du launcher"
         musicVolRow.rowArrowLeft.visibility = View.VISIBLE
         musicVolRow.rowValue.visibility = View.VISIBLE
         musicVolRow.rowArrowRight.visibility = View.VISIBLE
@@ -3542,6 +3613,23 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
+    private fun refreshMediaVolumeRow(row: ItemSettingsRowBinding) {
+        val am = systemAudioManager
+        val maxVol = am?.let { runCatching { it.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0) } ?: 0
+        val curVol = am?.let { runCatching { it.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0) } ?: 0
+        val isMuted = am?.let { runCatching { it.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false) } ?: false
+        row.rowValue.text = SystemVolumeMath.formatVolumeLabel(curVol, maxVol, isMuted)
+        val (canLeft, canRight) = SystemVolumeMath.arrowBounds(curVol, maxVol, isMuted)
+        updateBoundedArrows(row, canLeft, canRight)
+    }
+
+    private fun refreshMediaVolumeRowIfVisible() {
+        val row = mediaVolumeRowRef ?: return
+        if (currentScreen == Screen.SETTINGS && settingsSubmenu == SettingsSubmenu.APPEARANCE && row.root.isAttachedToWindow) {
+            refreshMediaVolumeRow(row)
+        }
+    }
+
     private fun updateBoundedArrows(row: ItemSettingsRowBinding, canLeft: Boolean, canRight: Boolean) {
         row.rowArrowLeft.alpha = if (canLeft) 1f else 0.25f
         row.rowArrowRight.alpha = if (canRight) 1f else 0.25f
@@ -3579,15 +3667,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             density = density
         )
         row.root.setOnClickListener { onToggle() }
-        row.root.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-            ) {
-                onToggle()
-                return@setOnKeyListener true
-            }
-            false
-        }
         bindRowFocus(row, key, isAction = false, toggleStateProvider = checkedProvider)
     }
 
@@ -4432,15 +4511,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                         renderOnboardingStep(keepFocus = true, focusTag = "onb_oled")
                     }
                     oledRow.root.setOnClickListener { toggleOled() }
-                    oledRow.root.setOnKeyListener { _, keyCode, event ->
-                        if (event.action == KeyEvent.ACTION_DOWN &&
-                            (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-                        ) {
-                            toggleOled()
-                            return@setOnKeyListener true
-                        }
-                        false
-                    }
                     bindOnboardingRowFocus(oledRow, "onb_oled", toggleChecked = prefs.oledProtectionEnabled)
                     list.addView(oledRow.root)
                 } else {
@@ -5512,32 +5582,19 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     return true
                 }
             }
+            if (currentScreen == Screen.SETTINGS &&
+                (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+                    event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                    event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)
+            ) {
+                mainHandler.post { refreshMediaVolumeRowIfVisible() }
+            }
             if (currentScreen == Screen.SETTINGS && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 if (currentFocus is EditText) {
                     return super.dispatchKeyEvent(event)
                 }
                 val tag = currentFocus?.tag as? String
-                val consumesLeftRight = tag != null && (
-                    tag.startsWith("console_") ||
-                        tag.startsWith("hdmi_style_") ||
-                        tag.startsWith("fav_app_") ||
-                        tag == "bg_mode_cycle" ||
-                        tag == "oled_protection_toggle" ||
-                        tag == "oled_pure_delay" ||
-                        tag == "performance_mode_toggle" ||
-                        tag == "seasonal_effect_mode" ||
-                        tag == "seasonal_toggle" ||
-                        tag == "seasonal_decor" ||
-                        tag == "ambient_audio_source" ||
-                        tag == "ambient_music_toggle" ||
-                        tag == "ambient_music_auto_seasonal" ||
-                        tag == "ambient_music_track" ||
-                        tag == "ambient_music_mode" ||
-                        tag == "ambient_music_volume" ||
-                        tag == "slideshow_interval" ||
-                        tag == "show_soundbar_toggle"
-                    )
-                if (!consumesLeftRight) {
+                if (!SettingsKeyMath.consumesDpadLeft(tag)) {
                     handleBack()
                     return true
                 }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 42,
-  "versionName": "1.1.3",
-  "changelog": "Version v1.1.3 : Mode léger anti-overdraw automatique (score GPU <= 4/9) : suppression des ombres/élévations/glows, des fonds semi-transparents et des FBO hardware inutiles sur les tuiles et le voile de lisibilité (focus net ultra réactif), et flocons réservés au fond pur / mode ambiant quand les tuiles sont affichées (option activable dans Paramètres › Apparence & Effets). Rendu complet conservé sur GPU >= 5/9. Validé sur Philips 55POS901F/12 (Android 8, QM161E).",
+  "versionCode": 43,
+  "versionName": "1.1.4",
+  "changelog": "Version v1.1.4 : Détection HDMI-CEC améliorée (priorité loadCustomLabel, mapping automatique Playback 1 / Player / Disc / DVD / BD / Panasonic UB9000 vers « Lecteur Blu-ray ») avec vrais logos vectoriels monochromes officiels Blu-ray Disc et Canal+ ; correction de la flèche gauche (DPAD_LEFT) dans les Paramètres (ne bascule plus les interrupteurs comme Pixel Shift et revient proprement au menu précédent) ; contrôle « Volume musique » branché sur le volume multimédia système Android (STREAM_MUSIC, compatible Spotify avec synchronisation télécommande) et réglage dédié « Volume ambiance (local) ».",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

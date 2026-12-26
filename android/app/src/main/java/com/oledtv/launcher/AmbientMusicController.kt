@@ -335,6 +335,63 @@ object AmbientMusicMath {
 }
 
 /**
+ * Règles pures (testables hors Android) pour le réglage du volume multimédia système
+ * (`AudioManager.STREAM_MUSIC`) contrôlant Spotify, les applis musicales et la TV.
+ */
+object SystemVolumeMath {
+
+    fun stepSizeForMax(maxVolume: Int): Int {
+        if (maxVolume <= 0) return 1
+        return if (maxVolume <= 25) 1 else (maxVolume / 20).coerceAtLeast(1)
+    }
+
+    fun percentFromStream(currentVolume: Int, maxVolume: Int, isMuted: Boolean = false): Int {
+        if (isMuted || maxVolume <= 0 || currentVolume <= 0) return 0
+        val ratio = (currentVolume.coerceIn(0, maxVolume) * 100f) / maxVolume.toFloat()
+        return kotlin.math.round(ratio).toInt().coerceIn(0, 100)
+    }
+
+    fun stepStreamVolume(
+        currentVolume: Int,
+        maxVolume: Int,
+        delta: Int,
+        wrap: Boolean
+    ): Int {
+        if (maxVolume <= 0) return 0
+        val safeCur = currentVolume.coerceIn(0, maxVolume)
+        val step = stepSizeForMax(maxVolume)
+        return when {
+            delta > 0 -> {
+                if (safeCur >= maxVolume) {
+                    if (wrap) 0 else maxVolume
+                } else {
+                    (safeCur + step).coerceAtMost(maxVolume)
+                }
+            }
+            delta < 0 -> {
+                if (safeCur <= 0) {
+                    if (wrap) maxVolume else 0
+                } else {
+                    (safeCur - step).coerceAtLeast(0)
+                }
+            }
+            else -> safeCur
+        }
+    }
+
+    fun formatVolumeLabel(currentVolume: Int, maxVolume: Int, isMuted: Boolean = false): String {
+        val pct = percentFromStream(currentVolume, maxVolume, isMuted)
+        return if (pct == 0) "0 % (Muet)" else "$pct %"
+    }
+
+    fun arrowBounds(currentVolume: Int, maxVolume: Int, isMuted: Boolean = false): Pair<Boolean, Boolean> {
+        if (maxVolume <= 0) return false to false
+        val effective = if (isMuted) 0 else currentVolume.coerceIn(0, maxVolume)
+        return (effective > 0) to (effective < maxVolume)
+    }
+}
+
+/**
  * Contrôleur audio léger basé sur [MediaPlayer] avec gestion complète de playlist :
  * - Plusieurs pistes intégrées (Jingle Bells, Douce Nuit, We Wish You…) + pistes importées ou déposées dans le dossier Music de l'app
  * - Modes : Enchaînement, Aléatoire, Boucle piste

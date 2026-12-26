@@ -8,9 +8,11 @@ import android.media.tv.TvInputManager
 import android.os.Handler
 
 /**
- * Règles pures et testables de priorité entre nom HDMI-CEC actif et libellé statique TV.
- * Garantit qu'un appareil CEC actif (ex. PlayStation 5 sur HDMI 1) prend toujours le dessus
- * sur le libellé statique configuré dans la TV (ex. "Lecteur Blu-ray").
+ * Règles pures et testables de priorité entre libellé personnalisé TV (`loadCustomLabel`)
+ * et libellé système HDMI-CEC (`loadLabel`).
+ * Sur chaque entrée, `customLabel` est toujours vérifié en priorité avant `systemLabel` ;
+ * un enfant CEC actif spécifique (ex. PlayStation 5) garde la priorité sur le port parent,
+ * tandis qu'un label générique (ex. `Playback 1`) cède face à un libellé custom explicite.
  */
 object HdmiLabelPriorityResolver {
 
@@ -25,30 +27,71 @@ object HdmiLabelPriorityResolver {
         RegexOption.IGNORE_CASE
     )
 
+    private val genericPlaybackRegex = Regex(
+        "^(playback|player)(\\s*\\d+)?$",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isGenericHdmiLabel(text: String): Boolean = genericHdmiRegex.matches(text.trim())
 
+    fun isGenericPlaybackLabel(text: String): Boolean = genericPlaybackRegex.matches(text.trim())
+
+    /**
+     * Retourne le libellé prioritaire d'une entrée unique :
+     * `loadCustomLabel` avant `loadLabel` (en ignorant les libellés génériques `HDMI x`).
+     */
+    fun extractPreferredLabel(labels: InputLabels): String? {
+        val custom = labels.customLabel?.trim()
+        if (!custom.isNullOrBlank() && !isGenericHdmiLabel(custom)) return custom
+        val sys = labels.systemLabel?.trim()
+        if (!sys.isNullOrBlank() && !isGenericHdmiLabel(sys)) return sys
+        return null
+    }
+
     fun resolve(primary: InputLabels, cecChildren: List<InputLabels>): String? {
-        // 1. Enfants CEC actifs (INPUT_STATE_CONNECTED = 0) en priorité absolue
         val orderedChildren = cecChildren.sortedBy { stateRank(it.state) }
+        var genericChildFallback: String? = null
+
+        // 1. Enfants CEC actifs : `customLabel` en priorité, puis `systemLabel` spécifique
         for (child in orderedChildren) {
-            extractLiveFirst(child)?.let { return it }
+            val childCustom = child.customLabel?.trim()
+            if (!childCustom.isNullOrBlank() && !isGenericHdmiLabel(childCustom)) {
+                return childCustom
+            }
+            val childSys = child.systemLabel?.trim()
+            if (!childSys.isNullOrBlank() && !isGenericHdmiLabel(childSys)) {
+                if (!isGenericPlaybackLabel(childSys)) {
+                    return childSys
+                }
+                if (genericChildFallback == null) {
+                    genericChildFallback = childSys
+                }
+            }
         }
-        // 2. Port matériel principal : nom dynamique système (CEC exposé sur le port) AVANT libellé custom statique
-        return extractLiveFirst(primary)
+
+        // 2. Port matériel principal : `loadCustomLabel` en priorité avant `loadLabel`
+        val primaryCustom = primary.customLabel?.trim()
+        if (!primaryCustom.isNullOrBlank() && !isGenericHdmiLabel(primaryCustom)) {
+            return primaryCustom
+        }
+
+        // 3. Repli sur un enfant CEC générique (ex. "Playback 1" -> mappé en "Lecteur Blu-ray")
+        if (genericChildFallback != null) {
+            return genericChildFallback
+        }
+
+        // 4. Repli sur `loadLabel` du port matériel principal
+        val primarySys = primary.systemLabel?.trim()
+        if (!primarySys.isNullOrBlank() && !isGenericHdmiLabel(primarySys)) {
+            return primarySys
+        }
+        return null
     }
 
     private fun stateRank(state: Int): Int = when (state) {
         TvInputManager.INPUT_STATE_CONNECTED -> 0
         TvInputManager.INPUT_STATE_CONNECTED_STANDBY -> 1
         else -> 2
-    }
-
-    private fun extractLiveFirst(labels: InputLabels): String? {
-        val sys = labels.systemLabel?.trim()
-        if (!sys.isNullOrBlank() && !isGenericHdmiLabel(sys)) return sys
-        val custom = labels.customLabel?.trim()
-        if (!custom.isNullOrBlank() && !isGenericHdmiLabel(custom)) return custom
-        return null
     }
 }
 
@@ -155,8 +198,8 @@ class HdmiController(private val context: Context) {
     }
 
     private fun readInputLabels(info: TvInputInfo, state: Int): HdmiLabelPriorityResolver.InputLabels {
-        val sys = runCatching { info.loadLabel(context)?.toString()?.trim() }.getOrNull()
         val custom = runCatching { info.loadCustomLabel(context)?.toString()?.trim() }.getOrNull()
+        val sys = runCatching { info.loadLabel(context)?.toString()?.trim() }.getOrNull()
         return HdmiLabelPriorityResolver.InputLabels(
             systemLabel = sys,
             customLabel = custom,

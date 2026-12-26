@@ -34,17 +34,37 @@ class HdmiCecStyleResolverTest {
         for (name in listOf("Canal+", "CANAL", "Le Décodeur", "Le Decodeur Canal+")) {
             val style = HdmiCecStyleResolver.resolve(name)
             assertEquals("Expected CANAL for '$name'", HdmiCecStyleResolver.DeviceCategory.CANAL_DECODER, style?.category)
-            assertEquals(R.drawable.ic_brand_canalplus, style?.iconRes)
+            assertEquals(R.drawable.ic_canalplus, style?.iconRes)
+            assertTrue("Expected wide official Canal+ logo", style?.wideIcon == true)
         }
     }
 
     @Test
-    fun resolvesBlurayPlayerWithOfficialLogoEvenWithUltraInName() {
-        for (name in listOf("Lecteur Blu-ray", "Blu-ray Ultra HD", "BD Player", "Panasonic DP-UB9000", "UB9000", "DVD Recorder")) {
-            val style = HdmiCecStyleResolver.resolve(name)
+    fun resolvesBlurayPlayerWithOfficialLogoAndMapsGenericLabels() {
+        val blurayInputs = listOf(
+            "Playback 1",
+            "Playback 2",
+            "Playback",
+            "Player",
+            "Disc",
+            "DVD",
+            "DVD Recorder",
+            "BD",
+            "BD Player",
+            "Blu-ray",
+            "Bluray",
+            "Lecteur Blu-ray",
+            "Blu-ray Ultra HD",
+            "Panasonic",
+            "Panasonic DP-UB9000",
+            "UB9000"
+        )
+        for (name in blurayInputs) {
+            val (style, adaptedName) = HdmiCecStyleResolver.resolveWithOverride(name, HdmiCecStyleResolver.OVERRIDE_AUTO)
             assertEquals("Expected BLURAY for '$name'", HdmiCecStyleResolver.DeviceCategory.BLURAY_PLAYER, style?.category)
-            assertEquals(R.drawable.ic_brand_bluray, style?.iconRes)
-            assertTrue("Expected wide official Blu-ray logo", style?.wideIcon == true)
+            assertEquals("Expected ic_bluray for '$name'", R.drawable.ic_bluray, style?.iconRes)
+            assertTrue("Expected wide official Blu-ray logo for '$name'", style?.wideIcon == true)
+            assertEquals("Expected 'Lecteur Blu-ray' for '$name'", "Lecteur Blu-ray", adaptedName)
         }
     }
 
