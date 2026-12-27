@@ -39,8 +39,8 @@ android {
         applicationId = "com.oledtv.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 49
-        versionName = "1.2.1"
+        versionCode = 50
+        versionName = "1.2.2"
         buildConfigField("String", "DEFAULT_SPOTIFY_CLIENT_ID", "\"$defaultSpotifyClientId\"")
         buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$defaultSpotifyClientId\"")
         buildConfigField("String", "SPOTIFY_RELAY_CALLBACK_URL", "\"$spotifyRelayCallbackUrl\"")

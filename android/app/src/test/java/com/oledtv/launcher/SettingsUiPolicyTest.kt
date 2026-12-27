@@ -167,7 +167,7 @@ class SettingsUiPolicyTest {
             readabilityVeilMode = ReadabilityVeilPolicy.MODE_LIGHT,
             settingsUiStyle = LauncherPrefs.SETTINGS_STYLE_MINIMALIST
         )
-        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.1", exportedAtMs = 1700000000000L)
+        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.2", exportedAtMs = 1700000000000L)
         val restored = ConfigBackupSerializer.fromJson(json).getOrThrow()
         assertEquals(ReadabilityVeilPolicy.MODE_LIGHT, restored.readabilityVeilMode)
         assertEquals(LauncherPrefs.SETTINGS_STYLE_MINIMALIST, restored.settingsUiStyle)

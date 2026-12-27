@@ -29,17 +29,17 @@ class ReadabilityVeilView @JvmOverloads constructor(
     private var veilMode = ReadabilityVeilPolicy.MODE_AUTO
 
     init {
-        setLayerType(LAYER_TYPE_HARDWARE, null)
+        setLayerType(LAYER_TYPE_NONE, null)
     }
 
     /**
-     * En mode GPU modeste (score <= 4/9) : retire LAYER_TYPE_HARDWARE (évite un FBO plein écran)
-     * et coupe le shader radial plein écran pour limiter l'overdraw.
+     * En mode GPU modeste (score <= 4/9) : coupe le shader radial plein écran pour limiter l'overdraw.
+     * Aucun LAYER_TYPE_HARDWARE permanent (économise un RenderTarget plein écran ~8,3 Mo en 1080p).
      */
     fun setLowGpuMode(enabled: Boolean) {
         if (lowGpuMode == enabled) return
         lowGpuMode = enabled
-        setLayerType(if (enabled) LAYER_TYPE_NONE else LAYER_TYPE_HARDWARE, null)
+        setLayerType(LAYER_TYPE_NONE, null)
         if (width > 0 && height > 0) {
             rebuildShaders(width, height)
             invalidate()

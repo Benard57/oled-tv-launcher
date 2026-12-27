@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import java.util.Locale
@@ -192,16 +193,37 @@ object AppRepository {
                 icon.intrinsicHeight > 0 &&
                 icon.intrinsicWidth >= (icon.intrinsicHeight * 1.35f)
             )
+        val maxW = if (isBanner) 320 else 192
+        val maxH = if (isBanner) 180 else 192
         val dominantColor = if (computeDominantColor && !isBanner && icon != null) {
             extractDominantColor(icon)
         } else {
             null
         }
+        val boundedDrawable = icon?.let { capDrawableToBounds(context, it, maxW, maxH) }
         return AppVisual(
-            drawable = icon,
+            drawable = boundedDrawable,
             isBanner = isBanner,
             dominantColor = dominantColor
         )
+    }
+
+    /**
+     * Borne les bannières/icônes tierces surdimensionnées (xxhdpi/xxxhdpi) à la taille réelle d'une tuile
+     * pour limiter la consommation Native Heap / GPU sans dégrader la netteté à l'affichage.
+     */
+    private fun capDrawableToBounds(context: Context, drawable: Drawable, maxW: Int, maxH: Int): Drawable {
+        if (drawable is BitmapDrawable) {
+            val bmp = drawable.bitmap
+            if (bmp == null || bmp.isRecycled) return drawable
+            if (bmp.width <= maxW && bmp.height <= maxH) return drawable
+            val (tw, th) = SlideshowMath.computeCappedDimensions(bmp.width, bmp.height, maxW, maxH)
+            return runCatching {
+                val scaled = Bitmap.createScaledBitmap(bmp, tw, th, true)
+                BitmapDrawable(context.resources, scaled)
+            }.getOrDefault(drawable)
+        }
+        return drawable
     }
 
     private fun extractDominantColor(drawable: Drawable): Int? = runCatching {

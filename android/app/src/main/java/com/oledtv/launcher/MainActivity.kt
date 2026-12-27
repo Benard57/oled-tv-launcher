@@ -3,6 +3,7 @@ package com.oledtv.launcher
 import android.Manifest
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -92,6 +93,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private var auroraBitmap: Bitmap? = null
     private var auroraLoadGen = 0
+    private var starsBitmap: Bitmap? = null
+    private var starsLoadGen = 0
+    private var qrBitmap: Bitmap? = null
     private var lastWeatherReading: WeatherController.WeatherReading? = null
     private var welcomePlaying = false
     private var welcomeOnFinished: (() -> Unit)? = null
@@ -451,9 +455,77 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         spotifyController.onHostStop()
         ambientMusic.onHostStop()
         stopImportServer()
-        if (::drawerAdapter.isInitialized) {
+        releaseMemoryForBackground(aggressive = true)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                releaseMemoryForBackground(aggressive = true)
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                releaseHiddenOverlayCaches()
+            }
+        }
+    }
+
+    private fun releaseHiddenOverlayCaches() {
+        if (!::b.isInitialized) return
+        if (currentScreen != Screen.DRAWER && ::drawerAdapter.isInitialized) {
             drawerAdapter.releaseIconCache(b.drawerView.drawerGrid)
         }
+        if (currentScreen != Screen.SEARCH && ::searchAdapter.isInitialized) {
+            searchAdapter.submit(emptyList())
+        }
+        if (currentScreen != Screen.IMPORT) {
+            releaseQrBitmap()
+        }
+        if (currentScreen != Screen.SETTINGS) {
+            releaseSettingsOverlayViews()
+        }
+        if (currentScreen != Screen.ONBOARDING) {
+            releaseOnboardingOverlayViews()
+        }
+    }
+
+    private fun releaseMemoryForBackground(aggressive: Boolean) {
+        releaseHiddenOverlayCaches()
+        if (!aggressive || !::b.isInitialized) return
+        b.seasonalOverlay.releaseResources()
+        releaseAuroraBitmap()
+        releaseStarsBitmap()
+    }
+
+    private fun releaseQrBitmap() {
+        if (::b.isInitialized) {
+            b.importView.qrImage.setImageDrawable(null)
+        }
+        val bmp = qrBitmap ?: return
+        qrBitmap = null
+        if (!bmp.isRecycled) {
+            runCatching { bmp.recycle() }
+        }
+    }
+
+    private fun releaseSettingsOverlayViews() {
+        if (!::b.isInitialized) return
+        cancelSettingsScrollMotion()
+        stopHealthMonitoring()
+        healthRamRowRef = null
+        healthFpsRowRef = null
+        healthGpuRowRef = null
+        healthOledRowRef = null
+        settingsSidebarItems.clear()
+        b.settingsView.settingsCategoryList.removeAllViews()
+        b.settingsView.settingsList.removeAllViews()
+    }
+
+    private fun releaseOnboardingOverlayViews() {
+        if (!::b.isInitialized) return
+        b.onboardingView.onboardingList.removeAllViews()
     }
 
     override fun onDestroy() {
@@ -464,6 +536,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
         homeVisualCache.clear()
         pendingHomeVisualLoads.clear()
+        releaseQrBitmap()
+        releaseAuroraBitmap()
+        releaseStarsBitmap()
         if (::slideshowController.isInitialized) {
             slideshowController.release()
         }
@@ -695,8 +770,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         when (mode) {
             LauncherPrefs.BG_BLACK -> {
                 auroraLoadGen++
+                starsLoadGen++
                 slideshowController.stop(clearViews = true)
                 releaseAuroraBitmap()
+                releaseStarsBitmap()
                 oledProtection.setPhotoMode(false)
                 b.bgImage.animate().cancel()
                 b.bgImage.alpha = 1f
@@ -716,12 +793,44 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 b.bgImage.visibility = View.VISIBLE
                 b.bgVeil.visibility = if (veilEnabled) View.VISIBLE else View.GONE
                 applyHeaderReadability(false)
-                b.bgImage.setImageResource(R.drawable.bg_milky_way)
                 oledProtection.setBackgroundAnimated(true)
+                val cachedStars = starsBitmap
+                if (cachedStars != null && !cachedStars.isRecycled) {
+                    b.bgImage.setImageBitmap(cachedStars)
+                } else {
+                    val gen = ++starsLoadGen
+                    val dm = resources.displayMetrics
+                    val reqW = minOf(maxOf(b.bgImage.width, dm.widthPixels), SlideshowMath.MAX_DECODE_WIDTH)
+                    val reqH = minOf(maxOf(b.bgImage.height, dm.heightPixels), SlideshowMath.MAX_DECODE_HEIGHT)
+                    executor.execute {
+                        val bmp = AuroraRenderer.decodeResourceRgb565(resources, R.drawable.bg_milky_way, reqW, reqH)
+                            ?: return@execute
+                        mainHandler.post {
+                            if (gen != starsLoadGen || isDestroyed ||
+                                prefs.bgMode != LauncherPrefs.BG_STARS ||
+                                oledProtection.isPureModeActive
+                            ) {
+                                if (!bmp.isRecycled) runCatching { bmp.recycle() }
+                                return@post
+                            }
+                            val prev = starsBitmap
+                            starsBitmap = bmp
+                            b.bgImage.animate().cancel()
+                            b.bgImage.alpha = 1f
+                            b.bgImage.visibility = View.VISIBLE
+                            b.bgImage.setImageBitmap(bmp)
+                            if (prev != null && prev !== bmp && !prev.isRecycled) {
+                                runCatching { prev.recycle() }
+                            }
+                        }
+                    }
+                }
             }
             LauncherPrefs.BG_PHOTO -> {
                 auroraLoadGen++
+                starsLoadGen++
                 releaseAuroraBitmap()
+                releaseStarsBitmap()
                 oledProtection.setPhotoMode(true)
                 oledProtection.setBackgroundAnimated(false)
                 b.bgImage.visibility = View.VISIBLE
@@ -729,6 +838,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 slideshowController.start(resetIndex = false)
             }
             else -> {
+                starsLoadGen++
+                releaseStarsBitmap()
                 slideshowController.stop(clearViews = true)
                 oledProtection.setPhotoMode(false)
                 b.bgImage.animate().cancel()
@@ -742,8 +853,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     b.bgImage.setImageBitmap(cached)
                 } else {
                     val gen = ++auroraLoadGen
+                    val dm = resources.displayMetrics
+                    val reqW = minOf(maxOf(b.bgImage.width, dm.widthPixels), SlideshowMath.MAX_DECODE_WIDTH)
+                    val reqH = minOf(maxOf(b.bgImage.height, dm.heightPixels), SlideshowMath.MAX_DECODE_HEIGHT)
                     executor.execute {
-                        val bmp = AuroraRenderer.loadOrGenerate(applicationContext)
+                        val bmp = AuroraRenderer.loadOrGenerate(applicationContext, reqW, reqH)
                         mainHandler.post {
                             if (gen != auroraLoadGen || isDestroyed ||
                                 prefs.bgMode != LauncherPrefs.BG_AURORA ||
@@ -769,9 +883,24 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun releaseAuroraBitmap() {
+        auroraLoadGen++
         val bmp = auroraBitmap ?: return
         auroraBitmap = null
-        b.bgImage.setImageDrawable(null)
+        if (::b.isInitialized && b.bgImage.drawable != null) {
+            b.bgImage.setImageDrawable(null)
+        }
+        if (!bmp.isRecycled) {
+            runCatching { bmp.recycle() }
+        }
+    }
+
+    private fun releaseStarsBitmap() {
+        starsLoadGen++
+        val bmp = starsBitmap ?: return
+        starsBitmap = null
+        if (::b.isInitialized && b.bgImage.drawable != null) {
+            b.bgImage.setImageDrawable(null)
+        }
         if (!bmp.isRecycled) {
             runCatching { bmp.recycle() }
         }
@@ -2063,7 +2192,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             )
             if (shouldBlur) {
                 val blur = RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP)
-                b.bgPhotoContainer.setRenderEffect(blur)
+                val hasVisibleBgPhoto = prefs.bgMode != LauncherPrefs.BG_BLACK &&
+                    b.bgImage.visibility == View.VISIBLE
+                b.bgPhotoContainer.setRenderEffect(if (hasVisibleBgPhoto) blur else null)
                 b.homeContainer.setRenderEffect(blur)
             } else {
                 b.bgPhotoContainer.setRenderEffect(null)
@@ -5068,6 +5199,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val tabSuffix = importInitialTab?.takeIf { it.isNotBlank() }?.let { "?tab=$it" } ?: ""
         val url = "http://$ip:${srv.listeningPort}/u/$token$tabSuffix"
         val qrBmp = QrEncoder.toBitmap(QrEncoder.encode(url, QrEncoder.EccLevel.M), 420)
+        releaseQrBitmap()
+        qrBitmap = qrBmp
         b.importView.qrImage.setImageBitmap(qrBmp)
         b.importView.importUrl.text = url
         b.importView.importStatus.text = if (importInitialTab == "spotify") {
@@ -5390,6 +5523,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             if (::searchAdapter.isInitialized) {
                 searchAdapter.submit(emptyList())
             }
+        }
+        if (previousScreen == Screen.IMPORT && screen != Screen.IMPORT) {
+            releaseQrBitmap()
+        }
+        if (previousScreen == Screen.SETTINGS && screen != Screen.SETTINGS) {
+            releaseSettingsOverlayViews()
+        }
+        if (previousScreen == Screen.ONBOARDING && screen != Screen.ONBOARDING) {
+            releaseOnboardingOverlayViews()
         }
         currentScreen = screen
         oledProtection.setHomeVisible(screen == Screen.HOME)

@@ -1,6 +1,7 @@
 package com.oledtv.launcher
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.Shader
 import java.io.File
 import java.io.FileOutputStream
@@ -41,13 +43,15 @@ object AuroraRenderer {
         Nappe(200f, 900f, 700f, 300f, 0f, 16, 24, 90, 0.25f)
     )
 
-    fun loadOrGenerate(context: Context): Bitmap {
+    fun loadOrGenerate(
+        context: Context,
+        maxWidth: Int = WIDTH,
+        maxHeight: Int = HEIGHT
+    ): Bitmap {
+        val (capW, capH) = SlideshowMath.capTargetDimensions(maxWidth, maxHeight, WIDTH, HEIGHT)
         val file = File(context.filesDir, FILE_NAME)
         if (file.exists()) {
-            val opts = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            BitmapFactory.decodeFile(file.absolutePath, opts)?.let { return it }
+            decodeFileRgb565(file, capW, capH)?.let { return it }
         }
         val rendered = render()
         runCatching {
@@ -55,7 +59,77 @@ object AuroraRenderer {
                 rendered.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
         }
-        return rendered
+        val rgb565 = ensureRgb565Capped(rendered, capW, capH)
+        if (rgb565 !== rendered) {
+            runCatching { rendered.recycle() }
+        }
+        return rgb565
+    }
+
+    /**
+     * Décode une ressource drawable opaque (ex. `bg_milky_way`) en `RGB_565` bornée
+     * à la résolution réelle de la fenêtre sans épingler un `ARGB_8888` dans le cache `Resources`.
+     */
+    fun decodeResourceRgb565(
+        resources: Resources,
+        resId: Int,
+        maxWidth: Int = WIDTH,
+        maxHeight: Int = HEIGHT
+    ): Bitmap? {
+        val (capW, capH) = SlideshowMath.capTargetDimensions(maxWidth, maxHeight, WIDTH, HEIGHT)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeResource(resources, resId, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = SlideshowMath.calculateInSampleSize(bounds.outWidth, bounds.outHeight, capW, capH)
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+            inSampleSize = sample
+            inScaled = false
+        }
+        val decoded = runCatching { BitmapFactory.decodeResource(resources, resId, opts) }.getOrNull() ?: return null
+        val result = ensureRgb565Capped(decoded, capW, capH)
+        if (result !== decoded) {
+            runCatching { decoded.recycle() }
+        }
+        return result
+    }
+
+    private fun decodeFileRgb565(file: File, capW: Int, capH: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = SlideshowMath.calculateInSampleSize(bounds.outWidth, bounds.outHeight, capW, capH)
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+            inSampleSize = sample
+        }
+        val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull() ?: return null
+        val result = ensureRgb565Capped(decoded, capW, capH)
+        if (result !== decoded) {
+            runCatching { decoded.recycle() }
+        }
+        return result
+    }
+
+    private fun ensureRgb565Capped(src: Bitmap, maxWidth: Int, maxHeight: Int): Bitmap {
+        val needsResize = src.width > maxWidth || src.height > maxHeight
+        val needsConfig = src.config != Bitmap.Config.RGB_565
+        if (!needsResize && !needsConfig) return src
+        val (targetW, targetH) = SlideshowMath.computeCappedDimensions(
+            srcWidth = src.width,
+            srcHeight = src.height,
+            maxWidth = maxWidth,
+            maxHeight = maxHeight
+        )
+        return try {
+            val compact = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+            val canvas = Canvas(compact)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(src, null, Rect(0, 0, targetW, targetH), paint)
+            compact
+        } catch (_: Throwable) {
+            src
+        }
     }
 
     private fun render(): Bitmap {

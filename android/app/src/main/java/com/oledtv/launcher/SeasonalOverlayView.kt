@@ -122,6 +122,18 @@ class SeasonalOverlayView @JvmOverloads constructor(
         updateRunningState()
     }
 
+    /**
+     * Libère les sprites Bitmap saisonniers en arrière-plan / pression mémoire.
+     * Rechargés automatiquement au prochain configure() / onResume().
+     */
+    fun releaseResources() {
+        stopLoop()
+        effect?.release()
+        effect = null
+        activeEffectKey = "none"
+        visibility = GONE
+    }
+
     fun resetParticles() {
         if (width > 0 && height > 0) {
             effect?.resetFromTop(width, height)
