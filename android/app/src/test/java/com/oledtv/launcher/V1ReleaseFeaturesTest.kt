@@ -13,16 +13,16 @@ import kotlin.random.Random
 class V1ReleaseFeaturesTest {
 
     @Test
-    fun `versionCode 50 with versionName 1_2_2 is treated as an OTA upgrade over 1_2_1`() {
-        assertEquals(50, BuildConfig.VERSION_CODE)
-        assertEquals("1.2.2", BuildConfig.VERSION_NAME)
-        assertEquals("OLED TV LAUNCHER  ·  V1.2.2", WelcomeOverlayView.formatSubtitle())
+    fun `versionCode 51 with versionName 1_2_3 is treated as an OTA upgrade over 1_2_2`() {
+        assertEquals(51, BuildConfig.VERSION_CODE)
+        assertEquals("1.2.3", BuildConfig.VERSION_NAME)
+        assertEquals("OLED TV LAUNCHER  ·  V1.2.3", WelcomeOverlayView.formatSubtitle())
 
         val json = """
             {
-              "versionCode": 50,
-              "versionName": "1.2.2",
-              "changelog": "Version v1.2.2 : Optimisations mémoire accueil & GPU (−11,0 Mo GPU, −4,7 Mo TOTAL PSS mesuré sur Philips Google TV TA5).",
+              "versionCode": 51,
+              "versionName": "1.2.3",
+              "changelog": "Version v1.2.3 : Animation fluide en place des interrupteurs Paramètres (glissement du pouce + fondu couleur en Liquid Glass, rafraîchissement instantané sans recréation en Minimaliste OLED) avec conservation du focus D-pad.",
               "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
               "apks": {
                 "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
@@ -32,10 +32,10 @@ class V1ReleaseFeaturesTest {
         """.trimIndent()
         val release = OtaUpdateParser.parseReleaseInfo(json, "tv")
         assertNotNull(release)
-        assertEquals(50, release!!.versionCode)
-        assertEquals("1.2.2", release.versionName)
-        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 49, remote = release))
-        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 50, remote = release))
+        assertEquals(51, release!!.versionCode)
+        assertEquals("1.2.3", release.versionName)
+        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 50, remote = release))
+        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 51, remote = release))
     }
 
     @Test

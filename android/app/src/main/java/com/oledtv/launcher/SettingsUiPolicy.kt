@@ -299,3 +299,59 @@ object SettingsNavigationMath {
         else -> DpadLeftOutcome.FOCUS_SIDEBAR
     }
 }
+
+data class SettingsToggleRenderSpec(
+    val showPillSwitch: Boolean,
+    val labelText: String,
+    val trackColor: Int,
+    val thumbTravelRatio: Float,
+    val shouldAnimate: Boolean,
+    val durationMs: Long
+)
+
+/**
+ * Règles pures (testables hors Android) pour le rendu et l'animation en place
+ * des interrupteurs Paramètres (Liquid Glass vs Minimaliste OLED).
+ */
+object SettingsToggleVisualMath {
+    const val TRACK_COLOR_ON = 0xFF30D158.toInt()
+    const val TRACK_COLOR_OFF_FOCUSED = 0x380B0B0F
+    const val TRACK_COLOR_OFF_UNFOCUSED = 0x38FFFFFF
+    const val ANIMATION_DURATION_MS = 150L
+
+    fun resolve(
+        style: SettingsVisualStyle,
+        checked: Boolean,
+        focused: Boolean,
+        animateRequested: Boolean,
+        reducedMotion: Boolean
+    ): SettingsToggleRenderSpec {
+        val isOled = style == SettingsVisualStyle.MINIMALIST_OLED
+        val showPillSwitch = !isOled
+        val labelText = if (checked) "Activé" else "Désactivé"
+        val trackColor = when {
+            checked -> TRACK_COLOR_ON
+            focused -> TRACK_COLOR_OFF_FOCUSED
+            else -> TRACK_COLOR_OFF_UNFOCUSED
+        }
+        val thumbTravelRatio = if (checked) 1f else 0f
+        val shouldAnimate = !isOled && animateRequested && !reducedMotion
+        val durationMs = if (shouldAnimate) ANIMATION_DURATION_MS else 0L
+        return SettingsToggleRenderSpec(
+            showPillSwitch = showPillSwitch,
+            labelText = labelText,
+            trackColor = trackColor,
+            thumbTravelRatio = thumbTravelRatio,
+            shouldAnimate = shouldAnimate,
+            durationMs = durationMs
+        )
+    }
+
+    fun stateAfterInPlaceToggle(
+        state: SettingsNavState,
+        toggledRowKey: String
+    ): SettingsNavState = state.copy(
+        focusZone = SettingsFocusZone.CONTENT,
+        focusKey = toggledRowKey
+    )
+}

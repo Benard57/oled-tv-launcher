@@ -1,7 +1,7 @@
 {
-  "versionCode": 50,
-  "versionName": "1.2.2",
-  "changelog": "Version v1.2.2 : Optimisations mémoire accueil & GPU (suppression du FBO hardware permanent sur ReadabilityVeilView, RenderEffect ignoré sur fond Noir pur, décodage RGB_565 borné pour Aurora et Voie lactée, redimensionnement des bannières/icônes tierces à la taille des tuiles, nettoyage des overlays à la fermeture et implémentation de onTrimMemory/onStop). Gain mesuré sur Philips Google TV TA5 : −11,0 Mo GPU (−25 %) et −4,7 Mo TOTAL PSS (52,8 Mo stabilisé).",
+  "versionCode": 51,
+  "versionName": "1.2.3",
+  "changelog": "Version v1.2.3 : Animation fluide en place des interrupteurs Paramètres (glissement du pouce 150 ms + transition de couleur en Liquid Glass, rafraîchissement instantané sans recréation de ligne en Minimaliste OLED) avec conservation du focus D-pad.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {

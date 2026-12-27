@@ -1,6 +1,8 @@
 package com.oledtv.launcher
 
 import android.Manifest
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
@@ -2651,26 +2653,31 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         checked: Boolean,
         animate: Boolean
     ) {
-        val isOled = currentSettingsStyle == SettingsVisualStyle.MINIMALIST_OLED
-        if (isOled) {
+        val spec = SettingsToggleVisualMath.resolve(
+            style = currentSettingsStyle,
+            checked = checked,
+            focused = row.root.isFocused,
+            animateRequested = animate,
+            reducedMotion = UiMotion.reducedMotion
+        )
+        (row.rowSwitchTrack.getTag(R.id.rowSwitchTrack) as? ValueAnimator)?.cancel()
+        row.rowSwitchTrack.setTag(R.id.rowSwitchTrack, null)
+        row.rowSwitchThumb.animate().cancel()
+
+        if (!spec.showPillSwitch) {
             row.rowSwitchTrack.visibility = View.GONE
             row.rowValue.visibility = View.VISIBLE
-            row.rowValue.text = if (checked) "Activé" else "Désactivé"
+            row.rowValue.text = spec.labelText
         } else {
             row.rowValue.visibility = View.GONE
             row.rowSwitchTrack.visibility = View.VISIBLE
-            val trackColor = when {
-                checked -> 0xFF30D158.toInt()
-                row.root.isFocused -> 0x380B0B0F
-                else -> 0x38FFFFFF
-            }
             val density = resources.displayMetrics.density
             val trackH = 24f * density
             val trackW = 44f * density
             val thumbSize = 18f * density
             val inset = 3f * density
             val travel = trackW - thumbSize - inset * 2f
-            val targetTx = if (checked) travel else 0f
+            val targetTx = travel * spec.thumbTravelRatio
 
             val trackDrawable = ((row.rowSwitchTrack.background as? GradientDrawable)?.mutate() as? GradientDrawable)
                 ?: GradientDrawable().apply {
@@ -2678,7 +2685,6 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     cornerRadius = trackH * 0.5f
                     row.rowSwitchTrack.background = this
                 }
-            trackDrawable.setColor(trackColor)
             trackDrawable.setStroke(0, Color.TRANSPARENT)
 
             if (row.rowSwitchThumb.background !is GradientDrawable) {
@@ -2687,15 +2693,38 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     setColor(Color.WHITE)
                 }
             }
-            row.rowSwitchThumb.animate().cancel()
-            if (!animate || UiMotion.reducedMotion) {
+
+            val prevColor = row.rowSwitchTrack.getTag(R.id.rowSwitchThumb) as? Int
+            if (!spec.shouldAnimate) {
+                trackDrawable.setColor(spec.trackColor)
+                row.rowSwitchTrack.setTag(R.id.rowSwitchThumb, spec.trackColor)
+                row.rowSwitchTrack.invalidate()
                 row.rowSwitchThumb.translationX = targetTx
             } else {
                 row.rowSwitchThumb.animate()
                     .translationX(targetTx)
-                    .setDuration(150L)
+                    .setDuration(spec.durationMs)
                     .setInterpolator(UiMotion.EASE_OUT)
                     .start()
+
+                if (prevColor != null && prevColor != spec.trackColor) {
+                    val colorAnim = ValueAnimator.ofObject(ArgbEvaluator(), prevColor, spec.trackColor).apply {
+                        duration = spec.durationMs
+                        interpolator = UiMotion.EASE_OUT
+                        addUpdateListener { anim ->
+                            val c = anim.animatedValue as Int
+                            trackDrawable.setColor(c)
+                            row.rowSwitchTrack.setTag(R.id.rowSwitchThumb, c)
+                            row.rowSwitchTrack.invalidate()
+                        }
+                    }
+                    row.rowSwitchTrack.setTag(R.id.rowSwitchTrack, colorAnim)
+                    colorAnim.start()
+                } else {
+                    trackDrawable.setColor(spec.trackColor)
+                    row.rowSwitchTrack.setTag(R.id.rowSwitchThumb, spec.trackColor)
+                    row.rowSwitchTrack.invalidate()
+                }
             }
         }
     }
@@ -2716,7 +2745,12 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             row.rowSub.text = subtitle
         }
         updateGroupToggleInPlace(row, checkedProvider(), animate = false)
-        row.root.setOnClickListener { onToggle() }
+        row.root.setOnClickListener {
+            onToggle()
+            if (row.root.isAttachedToWindow) {
+                updateGroupToggleInPlace(row, checkedProvider(), animate = true)
+            }
+        }
         bindGroupRowFocus(row, key, toggleStateProvider = checkedProvider)
         card.addView(row.root)
         return row

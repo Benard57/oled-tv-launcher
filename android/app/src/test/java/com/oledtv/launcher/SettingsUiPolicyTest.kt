@@ -167,7 +167,7 @@ class SettingsUiPolicyTest {
             readabilityVeilMode = ReadabilityVeilPolicy.MODE_LIGHT,
             settingsUiStyle = LauncherPrefs.SETTINGS_STYLE_MINIMALIST
         )
-        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.2", exportedAtMs = 1700000000000L)
+        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.3", exportedAtMs = 1700000000000L)
         val restored = ConfigBackupSerializer.fromJson(json).getOrThrow()
         assertEquals(ReadabilityVeilPolicy.MODE_LIGHT, restored.readabilityVeilMode)
         assertEquals(LauncherPrefs.SETTINGS_STYLE_MINIMALIST, restored.settingsUiStyle)
@@ -305,5 +305,115 @@ class SettingsUiPolicyTest {
                 sdkInt = 30
             )
         )
+    }
+
+    @Test
+    fun `SettingsToggleVisualMath resolves Liquid Glass animation and Minimalist OLED instant render`() {
+        val liquidOn = SettingsToggleVisualMath.resolve(
+            style = SettingsVisualStyle.LIQUID_GLASS,
+            checked = true,
+            focused = true,
+            animateRequested = true,
+            reducedMotion = false
+        )
+        assertTrue(liquidOn.showPillSwitch)
+        assertTrue(liquidOn.shouldAnimate)
+        assertEquals(150L, liquidOn.durationMs)
+        assertEquals(1f, liquidOn.thumbTravelRatio, 0.0001f)
+        assertEquals(SettingsToggleVisualMath.TRACK_COLOR_ON, liquidOn.trackColor)
+
+        val liquidOffFocused = SettingsToggleVisualMath.resolve(
+            style = SettingsVisualStyle.LIQUID_GLASS,
+            checked = false,
+            focused = true,
+            animateRequested = true,
+            reducedMotion = false
+        )
+        assertTrue(liquidOffFocused.showPillSwitch)
+        assertTrue(liquidOffFocused.shouldAnimate)
+        assertEquals(150L, liquidOffFocused.durationMs)
+        assertEquals(0f, liquidOffFocused.thumbTravelRatio, 0.0001f)
+        assertEquals(SettingsToggleVisualMath.TRACK_COLOR_OFF_FOCUSED, liquidOffFocused.trackColor)
+
+        val liquidOffUnfocused = SettingsToggleVisualMath.resolve(
+            style = SettingsVisualStyle.LIQUID_GLASS,
+            checked = false,
+            focused = false,
+            animateRequested = false,
+            reducedMotion = false
+        )
+        assertFalse(liquidOffUnfocused.shouldAnimate)
+        assertEquals(0L, liquidOffUnfocused.durationMs)
+        assertEquals(SettingsToggleVisualMath.TRACK_COLOR_OFF_UNFOCUSED, liquidOffUnfocused.trackColor)
+
+        val liquidReducedMotion = SettingsToggleVisualMath.resolve(
+            style = SettingsVisualStyle.LIQUID_GLASS,
+            checked = true,
+            focused = true,
+            animateRequested = true,
+            reducedMotion = true
+        )
+        assertFalse(liquidReducedMotion.shouldAnimate)
+        assertEquals(0L, liquidReducedMotion.durationMs)
+
+        val oledOn = SettingsToggleVisualMath.resolve(
+            style = SettingsVisualStyle.MINIMALIST_OLED,
+            checked = true,
+            focused = true,
+            animateRequested = true,
+            reducedMotion = false
+        )
+        assertFalse(oledOn.showPillSwitch)
+        assertFalse(oledOn.shouldAnimate)
+        assertEquals(0L, oledOn.durationMs)
+        assertEquals("Activé", oledOn.labelText)
+
+        val oledOff = SettingsToggleVisualMath.resolve(
+            style = SettingsVisualStyle.MINIMALIST_OLED,
+            checked = false,
+            focused = true,
+            animateRequested = true,
+            reducedMotion = false
+        )
+        assertFalse(oledOff.showPillSwitch)
+        assertFalse(oledOff.shouldAnimate)
+        assertEquals("Désactivé", oledOff.labelText)
+    }
+
+    @Test
+    fun `in-place toggle preserves active category focus and DPAD_LEFT or BACK returns to sidebar on same category`() {
+        val cases = listOf(
+            SettingsCategory.APPEARANCE to "oled_protection_toggle",
+            SettingsCategory.SLIDESHOW to "slideshow_shuffle_toggle",
+            SettingsCategory.SOURCES to "show_soundbar_toggle",
+            SettingsCategory.AUDIO to "ambient_music_toggle"
+        )
+        for ((cat, rowKey) in cases) {
+            val before = SettingsNavState(
+                category = cat,
+                subpage = SettingsSubpage.NONE,
+                focusZone = SettingsFocusZone.CONTENT,
+                focusKey = rowKey
+            )
+            val afterToggle = SettingsToggleVisualMath.stateAfterInPlaceToggle(before, rowKey)
+            assertEquals(cat, afterToggle.category)
+            assertEquals(SettingsSubpage.NONE, afterToggle.subpage)
+            assertEquals(SettingsFocusZone.CONTENT, afterToggle.focusZone)
+            assertEquals(rowKey, afterToggle.focusKey)
+
+            val (afterLeft, leftOutcome) = SettingsNavigationMath.applyDpadLeft(
+                state = afterToggle,
+                focusedRowTag = rowKey,
+                isEditingText = false
+            )
+            assertEquals(DpadLeftOutcome.FOCUS_SIDEBAR, leftOutcome)
+            assertEquals(cat, afterLeft.category)
+            assertEquals(SettingsFocusZone.SIDEBAR, afterLeft.focusZone)
+
+            val (afterBack, backOutcome) = SettingsNavigationMath.applyBack(afterToggle)
+            assertEquals(SettingsBackOutcome.FOCUS_SIDEBAR, backOutcome)
+            assertEquals(cat, afterBack.category)
+            assertEquals(SettingsFocusZone.SIDEBAR, afterBack.focusZone)
+        }
     }
 }
