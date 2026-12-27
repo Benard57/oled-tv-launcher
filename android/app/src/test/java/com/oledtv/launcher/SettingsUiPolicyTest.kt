@@ -167,9 +167,143 @@ class SettingsUiPolicyTest {
             readabilityVeilMode = ReadabilityVeilPolicy.MODE_LIGHT,
             settingsUiStyle = LauncherPrefs.SETTINGS_STYLE_MINIMALIST
         )
-        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.0", exportedAtMs = 1700000000000L)
+        val json = ConfigBackupSerializer.toJson(snap, appVersion = "1.2.1", exportedAtMs = 1700000000000L)
         val restored = ConfigBackupSerializer.fromJson(json).getOrThrow()
         assertEquals(ReadabilityVeilPolicy.MODE_LIGHT, restored.readabilityVeilMode)
         assertEquals(LauncherPrefs.SETTINGS_STYLE_MINIMALIST, restored.settingsUiStyle)
+    }
+
+    @Test
+    fun `opening and closing submenus from non-first categories never falls back to Appearance`() {
+        val subpageCases = listOf(
+            Triple(SettingsCategory.SOURCES, SettingsSubpage.HDMI_OVERRIDES, "hdmi_overrides_menu" to "hdmi_override_back"),
+            Triple(SettingsCategory.SOURCES, SettingsSubpage.HOME_APPS, "home_apps_menu" to "home_apps_back"),
+            Triple(SettingsCategory.SOURCES, SettingsSubpage.WEATHER_SEARCH, "weather_city" to "weather_search_input"),
+            Triple(SettingsCategory.AUDIO, SettingsSubpage.AUDIO_PICKER, "ambient_music_custom" to "audio_pick_back"),
+            Triple(SettingsCategory.SYSTEM, SettingsSubpage.TV_HEALTH, "tv_health_menu" to "health_back")
+        )
+
+        for ((cat, subpage, keys) in subpageCases) {
+            val (parentRowKey, initialSubFocusKey) = keys
+            val inCategory = SettingsNavState(
+                category = cat,
+                subpage = SettingsSubpage.NONE,
+                focusZone = SettingsFocusZone.CONTENT
+            )
+
+            val opened = SettingsNavigationMath.openSubpage(
+                state = inCategory,
+                subpage = subpage,
+                returnRowKey = parentRowKey,
+                initialFocusKey = initialSubFocusKey
+            )
+            assertEquals(cat, opened.category)
+            assertEquals(subpage, opened.subpage)
+            assertEquals(SettingsFocusZone.CONTENT, opened.focusZone)
+            assertEquals(parentRowKey, opened.returnRowKey)
+            assertEquals(initialSubFocusKey, opened.focusKey)
+
+            // Focus parasite sur APPEARANCE (index 0) pendant removeAllViews() : doit être ignoré
+            val suppressed = SettingsNavigationMath.onSidebarFocus(
+                state = opened,
+                focusedCategory = SettingsCategory.APPEARANCE,
+                suppressSidebarFocus = true
+            )
+            assertFalse(suppressed.accepted)
+            assertFalse(suppressed.shouldRebuildContent)
+            assertEquals(opened, suppressed.state)
+
+            // Retour via DPAD_LEFT depuis la sous-page -> revient sur la ligne parente de la MÊME catégorie
+            val (afterLeftPop, leftOutcome) = SettingsNavigationMath.applyDpadLeft(
+                state = opened,
+                focusedRowTag = initialSubFocusKey,
+                isEditingText = false
+            )
+            assertEquals(DpadLeftOutcome.POP_SUBPAGE, leftOutcome)
+            assertEquals(cat, afterLeftPop.category)
+            assertEquals(SettingsSubpage.NONE, afterLeftPop.subpage)
+            assertEquals(SettingsFocusZone.CONTENT, afterLeftPop.focusZone)
+            assertEquals(parentRowKey, afterLeftPop.focusKey)
+
+            // Retour via BACK depuis la sous-page -> même comportement
+            val (afterBackPop, backOutcome) = SettingsNavigationMath.applyBack(opened)
+            assertEquals(SettingsBackOutcome.POP_SUBPAGE, backOutcome)
+            assertEquals(cat, afterBackPop.category)
+            assertEquals(SettingsSubpage.NONE, afterBackPop.subpage)
+            assertEquals(parentRowKey, afterBackPop.focusKey)
+
+            // Retour ensuite vers la barre latérale -> reste sur la MÊME catégorie (jamais APPEARANCE)
+            val (backToSidebar, sidebarOutcome) = SettingsNavigationMath.applyDpadLeft(
+                state = afterLeftPop,
+                focusedRowTag = parentRowKey,
+                isEditingText = false
+            )
+            assertEquals(DpadLeftOutcome.FOCUS_SIDEBAR, sidebarOutcome)
+            assertEquals(cat, backToSidebar.category)
+            assertEquals(SettingsFocusZone.SIDEBAR, backToSidebar.focusZone)
+        }
+    }
+
+    @Test
+    fun `onSidebarClick enters content preserving clicked category and onSidebarFocus updates only when unsuppressed`() {
+        val initial = SettingsNavState(category = SettingsCategory.APPEARANCE)
+        val clickedSlideshow = SettingsNavigationMath.onSidebarClick(initial, SettingsCategory.SLIDESHOW)
+        assertEquals(SettingsCategory.SLIDESHOW, clickedSlideshow.category)
+        assertEquals(SettingsFocusZone.CONTENT, clickedSlideshow.focusZone)
+        assertEquals(SettingsSubpage.NONE, clickedSlideshow.subpage)
+
+        val unsuppressed = SettingsNavigationMath.onSidebarFocus(
+            state = clickedSlideshow,
+            focusedCategory = SettingsCategory.SYSTEM,
+            suppressSidebarFocus = false
+        )
+        assertTrue(unsuppressed.accepted)
+        assertTrue(unsuppressed.shouldRebuildContent)
+        assertEquals(SettingsCategory.SYSTEM, unsuppressed.state.category)
+        assertEquals(SettingsFocusZone.SIDEBAR, unsuppressed.state.focusZone)
+    }
+
+    @Test
+    fun `shouldApplyBackdropBlur enables RenderEffect only in Liquid Glass on Settings API 31+`() {
+        assertTrue(
+            SettingsStyleResolver.shouldApplyBackdropBlur(
+                screenIsSettings = true,
+                style = SettingsVisualStyle.LIQUID_GLASS,
+                performanceMode = false,
+                sdkInt = 31
+            )
+        )
+        assertFalse(
+            SettingsStyleResolver.shouldApplyBackdropBlur(
+                screenIsSettings = true,
+                style = SettingsVisualStyle.MINIMALIST_OLED,
+                performanceMode = false,
+                sdkInt = 34
+            )
+        )
+        assertFalse(
+            SettingsStyleResolver.shouldApplyBackdropBlur(
+                screenIsSettings = true,
+                style = SettingsVisualStyle.LIQUID_GLASS,
+                performanceMode = true,
+                sdkInt = 34
+            )
+        )
+        assertFalse(
+            SettingsStyleResolver.shouldApplyBackdropBlur(
+                screenIsSettings = false,
+                style = SettingsVisualStyle.LIQUID_GLASS,
+                performanceMode = false,
+                sdkInt = 34
+            )
+        )
+        assertFalse(
+            SettingsStyleResolver.shouldApplyBackdropBlur(
+                screenIsSettings = true,
+                style = SettingsVisualStyle.LIQUID_GLASS,
+                performanceMode = false,
+                sdkInt = 30
+            )
+        )
     }
 }

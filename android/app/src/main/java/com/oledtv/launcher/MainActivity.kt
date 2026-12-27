@@ -142,6 +142,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     private var settingsSubpage = SettingsSubpage.NONE
     private var settingsFocusZone = SettingsFocusZone.SIDEBAR
     private var settingsReturnRowKey: String? = null
+    private var suppressSidebarFocusChanges = false
     private var currentSettingsStyle = SettingsVisualStyle.LIQUID_GLASS
     private val settingsSidebarItems = LinkedHashMap<SettingsCategory, ItemSettingsCategoryBinding>()
     private var audioScanInProgress = false
@@ -384,6 +385,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
             refreshAppsAndHdmi()
         } else {
             refreshHdmiOnly()
+        }
+        if (currentScreen == Screen.SETTINGS) {
+            applySettingsBackdropBlurIfNeeded()
         }
         if (currentScreen == Screen.SETTINGS && settingsSubpage == SettingsSubpage.TV_HEALTH) {
             startHealthMonitoring()
@@ -1995,43 +1999,74 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         )
     }
 
+    private fun currentSettingsNavState(): SettingsNavState = SettingsNavState(
+        category = settingsCategory,
+        subpage = settingsSubpage,
+        focusZone = settingsFocusZone,
+        returnRowKey = settingsReturnRowKey,
+        focusKey = currentSettingsFocusKey
+    )
+
+    private fun applySettingsNavState(state: SettingsNavState) {
+        settingsCategory = state.category
+        settingsSubpage = state.subpage
+        settingsFocusZone = state.focusZone
+        settingsReturnRowKey = state.returnRowKey
+    }
+
     private fun openSettings(anchor: View? = b.btnGear) {
         cancelSettingsScrollMotion()
         b.settingsView.settingsScroll.scrollTo(0, 0)
-        settingsSubpage = SettingsSubpage.NONE
-        settingsFocusZone = SettingsFocusZone.SIDEBAR
-        settingsReturnRowKey = null
-        currentSettingsStyle = resolveCurrentSettingsStyle()
-        setScreen(Screen.SETTINGS)
-        applySettingsVisualStyle(currentSettingsStyle)
-        applySettingsBackdropBlurIfNeeded()
-        buildSettingsSidebar()
-        rebuildSettingsRightColumn(null)
-        if (currentSettingsStyle == SettingsVisualStyle.LIQUID_GLASS) {
-            UiMotion.animateOriginReveal(b.settingsView.settingsPanel, anchor, fromScale = 0.94f, durationMs = 200L)
-        } else {
-            b.settingsView.settingsPanel.animate().cancel()
-            b.settingsView.settingsPanel.alpha = 1f
-            b.settingsView.settingsPanel.scaleX = 1f
-            b.settingsView.settingsPanel.scaleY = 1f
-            b.settingsView.settingsPanel.visibility = View.VISIBLE
+        val prevSuppress = suppressSidebarFocusChanges
+        suppressSidebarFocusChanges = true
+        try {
+            settingsSubpage = SettingsSubpage.NONE
+            settingsFocusZone = SettingsFocusZone.SIDEBAR
+            settingsReturnRowKey = null
+            currentSettingsStyle = resolveCurrentSettingsStyle()
+            setScreen(Screen.SETTINGS)
+            applySettingsVisualStyle(currentSettingsStyle)
+            applySettingsBackdropBlurIfNeeded()
+            buildSettingsSidebar()
+            rebuildSettingsRightColumn(null)
+            if (currentSettingsStyle == SettingsVisualStyle.LIQUID_GLASS) {
+                UiMotion.animateOriginReveal(b.settingsView.settingsPanel, anchor, fromScale = 0.94f, durationMs = 200L)
+            } else {
+                b.settingsView.settingsPanel.animate().cancel()
+                b.settingsView.settingsPanel.alpha = 1f
+                b.settingsView.settingsPanel.scaleX = 1f
+                b.settingsView.settingsPanel.scaleY = 1f
+                b.settingsView.settingsPanel.visibility = View.VISIBLE
+            }
+            settingsSidebarItems[settingsCategory]?.root?.requestFocus()
+        } finally {
+            suppressSidebarFocusChanges = prevSuppress
+            refreshSidebarSelectionVisuals()
         }
         b.settingsView.settingsCategoryList.post {
-            settingsSidebarItems[settingsCategory]?.root?.requestFocus()
+            if (currentScreen == Screen.SETTINGS && settingsFocusZone == SettingsFocusZone.SIDEBAR) {
+                val target = settingsSidebarItems[settingsCategory]?.root
+                if (target != null && !target.isFocused) {
+                    target.requestFocus()
+                }
+            }
         }
     }
 
     private fun applySettingsBackdropBlurIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (currentScreen == Screen.SETTINGS &&
-                currentSettingsStyle == SettingsVisualStyle.LIQUID_GLASS &&
-                !prefs.performanceMode
-            ) {
+            val shouldBlur = SettingsStyleResolver.shouldApplyBackdropBlur(
+                screenIsSettings = currentScreen == Screen.SETTINGS,
+                style = currentSettingsStyle,
+                performanceMode = prefs.performanceMode,
+                sdkInt = Build.VERSION.SDK_INT
+            )
+            if (shouldBlur) {
                 val blur = RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP)
-                b.bgImage.setRenderEffect(blur)
+                b.bgPhotoContainer.setRenderEffect(blur)
                 b.homeContainer.setRenderEffect(blur)
             } else {
-                b.bgImage.setRenderEffect(null)
+                b.bgPhotoContainer.setRenderEffect(null)
                 b.homeContainer.setRenderEffect(null)
             }
         }
@@ -2039,7 +2074,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun clearSettingsBackdropBlur() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            b.bgImage.setRenderEffect(null)
+            b.bgPhotoContainer.setRenderEffect(null)
             b.homeContainer.setRenderEffect(null)
         }
     }
@@ -2112,54 +2147,66 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private fun buildSettingsSidebar() {
         val list = b.settingsView.settingsCategoryList
-        list.removeAllViews()
-        settingsSidebarItems.clear()
-        val inflater = LayoutInflater.from(this)
-        val density = resources.displayMetrics.density
-        val categories = SettingsCategory.entries
+        val prevSuppress = suppressSidebarFocusChanges
+        suppressSidebarFocusChanges = true
+        try {
+            list.removeAllViews()
+            settingsSidebarItems.clear()
+            val inflater = LayoutInflater.from(this)
+            val density = resources.displayMetrics.density
+            val categories = SettingsCategory.entries
 
-        categories.forEachIndexed { idx, cat ->
-            val item = ItemSettingsCategoryBinding.inflate(inflater, list, false)
-            item.root.id = View.generateViewId()
-            item.root.tag = cat.key
-            item.catLabel.text = cat.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES)
-            item.catIcon.setImageResource(categoryIconRes(cat))
-            item.catIconBadge.background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 7f * density
-                setColor(cat.badgeColor)
-            }
-            item.root.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    settingsFocusZone = SettingsFocusZone.SIDEBAR
-                    updateSettingsFooterBackLabel()
-                    if (settingsCategory != cat || settingsSubpage != SettingsSubpage.NONE) {
-                        settingsCategory = cat
-                        settingsSubpage = SettingsSubpage.NONE
-                        settingsReturnRowKey = null
-                        rebuildSettingsRightColumn(null)
-                    }
+            categories.forEach { cat ->
+                val item = ItemSettingsCategoryBinding.inflate(inflater, list, false)
+                item.root.id = View.generateViewId()
+                item.root.tag = cat.key
+                item.catLabel.text = cat.displayTitle(FlavorConfig.ENABLE_OLED_FEATURES)
+                item.catIcon.setImageResource(categoryIconRes(cat))
+                item.catIconBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 7f * density
+                    setColor(cat.badgeColor)
                 }
-                refreshSidebarSelectionVisuals()
+                item.root.setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus) {
+                        val res = SettingsNavigationMath.onSidebarFocus(
+                            state = currentSettingsNavState(),
+                            focusedCategory = cat,
+                            suppressSidebarFocus = suppressSidebarFocusChanges
+                        )
+                        if (!res.accepted) {
+                            refreshSidebarSelectionVisuals()
+                            return@setOnFocusChangeListener
+                        }
+                        applySettingsNavState(res.state)
+                        updateSettingsFooterBackLabel()
+                        if (res.shouldRebuildContent) {
+                            rebuildSettingsRightColumn(null)
+                        }
+                    }
+                    refreshSidebarSelectionVisuals()
+                }
+                item.root.setOnClickListener {
+                    val next = SettingsNavigationMath.onSidebarClick(currentSettingsNavState(), cat)
+                    applySettingsNavState(next)
+                    updateSettingsFooterBackLabel()
+                    refreshSidebarSelectionVisuals()
+                    rebuildSettingsRightColumn(null)
+                }
+                settingsSidebarItems[cat] = item
+                list.addView(item.root)
             }
-            item.root.setOnClickListener {
-                settingsCategory = cat
-                settingsSubpage = SettingsSubpage.NONE
-                settingsReturnRowKey = null
-                rebuildSettingsRightColumn(null)
-                enterSettingsRightColumn()
-            }
-            settingsSidebarItems[cat] = item
-            list.addView(item.root)
-        }
 
-        // Borne focus haut/bas dans la barre latérale
-        categories.forEachIndexed { idx, cat ->
-            val root = settingsSidebarItems[cat]?.root ?: return@forEachIndexed
-            if (idx == 0) root.nextFocusUpId = root.id
-            if (idx == categories.lastIndex) root.nextFocusDownId = root.id
+            // Borne focus haut/bas dans la barre latérale
+            categories.forEachIndexed { idx, cat ->
+                val root = settingsSidebarItems[cat]?.root ?: return@forEachIndexed
+                if (idx == 0) root.nextFocusUpId = root.id
+                if (idx == categories.lastIndex) root.nextFocusDownId = root.id
+            }
+        } finally {
+            suppressSidebarFocusChanges = prevSuppress
+            refreshSidebarSelectionVisuals()
         }
-        refreshSidebarSelectionVisuals()
     }
 
     private fun refreshSidebarSelectionVisuals() {
@@ -2208,18 +2255,16 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
     }
 
     private fun enterSettingsRightColumn(focusKey: String? = null) {
-        val list = b.settingsView.settingsList
         settingsFocusZone = SettingsFocusZone.CONTENT
         updateSettingsFooterBackLabel()
         refreshSidebarSelectionVisuals()
-        focusSettingsRowByTag(list, focusKey)
+        focusSettingsContentRow(focusKey)
     }
 
     private fun focusSettingsSidebar(cat: SettingsCategory = settingsCategory) {
-        settingsFocusZone = SettingsFocusZone.SIDEBAR
-        settingsSubpage = SettingsSubpage.NONE
+        applySettingsNavState(SettingsNavigationMath.focusSidebar(currentSettingsNavState(), cat))
         updateSettingsFooterBackLabel()
-        settingsSidebarItems[cat]?.root?.requestFocus()
+        settingsSidebarItems[settingsCategory]?.root?.requestFocus()
         refreshSidebarSelectionVisuals()
     }
 
@@ -2231,11 +2276,15 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         cancelSettingsScrollMotion()
         b.settingsView.settingsScroll.scrollTo(0, 0)
         hideSoftKeyboard()
-        settingsReturnRowKey = returnKey
-        settingsSubpage = subpage
-        settingsFocusZone = SettingsFocusZone.CONTENT
+        val next = SettingsNavigationMath.openSubpage(
+            state = currentSettingsNavState(),
+            subpage = subpage,
+            returnRowKey = returnKey,
+            initialFocusKey = focusKey
+        )
+        applySettingsNavState(next)
         updateSettingsFooterBackLabel()
-        rebuildSettingsRightColumn(focusKey)
+        rebuildSettingsRightColumn(next.focusKey)
     }
 
     private fun popSettingsSubpage() {
@@ -2243,12 +2292,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.settingsView.settingsScroll.scrollTo(0, 0)
         hideSoftKeyboard()
         stopHealthMonitoring()
-        val returnKey = settingsReturnRowKey
-        settingsSubpage = SettingsSubpage.NONE
-        settingsReturnRowKey = null
-        settingsFocusZone = SettingsFocusZone.CONTENT
+        val next = SettingsNavigationMath.popSubpage(currentSettingsNavState())
+        applySettingsNavState(next)
         updateSettingsFooterBackLabel()
-        rebuildSettingsRightColumn(returnKey)
+        rebuildSettingsRightColumn(next.focusKey)
     }
 
     private fun updateSettingsFooterBackLabel() {
@@ -2410,23 +2457,40 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         if (settingsSubpage != SettingsSubpage.TV_HEALTH) {
             stopHealthMonitoring()
         }
-        when (settingsSubpage) {
-            SettingsSubpage.NONE -> when (settingsCategory) {
-                SettingsCategory.APPEARANCE -> rebuildCategoryAppearance(focusKey)
-                SettingsCategory.SLIDESHOW -> rebuildCategorySlideshow(focusKey)
-                SettingsCategory.SOURCES -> rebuildCategorySources(focusKey)
-                SettingsCategory.AUDIO -> rebuildCategoryAudio(focusKey)
-                SettingsCategory.SYSTEM -> rebuildCategorySystem(focusKey)
-            }
-            SettingsSubpage.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
-            SettingsSubpage.HOME_APPS -> rebuildHomeAppsPickerList(focusKey)
-            SettingsSubpage.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
-            SettingsSubpage.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
-            SettingsSubpage.TV_HEALTH -> rebuildTvHealthList(focusKey)
-        }
-        bindSettingsVerticalFocusBounds()
+        val prevSuppress = suppressSidebarFocusChanges
+        val sidebarList = b.settingsView.settingsCategoryList
+        val prevSidebarFocusability = sidebarList.descendantFocusability
+        suppressSidebarFocusChanges = true
         if (settingsFocusZone == SettingsFocusZone.CONTENT) {
-            focusSettingsRowByTag(b.settingsView.settingsList, focusKey)
+            sidebarList.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        var focusedNow = false
+        try {
+            when (settingsSubpage) {
+                SettingsSubpage.NONE -> when (settingsCategory) {
+                    SettingsCategory.APPEARANCE -> rebuildCategoryAppearance(focusKey)
+                    SettingsCategory.SLIDESHOW -> rebuildCategorySlideshow(focusKey)
+                    SettingsCategory.SOURCES -> rebuildCategorySources(focusKey)
+                    SettingsCategory.AUDIO -> rebuildCategoryAudio(focusKey)
+                    SettingsCategory.SYSTEM -> rebuildCategorySystem(focusKey)
+                }
+                SettingsSubpage.HDMI_OVERRIDES -> rebuildHdmiOverridesList(focusKey)
+                SettingsSubpage.HOME_APPS -> rebuildHomeAppsPickerList(focusKey)
+                SettingsSubpage.WEATHER_SEARCH -> rebuildWeatherSearchList(focusKey)
+                SettingsSubpage.AUDIO_PICKER -> rebuildAudioPickerList(focusKey)
+                SettingsSubpage.TV_HEALTH -> rebuildTvHealthList(focusKey)
+            }
+            bindSettingsVerticalFocusBounds()
+            if (settingsFocusZone == SettingsFocusZone.CONTENT) {
+                focusedNow = findSettingsRowByTag(b.settingsView.settingsList, focusKey)?.requestFocus() == true
+            }
+        } finally {
+            sidebarList.descendantFocusability = prevSidebarFocusability
+            suppressSidebarFocusChanges = prevSuppress
+            refreshSidebarSelectionVisuals()
+        }
+        if (settingsFocusZone == SettingsFocusZone.CONTENT && !focusedNow) {
+            focusSettingsContentRow(focusKey)
         }
     }
 
@@ -4025,16 +4089,32 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
+    private fun findSettingsRowByTag(container: ViewGroup, focusKey: String?): View? {
+        val all = ArrayList<View>()
+        collectFocusableRows(container, all)
+        return if (!focusKey.isNullOrBlank()) {
+            all.firstOrNull { it.tag == focusKey } ?: all.firstOrNull()
+        } else {
+            all.firstOrNull()
+        }
+    }
+
+    private fun focusSettingsContentRow(focusKey: String?) {
+        val list = b.settingsView.settingsList
+        if (findSettingsRowByTag(list, focusKey)?.requestFocus() == true) {
+            return
+        }
+        list.post {
+            if (currentScreen != Screen.SETTINGS || settingsFocusZone != SettingsFocusZone.CONTENT) {
+                return@post
+            }
+            findSettingsRowByTag(list, focusKey)?.requestFocus()
+        }
+    }
+
     private fun focusSettingsRowByTag(container: ViewGroup, focusKey: String?) {
         container.post {
-            val all = ArrayList<View>()
-            collectFocusableRows(container, all)
-            val target = if (!focusKey.isNullOrBlank()) {
-                all.firstOrNull { it.tag == focusKey } ?: all.firstOrNull()
-            } else {
-                all.firstOrNull()
-            }
-            target?.requestFocus()
+            findSettingsRowByTag(container, focusKey)?.requestFocus()
         }
     }
 
@@ -5269,15 +5349,26 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 syncAudioConflictAndSpotifyUi()
             }
             else -> {
-                setScreen(Screen.SETTINGS)
-                settingsCategory = importReturnCategory
-                settingsSubpage = importReturnSubpage
-                settingsFocusZone = SettingsFocusZone.CONTENT
-                currentSettingsStyle = resolveCurrentSettingsStyle()
-                applySettingsVisualStyle(currentSettingsStyle)
-                applySettingsBackdropBlurIfNeeded()
-                buildSettingsSidebar()
-                rebuildSettingsRightColumn(importReturnFocusKey)
+                val prevSuppress = suppressSidebarFocusChanges
+                val sidebarList = b.settingsView.settingsCategoryList
+                val prevSidebarFocusability = sidebarList.descendantFocusability
+                suppressSidebarFocusChanges = true
+                sidebarList.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                try {
+                    settingsCategory = importReturnCategory
+                    settingsSubpage = importReturnSubpage
+                    settingsFocusZone = SettingsFocusZone.CONTENT
+                    setScreen(Screen.SETTINGS)
+                    currentSettingsStyle = resolveCurrentSettingsStyle()
+                    applySettingsVisualStyle(currentSettingsStyle)
+                    applySettingsBackdropBlurIfNeeded()
+                    buildSettingsSidebar()
+                    rebuildSettingsRightColumn(importReturnFocusKey)
+                } finally {
+                    sidebarList.descendantFocusability = prevSidebarFocusability
+                    suppressSidebarFocusChanges = prevSuppress
+                    refreshSidebarSelectionVisuals()
+                }
             }
         }
     }

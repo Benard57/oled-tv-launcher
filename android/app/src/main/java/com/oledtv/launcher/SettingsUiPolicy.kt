@@ -103,6 +103,18 @@ object SettingsStyleResolver {
         SettingsVisualStyle.LIQUID_GLASS -> "Liquid Glass"
         SettingsVisualStyle.MINIMALIST_OLED -> "Minimaliste OLED"
     }
+
+    const val BACKDROP_BLUR_MIN_SDK = 31
+
+    fun shouldApplyBackdropBlur(
+        screenIsSettings: Boolean,
+        style: SettingsVisualStyle,
+        performanceMode: Boolean,
+        sdkInt: Int
+    ): Boolean = sdkInt >= BACKDROP_BLUR_MIN_SDK &&
+        screenIsSettings &&
+        style == SettingsVisualStyle.LIQUID_GLASS &&
+        !performanceMode
 }
 
 /**
@@ -145,12 +157,126 @@ object ReadabilityVeilPolicy {
     }
 }
 
+data class SettingsNavState(
+    val category: SettingsCategory = SettingsCategory.APPEARANCE,
+    val subpage: SettingsSubpage = SettingsSubpage.NONE,
+    val focusZone: SettingsFocusZone = SettingsFocusZone.SIDEBAR,
+    val returnRowKey: String? = null,
+    val focusKey: String? = null
+)
+
+data class SidebarFocusResult(
+    val state: SettingsNavState,
+    val accepted: Boolean,
+    val shouldRebuildContent: Boolean
+)
+
 /**
  * Règles pures de navigation D-pad dans les Paramètres 2 colonnes :
  * DPAD_LEFT et BACK ramènent proprement à la colonne de gauche (ou ferment la sous-page)
  * sans jamais modifier la valeur d'un toggle.
  */
 object SettingsNavigationMath {
+
+    fun openSubpage(
+        state: SettingsNavState,
+        subpage: SettingsSubpage,
+        returnRowKey: String,
+        initialFocusKey: String? = null
+    ): SettingsNavState = state.copy(
+        subpage = subpage,
+        focusZone = SettingsFocusZone.CONTENT,
+        returnRowKey = returnRowKey,
+        focusKey = initialFocusKey
+    )
+
+    fun popSubpage(state: SettingsNavState): SettingsNavState = state.copy(
+        subpage = SettingsSubpage.NONE,
+        focusZone = SettingsFocusZone.CONTENT,
+        returnRowKey = null,
+        focusKey = state.returnRowKey
+    )
+
+    fun onSidebarFocus(
+        state: SettingsNavState,
+        focusedCategory: SettingsCategory,
+        suppressSidebarFocus: Boolean
+    ): SidebarFocusResult {
+        if (suppressSidebarFocus) {
+            return SidebarFocusResult(
+                state = state,
+                accepted = false,
+                shouldRebuildContent = false
+            )
+        }
+        val changed = state.category != focusedCategory || state.subpage != SettingsSubpage.NONE
+        return SidebarFocusResult(
+            state = state.copy(
+                category = focusedCategory,
+                subpage = SettingsSubpage.NONE,
+                focusZone = SettingsFocusZone.SIDEBAR,
+                returnRowKey = null,
+                focusKey = null
+            ),
+            accepted = true,
+            shouldRebuildContent = changed
+        )
+    }
+
+    fun onSidebarClick(
+        state: SettingsNavState,
+        clickedCategory: SettingsCategory
+    ): SettingsNavState = SettingsNavState(
+        category = clickedCategory,
+        subpage = SettingsSubpage.NONE,
+        focusZone = SettingsFocusZone.CONTENT,
+        returnRowKey = null,
+        focusKey = null
+    )
+
+    fun focusSidebar(
+        state: SettingsNavState,
+        targetCategory: SettingsCategory = state.category
+    ): SettingsNavState = state.copy(
+        category = targetCategory,
+        subpage = SettingsSubpage.NONE,
+        focusZone = SettingsFocusZone.SIDEBAR,
+        returnRowKey = null,
+        focusKey = null
+    )
+
+    fun applyDpadLeft(
+        state: SettingsNavState,
+        focusedRowTag: String?,
+        isEditingText: Boolean = false
+    ): Pair<SettingsNavState, DpadLeftOutcome> {
+        val outcome = resolveDpadLeftAction(
+            zone = state.focusZone,
+            hasSubpage = state.subpage != SettingsSubpage.NONE,
+            focusedRowTag = focusedRowTag,
+            isEditingText = isEditingText
+        )
+        val nextState = when (outcome) {
+            DpadLeftOutcome.POP_SUBPAGE -> popSubpage(state)
+            DpadLeftOutcome.FOCUS_SIDEBAR -> focusSidebar(state, state.category)
+            DpadLeftOutcome.PASS_TO_VIEW,
+            DpadLeftOutcome.NO_OP -> state
+        }
+        return nextState to outcome
+    }
+
+    fun applyBack(state: SettingsNavState): Pair<SettingsNavState, SettingsBackOutcome> {
+        val outcome = resolveBackAction(
+            zone = state.focusZone,
+            hasSubpage = state.subpage != SettingsSubpage.NONE
+        )
+        val nextState = when (outcome) {
+            SettingsBackOutcome.POP_SUBPAGE -> popSubpage(state)
+            SettingsBackOutcome.FOCUS_SIDEBAR -> focusSidebar(state, state.category)
+            SettingsBackOutcome.CLOSE_SETTINGS -> state
+        }
+        return nextState to outcome
+    }
 
     fun resolveBackAction(
         zone: SettingsFocusZone,
