@@ -48,12 +48,7 @@ data class LauncherConfigSnapshot(
 object ConfigBackupSerializer {
     const val SCHEMA_VERSION = 2
 
-    private val VALID_BG_MODES = setOf(
-        LauncherPrefs.BG_AURORA,
-        LauncherPrefs.BG_BLACK,
-        LauncherPrefs.BG_STARS,
-        LauncherPrefs.BG_PHOTO
-    )
+    private val VALID_BG_MODES = BuiltInWallpaperCatalog.VALID_BG_MODES
 
     fun toJson(
         snapshot: LauncherConfigSnapshot,

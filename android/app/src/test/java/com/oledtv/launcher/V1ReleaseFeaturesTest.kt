@@ -13,16 +13,16 @@ import kotlin.random.Random
 class V1ReleaseFeaturesTest {
 
     @Test
-    fun `versionCode 51 with versionName 1_2_3 is treated as an OTA upgrade over 1_2_2`() {
-        assertEquals(51, BuildConfig.VERSION_CODE)
-        assertEquals("1.2.3", BuildConfig.VERSION_NAME)
-        assertEquals("OLED TV LAUNCHER  ·  V1.2.3", WelcomeOverlayView.formatSubtitle())
+    fun `versionCode 52 with versionName 1_2_4 is treated as an OTA upgrade over 1_2_3`() {
+        assertEquals(52, BuildConfig.VERSION_CODE)
+        assertEquals("1.2.4", BuildConfig.VERSION_NAME)
+        assertEquals("OLED TV LAUNCHER  ·  V1.2.4", WelcomeOverlayView.formatSubtitle())
 
         val json = """
             {
-              "versionCode": 51,
-              "versionName": "1.2.3",
-              "changelog": "Version v1.2.3 : Animation fluide en place des interrupteurs Paramètres (glissement du pouce + fondu couleur en Liquid Glass, rafraîchissement instantané sans recréation en Minimaliste OLED) avec conservation du focus D-pad.",
+              "versionCode": 52,
+              "versionName": "1.2.4",
+              "changelog": "Version v1.2.4 : Réintégration et enrichissement des fonds d'écran Espace & OLED en WebP (Nuit étoilée, Voie lactée, Galaxie & Nébuleuse) avec décodage RGB_565 borné 1080p et libération RAM immédiate.",
               "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
               "apks": {
                 "tv": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
@@ -32,10 +32,75 @@ class V1ReleaseFeaturesTest {
         """.trimIndent()
         val release = OtaUpdateParser.parseReleaseInfo(json, "tv")
         assertNotNull(release)
-        assertEquals(51, release!!.versionCode)
-        assertEquals("1.2.3", release.versionName)
-        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 50, remote = release))
-        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 51, remote = release))
+        assertEquals(52, release!!.versionCode)
+        assertEquals("1.2.4", release.versionName)
+        assertTrue(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 51, remote = release))
+        assertFalse(OtaUpdateParser.isUpdateAvailable(currentVersionCode = 52, remote = release))
+    }
+
+    @Test
+    fun `BuiltInWallpaperCatalog exposes space OLED wallpapers and round-trips through JSON backup`() {
+        val optionsWithoutPhotos = BuiltInWallpaperCatalog.buildSelectorOptions("Noir OLED pur", photoCount = 0)
+        assertEquals(
+            listOf(
+                LauncherPrefs.BG_AURORA to "Aurore boréale",
+                LauncherPrefs.BG_BLACK to "Noir OLED pur",
+                LauncherPrefs.BG_STARRY_NIGHT to "Nuit étoilée",
+                LauncherPrefs.BG_STARS to "Voie lactée",
+                LauncherPrefs.BG_GALAXY to "Galaxie & Nébuleuse"
+            ),
+            optionsWithoutPhotos
+        )
+
+        val optionsWithPhotos = BuiltInWallpaperCatalog.buildSelectorOptions("Noir OLED pur", photoCount = 3)
+        assertEquals(6, optionsWithPhotos.size)
+        assertEquals(LauncherPrefs.BG_PHOTO to "Diaporama (3)", optionsWithPhotos.last())
+
+        val optionsSinglePhoto = BuiltInWallpaperCatalog.buildSelectorOptions("Noir OLED pur", photoCount = 1)
+        assertEquals(LauncherPrefs.BG_PHOTO to "Photo importée", optionsSinglePhoto.last())
+
+        // Classification des fonds statiques décodés en RGB_565
+        assertTrue(BuiltInWallpaperCatalog.isStaticDrawableMode(LauncherPrefs.BG_STARRY_NIGHT))
+        assertTrue(BuiltInWallpaperCatalog.isStaticDrawableMode(LauncherPrefs.BG_STARS))
+        assertTrue(BuiltInWallpaperCatalog.isStaticDrawableMode(LauncherPrefs.BG_GALAXY))
+        assertFalse(BuiltInWallpaperCatalog.isStaticDrawableMode(LauncherPrefs.BG_AURORA))
+        assertFalse(BuiltInWallpaperCatalog.isStaticDrawableMode(LauncherPrefs.BG_BLACK))
+        assertFalse(BuiltInWallpaperCatalog.isStaticDrawableMode(LauncherPrefs.BG_PHOTO))
+
+        // Cycle avant / arrière avec wrap-around
+        var mode = LauncherPrefs.BG_AURORA
+        mode = BuiltInWallpaperCatalog.cycleBgMode(mode, delta = 1, photoCount = 0)
+        assertEquals(LauncherPrefs.BG_BLACK, mode)
+        mode = BuiltInWallpaperCatalog.cycleBgMode(mode, delta = 1, photoCount = 0)
+        assertEquals(LauncherPrefs.BG_STARRY_NIGHT, mode)
+        mode = BuiltInWallpaperCatalog.cycleBgMode(mode, delta = 1, photoCount = 0)
+        assertEquals(LauncherPrefs.BG_STARS, mode)
+        mode = BuiltInWallpaperCatalog.cycleBgMode(mode, delta = 1, photoCount = 0)
+        assertEquals(LauncherPrefs.BG_GALAXY, mode)
+        mode = BuiltInWallpaperCatalog.cycleBgMode(mode, delta = 1, photoCount = 0)
+        assertEquals(LauncherPrefs.BG_AURORA, mode)
+        mode = BuiltInWallpaperCatalog.cycleBgMode(mode, delta = -1, photoCount = 0)
+        assertEquals(LauncherPrefs.BG_GALAXY, mode)
+
+        // Round-trip JSON pour chaque nouveau fond spatial
+        for (spaceMode in listOf(
+            LauncherPrefs.BG_STARRY_NIGHT,
+            LauncherPrefs.BG_STARS,
+            LauncherPrefs.BG_GALAXY
+        )) {
+            val json = ConfigBackupSerializer.toJson(
+                LauncherConfigSnapshot(bgMode = spaceMode),
+                appVersion = "1.2.4",
+                exportedAtMs = 1798420000000L
+            )
+            val parsed = ConfigBackupSerializer.fromJson(json).getOrThrow()
+            assertEquals(spaceMode, parsed.bgMode)
+        }
+
+        // Valeur inconnue -> fallback sûr sur BG_AURORA
+        assertEquals(LauncherPrefs.BG_AURORA, BuiltInWallpaperCatalog.normalizeBgMode("unknown_bg"))
+        val fallbackParsed = ConfigBackupSerializer.fromJson("""{"bgMode":"unknown_bg"}""").getOrThrow()
+        assertEquals(LauncherPrefs.BG_AURORA, fallbackParsed.bgMode)
     }
 
     @Test

@@ -95,8 +95,9 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
 
     private var auroraBitmap: Bitmap? = null
     private var auroraLoadGen = 0
-    private var starsBitmap: Bitmap? = null
-    private var starsLoadGen = 0
+    private var staticBgBitmap: Bitmap? = null
+    private var staticBgMode: String? = null
+    private var staticBgLoadGen = 0
     private var qrBitmap: Bitmap? = null
     private var lastWeatherReading: WeatherController.WeatherReading? = null
     private var welcomePlaying = false
@@ -498,7 +499,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         if (!aggressive || !::b.isInitialized) return
         b.seasonalOverlay.releaseResources()
         releaseAuroraBitmap()
-        releaseStarsBitmap()
+        releaseStaticBgBitmap()
     }
 
     private fun releaseQrBitmap() {
@@ -540,7 +541,7 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         pendingHomeVisualLoads.clear()
         releaseQrBitmap()
         releaseAuroraBitmap()
-        releaseStarsBitmap()
+        releaseStaticBgBitmap()
         if (::slideshowController.isInitialized) {
             slideshowController.release()
         }
@@ -769,13 +770,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         b.bgVeil.setVeilMode(prefs.readabilityVeilMode)
         val veilEnabled = prefs.readabilityVeilMode != ReadabilityVeilPolicy.MODE_OFF
 
-        when (mode) {
-            LauncherPrefs.BG_BLACK -> {
+        when {
+            mode == LauncherPrefs.BG_BLACK -> {
                 auroraLoadGen++
-                starsLoadGen++
+                staticBgLoadGen++
                 slideshowController.stop(clearViews = true)
                 releaseAuroraBitmap()
-                releaseStarsBitmap()
+                releaseStaticBgBitmap()
                 oledProtection.setPhotoMode(false)
                 b.bgImage.animate().cancel()
                 b.bgImage.alpha = 1f
@@ -785,7 +786,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 applyHeaderReadability(false)
                 oledProtection.setBackgroundAnimated(false)
             }
-            LauncherPrefs.BG_STARS -> {
+            BuiltInWallpaperCatalog.isStaticDrawableMode(mode) -> {
+                val resId = staticDrawableResForMode(mode) ?: R.drawable.bg_milky_way
                 auroraLoadGen++
                 slideshowController.stop(clearViews = true)
                 releaseAuroraBitmap()
@@ -796,27 +798,29 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 b.bgVeil.visibility = if (veilEnabled) View.VISIBLE else View.GONE
                 applyHeaderReadability(false)
                 oledProtection.setBackgroundAnimated(true)
-                val cachedStars = starsBitmap
-                if (cachedStars != null && !cachedStars.isRecycled) {
-                    b.bgImage.setImageBitmap(cachedStars)
+                val cachedStatic = staticBgBitmap
+                if (staticBgMode == mode && cachedStatic != null && !cachedStatic.isRecycled) {
+                    b.bgImage.setImageBitmap(cachedStatic)
                 } else {
-                    val gen = ++starsLoadGen
+                    releaseStaticBgBitmap()
+                    val gen = ++staticBgLoadGen
                     val dm = resources.displayMetrics
                     val reqW = minOf(maxOf(b.bgImage.width, dm.widthPixels), SlideshowMath.MAX_DECODE_WIDTH)
                     val reqH = minOf(maxOf(b.bgImage.height, dm.heightPixels), SlideshowMath.MAX_DECODE_HEIGHT)
                     executor.execute {
-                        val bmp = AuroraRenderer.decodeResourceRgb565(resources, R.drawable.bg_milky_way, reqW, reqH)
+                        val bmp = AuroraRenderer.decodeResourceRgb565(resources, resId, reqW, reqH)
                             ?: return@execute
                         mainHandler.post {
-                            if (gen != starsLoadGen || isDestroyed ||
-                                prefs.bgMode != LauncherPrefs.BG_STARS ||
+                            if (gen != staticBgLoadGen || isDestroyed ||
+                                prefs.bgMode != mode ||
                                 oledProtection.isPureModeActive
                             ) {
                                 if (!bmp.isRecycled) runCatching { bmp.recycle() }
                                 return@post
                             }
-                            val prev = starsBitmap
-                            starsBitmap = bmp
+                            val prev = staticBgBitmap
+                            staticBgBitmap = bmp
+                            staticBgMode = mode
                             b.bgImage.animate().cancel()
                             b.bgImage.alpha = 1f
                             b.bgImage.visibility = View.VISIBLE
@@ -828,11 +832,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                     }
                 }
             }
-            LauncherPrefs.BG_PHOTO -> {
+            mode == LauncherPrefs.BG_PHOTO -> {
                 auroraLoadGen++
-                starsLoadGen++
+                staticBgLoadGen++
                 releaseAuroraBitmap()
-                releaseStarsBitmap()
+                releaseStaticBgBitmap()
                 oledProtection.setPhotoMode(true)
                 oledProtection.setBackgroundAnimated(false)
                 b.bgImage.visibility = View.VISIBLE
@@ -840,8 +844,8 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
                 slideshowController.start(resetIndex = false)
             }
             else -> {
-                starsLoadGen++
-                releaseStarsBitmap()
+                staticBgLoadGen++
+                releaseStaticBgBitmap()
                 slideshowController.stop(clearViews = true)
                 oledProtection.setPhotoMode(false)
                 b.bgImage.animate().cancel()
@@ -884,6 +888,13 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
+    private fun staticDrawableResForMode(mode: String): Int? = when (mode) {
+        LauncherPrefs.BG_STARRY_NIGHT -> R.drawable.bg_starry_night
+        LauncherPrefs.BG_STARS -> R.drawable.bg_milky_way
+        LauncherPrefs.BG_GALAXY -> R.drawable.bg_galaxy_nebula
+        else -> null
+    }
+
     private fun releaseAuroraBitmap() {
         auroraLoadGen++
         val bmp = auroraBitmap ?: return
@@ -896,10 +907,11 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         }
     }
 
-    private fun releaseStarsBitmap() {
-        starsLoadGen++
-        val bmp = starsBitmap ?: return
-        starsBitmap = null
+    private fun releaseStaticBgBitmap() {
+        staticBgLoadGen++
+        staticBgMode = null
+        val bmp = staticBgBitmap ?: return
+        staticBgBitmap = null
         if (::b.isInitialized && b.bgImage.drawable != null) {
             b.bgImage.setImageDrawable(null)
         }
@@ -2875,14 +2887,10 @@ class MainActivity : AppCompatActivity(), LocalUploadServer.Listener {
         val bgCard = createSettingsGroupCard(list)
 
         val photoCount = slideshowController.currentPhotoCount()
-        val bgOptions = buildList {
-            add(LauncherPrefs.BG_AURORA to "Aurore boréale")
-            add(LauncherPrefs.BG_BLACK to getString(R.string.bg_black_title))
-            add(LauncherPrefs.BG_STARS to "Espace étoilé")
-            if (photoCount > 0) {
-                add(LauncherPrefs.BG_PHOTO to if (photoCount > 1) "Diaporama ($photoCount)" else "Photo importée")
-            }
-        }
+        val bgOptions = BuiltInWallpaperCatalog.buildSelectorOptions(
+            blackTitle = getString(R.string.bg_black_title),
+            photoCount = photoCount
+        )
         addGroupChoiceRow(
             card = bgCard,
             key = "bg_mode_cycle",

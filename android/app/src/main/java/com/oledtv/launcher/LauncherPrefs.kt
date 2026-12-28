@@ -32,12 +32,62 @@ object LauncherPrefsDefaults {
         if (savedValue.isNullOrBlank()) AUDIO_SOURCE else SpotifyAuthMath.normalizeAudioSource(savedValue)
 }
 
+/**
+ * Catalogue pur (testable hors Android) des fonds d'écran intégrés et du mode diaporama.
+ */
+object BuiltInWallpaperCatalog {
+    val VALID_BG_MODES = setOf(
+        LauncherPrefs.BG_AURORA,
+        LauncherPrefs.BG_BLACK,
+        LauncherPrefs.BG_STARRY_NIGHT,
+        LauncherPrefs.BG_STARS,
+        LauncherPrefs.BG_GALAXY,
+        LauncherPrefs.BG_PHOTO
+    )
+
+    val STATIC_DRAWABLE_MODES = setOf(
+        LauncherPrefs.BG_STARRY_NIGHT,
+        LauncherPrefs.BG_STARS,
+        LauncherPrefs.BG_GALAXY
+    )
+
+    fun isStaticDrawableMode(mode: String?): Boolean = mode in STATIC_DRAWABLE_MODES
+
+    fun normalizeBgMode(raw: String?): String =
+        if (raw in VALID_BG_MODES) raw!! else LauncherPrefs.BG_AURORA
+
+    fun buildSelectorOptions(blackTitle: String, photoCount: Int): List<Pair<String, String>> = buildList {
+        add(LauncherPrefs.BG_AURORA to "Aurore boréale")
+        add(LauncherPrefs.BG_BLACK to blackTitle)
+        add(LauncherPrefs.BG_STARRY_NIGHT to "Nuit étoilée")
+        add(LauncherPrefs.BG_STARS to "Voie lactée")
+        add(LauncherPrefs.BG_GALAXY to "Galaxie & Nébuleuse")
+        if (photoCount > 0) {
+            add(LauncherPrefs.BG_PHOTO to if (photoCount > 1) "Diaporama ($photoCount)" else "Photo importée")
+        }
+    }
+
+    fun cycleBgMode(
+        currentMode: String,
+        delta: Int,
+        photoCount: Int,
+        blackTitle: String = "Noir pur"
+    ): String {
+        val options = buildSelectorOptions(blackTitle, photoCount)
+        val curIdx = options.indexOfFirst { it.first == currentMode }.coerceAtLeast(0)
+        val nextIdx = ((curIdx + delta) % options.size + options.size) % options.size
+        return options[nextIdx].first
+    }
+}
+
 class LauncherPrefs(context: Context) {
 
     companion object {
         const val BG_AURORA = "aurora"
         const val BG_BLACK = "black"
+        const val BG_STARRY_NIGHT = "starry_night"
         const val BG_STARS = "stars"
+        const val BG_GALAXY = "galaxy"
         const val BG_PHOTO = "photo"
         const val CUSTOM_WALLPAPER_FILE = "custom_wallpaper.jpg"
         const val CUSTOM_AUDIO_FILE = "custom_ambient_audio"

@@ -1,7 +1,7 @@
 {
-  "versionCode": 51,
-  "versionName": "1.2.3",
-  "changelog": "Version v1.2.3 : Animation fluide en place des interrupteurs Paramètres (glissement du pouce 150 ms + transition de couleur en Liquid Glass, rafraîchissement instantané sans recréation de ligne en Minimaliste OLED) avec conservation du focus D-pad.",
+  "versionCode": 52,
+  "versionName": "1.2.4",
+  "changelog": "Version v1.2.4 : Réintégration et enrichissement des fonds d'écran Espace & OLED en WebP (Nuit étoilée, Voie lactée, Galaxie & Nébuleuse) avec décodage RGB_565 borné 1080p et libération RAM immédiate.",
   "apkUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/app-tv-release.apk",
   "demoVideoUrl": "https://github.com/Benard57/oled-tv-launcher/releases/latest/download/demo-tv-30fps.mp4",
   "apks": {
